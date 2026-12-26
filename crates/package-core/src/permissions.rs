@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use chromaturm_slice_sdk::FallbackChain;
+use chromaturm_slice_sdk::{ElementRegistration, FallbackChain};
 
 /// Host capability declared in `manifest.toml` and brokered by the Thin Core.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,6 +96,17 @@ pub struct ManifestElement {
     pub id: String,
     pub tags: Vec<String>,
     pub fallbacks: FallbackChain,
+}
+
+impl ManifestElement {
+    /// Converts a parsed manifest element into an SDK [`ElementRegistration`].
+    pub fn to_element_registration(&self) -> ElementRegistration {
+        let mut reg = ElementRegistration::new(self.id.clone(), self.fallbacks.clone());
+        for tag in &self.tags {
+            reg = reg.with_tag(tag.clone());
+        }
+        reg
+    }
 }
 
 /// Parsed `manifest.toml` describing a uniform Chromaturm slice.
@@ -375,6 +386,7 @@ pub enum SliceChangeKind {
     UpdatedIdenticalPermissions,
     NewWithElevatedCapabilities,
     UpdatedWithElevatedCapabilities,
+    Removed,
 }
 
 /// Diff between previously approved elevated capabilities and currently requested ones.
@@ -482,6 +494,27 @@ pub fn assess_slice_change(
                 }
             }
         }
+    }
+}
+
+/// Evaluates a slice present in `slices_lock.toml` that was removed from `/slices/`.
+pub fn assess_removed_slice(prior: &LockedSliceEntry) -> RiskAssessment {
+    let removed: BTreeSet<Capability> = prior
+        .approved_capabilities
+        .iter()
+        .filter(|c| c.is_elevated())
+        .cloned()
+        .collect();
+    RiskAssessment {
+        slice_id: prior.id.clone(),
+        change_kind: SliceChangeKind::Removed,
+        toggle_default: ToggleDefault::Off,
+        badge: Some("Removed (tombstones preserve entities)"),
+        permission_diff: PermissionDiff {
+            added: BTreeSet::new(),
+            removed,
+            unchanged: BTreeSet::new(),
+        },
     }
 }
 

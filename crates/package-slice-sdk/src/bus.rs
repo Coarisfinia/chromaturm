@@ -1,5 +1,6 @@
 //! Tick-batched Central Event Bus types mirroring `interface bus` in `wit/core-protocol.wit`.
 
+use crate::contract::{ContractError, ContractEventEnvelope, SliceContractEvent};
 use crate::types::{
     EntityId, ExpressionId, NeedKind, RenderMeshId, Transform, Vec3, VoxelMaterialId, VoxelPos,
 };
@@ -16,6 +17,8 @@ pub enum EventTopic {
     SparkEffect,
     ExpressionChanged,
     SliceLifecycle,
+    /// Tier 4 slice-to-slice typed contract event (routed exclusively via [`crate::ContractTopic`]).
+    Contract,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +85,8 @@ pub enum CoreEvent {
     ExpressionChanged(ExpressionChangedEvent),
     SliceMounted(String),
     SliceUnmounted(String),
+    /// Tier 4 strongly typed cross-slice contract event envelope.
+    Contract(ContractEventEnvelope),
 }
 
 impl CoreEvent {
@@ -97,6 +102,22 @@ impl CoreEvent {
             Self::SparkEffect(_) => EventTopic::SparkEffect,
             Self::ExpressionChanged(_) => EventTopic::ExpressionChanged,
             Self::SliceMounted(_) | Self::SliceUnmounted(_) => EventTopic::SliceLifecycle,
+            Self::Contract(_) => EventTopic::Contract,
+        }
+    }
+
+    /// Wraps a strongly typed Tier 4 [`SliceContractEvent`] into a [`CoreEvent::Contract`].
+    pub fn contract<E: SliceContractEvent>(event: &E) -> Self {
+        Self::Contract(event.to_envelope())
+    }
+
+    /// Attempts to decode this event as Tier 4 contract event `E` if its interface ID matches.
+    pub fn as_contract<E: SliceContractEvent>(&self) -> Option<Result<E, ContractError>> {
+        match self {
+            Self::Contract(envelope) if envelope.interface_id == E::INTERFACE_ID => {
+                Some(E::from_envelope(envelope))
+            }
+            _ => None,
         }
     }
 }
@@ -165,6 +186,11 @@ impl TickOutput {
 
     pub fn push_event(&mut self, event: CoreEvent) {
         self.events.push(event);
+    }
+
+    /// Enqueues a strongly typed Tier 4 slice-to-slice contract event for Tick `N + 1`.
+    pub fn push_contract_event<E: SliceContractEvent>(&mut self, event: &E) {
+        self.events.push(CoreEvent::contract(event));
     }
 
     pub fn is_empty(&self) -> bool {

@@ -10,17 +10,19 @@
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{
-    CoreCommand, CoreEvent, EntityId, EntityMovedEvent, EntitySpawnedEvent,
-    ExpressionChangedEvent, ItemDispensedEvent, NeedChangedEvent, Slice, SliceError, Snapshot,
-    Vec3, VoxelChangedEvent,
+    ContractError, ContractTopic, CoreCommand, CoreEvent, ElementRegistration, EntityId,
+    EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent, ItemDispensedEvent,
+    NeedChangedEvent, Slice, SliceContractEvent, SliceError, Snapshot, Vec3, VoxelChangedEvent,
 };
 
 use crate::bus::{CommandBatch, EventBus};
 use crate::entity::EntityRegistry;
 use crate::fallback::{EntityTombstone, FallbackRegistry, RemovalWarning};
+use crate::hot_reload::{AppliedSwapReport, SliceStageQueue, StagedSliceOp, StagedSliceSwap};
 use crate::render_delta::{ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta};
 use crate::typed_store::InMemoryTypedStore;
 use crate::voxel::VoxelGrid;
+use crate::wasm_host::WasiCapabilityScope;
 
 /// Configuration for the fixed-timestep simulation loop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,10 +67,20 @@ pub struct Simulation {
     fallbacks: FallbackRegistry,
     /// Active slices stored in deterministic load order.
     slices: Vec<Box<dyn Slice>>,
+    /// Data-only slices mounted with manifest-declared element registrations.
+    data_only_elements: BTreeMap<String, Vec<ElementRegistration>>,
+    /// Enforced WASI capability scopes for mounted slices staged via [`SliceStageQueue`].
+    active_scopes: BTreeMap<String, WasiCapabilityScope>,
+    /// Thread-safe background staging queue drained atomically at the tick barrier.
+    stage_queue: SliceStageQueue,
     /// Queued slice mount/unmount operations applied atomically at the next tick barrier.
     pending_slice_ops: Vec<PendingSliceOp>,
     /// Last saved snapshots for unmounted slices (preserved for non-destructive tombstoning).
     dormant_slice_snapshots: BTreeMap<String, Snapshot>,
+    /// Reports for staged swaps applied at the most recent tick barrier.
+    last_swap_reports: Vec<AppliedSwapReport>,
+    /// Tier 4 contract schema mismatches rejected during the most recent tick.
+    last_contract_errors: Vec<ContractError>,
     /// External commands pushed by the Thin Wrapper (e.g. `egui` / `winit` player input)
     /// applied before slice commands on the next tick.
     external_commands: Vec<CoreCommand>,
@@ -92,8 +104,13 @@ impl Simulation {
             store: InMemoryTypedStore::new(),
             fallbacks: FallbackRegistry::new(),
             slices: Vec::new(),
+            data_only_elements: BTreeMap::new(),
+            active_scopes: BTreeMap::new(),
+            stage_queue: SliceStageQueue::new(),
             pending_slice_ops: Vec::new(),
             dormant_slice_snapshots: BTreeMap::new(),
+            last_swap_reports: Vec::new(),
+            last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
         }
     }
@@ -126,8 +143,46 @@ impl Simulation {
         &self.fallbacks
     }
 
+    pub fn bus(&self) -> &EventBus {
+        &self.bus
+    }
+
+    /// Returns a cloneable, thread-safe handle to the background hot-reload staging queue.
+    pub fn stage_queue(&self) -> SliceStageQueue {
+        self.stage_queue.clone()
+    }
+
+    /// Returns the enforced [`WasiCapabilityScope`] for a mounted slice, if staged with one.
+    pub fn capability_scope(&self, slice_id: &str) -> Option<&WasiCapabilityScope> {
+        self.active_scopes.get(slice_id)
+    }
+
+    /// Returns swap reports applied at the most recent tick barrier.
+    pub fn last_swap_reports(&self) -> &[AppliedSwapReport] {
+        &self.last_swap_reports
+    }
+
+    /// Returns Tier 4 contract schema mismatches rejected during the most recent tick.
+    pub fn last_contract_errors(&self) -> &[ContractError] {
+        &self.last_contract_errors
+    }
+
+    /// Registers a Tier 4 cross-slice contract schema on the central bus.
+    pub fn register_contract(&mut self, topic: ContractTopic) -> Result<(), ContractError> {
+        self.bus.register_contract(topic)
+    }
+
+    /// Publishes a strongly typed Tier 4 contract event onto the bus for the upcoming tick.
+    pub fn publish_contract<E: SliceContractEvent>(&mut self, event: &E) -> Result<(), ContractError> {
+        self.bus.publish_contract(event)
+    }
+
     pub fn active_slice_ids(&self) -> Vec<&'static str> {
         self.slices.iter().map(|s| s.id()).collect()
+    }
+
+    pub fn active_data_only_slice_ids(&self) -> Vec<&str> {
+        self.data_only_elements.keys().map(String::as_str).collect()
     }
 
     /// Mounts a slice immediately (typically during initial setup before the tick loop starts).
@@ -182,6 +237,9 @@ impl Simulation {
         for s in &self.slices {
             tmp.register_slice(s.id(), s.registered_elements());
         }
+        for (slice_id, elems) in &self.data_only_elements {
+            tmp.register_slice(slice_id, elems.clone());
+        }
         tmp.unregister_slice(excluded_slice);
         tmp.resolve(element_id).active_id()
     }
@@ -215,8 +273,15 @@ impl Simulation {
     pub fn sim_tick(&mut self) -> RenderDelta {
         let current_tick = self.tick;
         let mut delta = RenderDelta::new(current_tick);
+        self.last_swap_reports.clear();
+        self.last_contract_errors.clear();
 
         // 1. Atomic tick-barrier mounting/unmounting (zero mid-tick race conditions).
+        for swap in self.stage_queue.drain_ready() {
+            let report = self.apply_staged_swap(current_tick, swap);
+            self.last_swap_reports.push(report);
+        }
+
         let pending = std::mem::take(&mut self.pending_slice_ops);
         for op in pending {
             match op {
@@ -244,7 +309,9 @@ impl Simulation {
         }
 
         for slice in &mut self.slices {
-            let batch = self.bus.filter_for_topics(slice.subscriptions());
+            let batch = self
+                .bus
+                .filter_for_slice(slice.subscriptions(), slice.contract_subscriptions());
             let output = slice.on_tick(current_tick, &batch, &mut self.store);
             if !output.commands.is_empty() {
                 command_batches.push(CommandBatch {
@@ -264,8 +331,10 @@ impl Simulation {
             }
         }
 
-        // 5. Queue slice-emitted events for Tick N+1.
+        // 5. Queue slice-emitted events for Tick N+1 (verifying Tier 4 contract schema hashes).
         self.bus.extend_next(slice_emitted_events);
+        self.last_contract_errors
+            .extend(self.bus.take_rejected_contracts());
 
         // 6. Drain dirty voxel chunks into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunks();
@@ -274,30 +343,78 @@ impl Simulation {
         delta
     }
 
-    fn apply_mount_slice(&mut self, mut slice: Box<dyn Slice>) -> Result<(), SliceError> {
-        let slice_id = slice.id().to_string();
+    fn apply_staged_swap(&mut self, tick: u64, swap: StagedSliceSwap) -> AppliedSwapReport {
+        let mut report = AppliedSwapReport {
+            batch_id: swap.batch_id,
+            tick,
+            mounted: Vec::new(),
+            unmounted: Vec::new(),
+            errors: Vec::new(),
+        };
 
-        // Replace existing slice with the same ID if hot-reloading.
-        if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
-            let mut old = self.slices.remove(pos);
-            if let Ok(snap) = old.save() {
-                self.dormant_slice_snapshots
-                    .insert(slice_id.clone(), snap);
+        for op in swap.ops {
+            match op {
+                StagedSliceOp::Mount {
+                    slice_id,
+                    sha256: _,
+                    scope,
+                    slice,
+                } => match self.apply_mount_slice(slice) {
+                    Ok(()) => {
+                        self.active_scopes.insert(slice_id.clone(), scope);
+                        report.mounted.push(slice_id);
+                    }
+                    Err(err) => {
+                        report.errors.push(format!("{slice_id}: {err}"));
+                    }
+                },
+                StagedSliceOp::MountDataOnly {
+                    slice_id,
+                    sha256: _,
+                    elements,
+                } => {
+                    self.apply_mount_data_only(slice_id.clone(), elements);
+                    report.mounted.push(slice_id);
+                }
+                StagedSliceOp::Unmount { slice_id } => {
+                    self.apply_unmount_slice(&slice_id);
+                    report.unmounted.push(slice_id);
+                }
             }
-            old.on_unload();
-            self.fallbacks.unregister_slice(&slice_id);
         }
 
-        slice.on_load(&mut self.store)?;
-        if let Some(saved) = self.dormant_slice_snapshots.remove(&slice_id) {
-            slice.load(saved)?;
+        report
+    }
+
+    fn register_slice_contracts(&mut self, slice: &dyn Slice) -> Result<(), SliceError> {
+        let mut registered: Vec<ContractTopic> = Vec::new();
+        for &topic in slice
+            .published_contracts()
+            .iter()
+            .chain(slice.contract_subscriptions().iter())
+        {
+            if let Err(err) = self.bus.register_contract(topic) {
+                for prev in registered {
+                    self.bus.unregister_contract(prev);
+                }
+                return Err(SliceError::new(err.to_string()));
+            }
+            registered.push(topic);
         }
+        Ok(())
+    }
 
-        let elements = slice.registered_elements();
-        self.fallbacks.register_slice(&slice_id, elements);
-        self.slices.push(slice);
+    fn unregister_slice_contracts(&mut self, slice: &dyn Slice) {
+        for &topic in slice
+            .published_contracts()
+            .iter()
+            .chain(slice.contract_subscriptions().iter())
+        {
+            self.bus.unregister_contract(topic);
+        }
+    }
 
-        // Restore any tombstoned entities belonging to this slice.
+    fn restore_tombstones_for_slice(&mut self, slice_id: &str) {
         for entity in self.entities.iter_mut() {
             if let Some(tombstone) = &entity.tombstone
                 && tombstone.owner_slice_id == slice_id
@@ -310,27 +427,109 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    fn apply_mount_data_only(&mut self, slice_id: String, elements: Vec<ElementRegistration>) {
+        self.fallbacks.register_slice(&slice_id, elements.clone());
+        self.data_only_elements.insert(slice_id.clone(), elements);
+        self.restore_tombstones_for_slice(&slice_id);
+        self.bus.enqueue_next(CoreEvent::SliceMounted(slice_id));
+    }
+
+    fn apply_mount_slice(&mut self, mut slice: Box<dyn Slice>) -> Result<(), SliceError> {
+        let slice_id = slice.id().to_string();
+
+        // Replace existing slice with the same ID if hot-reloading, keeping a rollback handle.
+        let replaced = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
+            let old = self.slices.remove(pos);
+            let old_snap = old.save().ok();
+            self.unregister_slice_contracts(old.as_ref());
+            Some((pos, old, old_snap))
+        } else {
+            None
+        };
+
+        if let Err(err) = self.register_slice_contracts(slice.as_ref()) {
+            if let Some((pos, old, _)) = replaced {
+                let _ = self.register_slice_contracts(old.as_ref());
+                self.slices.insert(pos, old);
+            }
+            return Err(err);
+        }
+
+        if let Err(err) = slice.on_load(&mut self.store) {
+            self.unregister_slice_contracts(slice.as_ref());
+            if let Some((pos, old, _)) = replaced {
+                let _ = self.register_slice_contracts(old.as_ref());
+                self.slices.insert(pos, old);
+            }
+            return Err(err);
+        }
+
+        let snapshot_to_restore = match &replaced {
+            Some((_, _, Some(snap))) => Some(snap.clone()),
+            _ => self.dormant_slice_snapshots.get(&slice_id).cloned(),
+        };
+
+        if let Some(saved) = snapshot_to_restore
+            && let Err(err) = slice.load(saved)
+        {
+            slice.on_unload();
+            self.unregister_slice_contracts(slice.as_ref());
+            if let Some((pos, old, _)) = replaced {
+                let _ = self.register_slice_contracts(old.as_ref());
+                self.slices.insert(pos, old);
+            }
+            return Err(err);
+        }
+
+        // Commit swap: unload replaced slice, clear dormant snapshot, register new elements.
+        self.dormant_slice_snapshots.remove(&slice_id);
+        let insert_pos = if let Some((pos, mut old, _)) = replaced {
+            old.on_unload();
+            self.fallbacks.unregister_slice(&slice_id);
+            Some(pos)
+        } else {
+            None
+        };
+
+        let elements = slice.registered_elements();
+        self.fallbacks.register_slice(&slice_id, elements);
+        if let Some(pos) = insert_pos {
+            self.slices.insert(pos, slice);
+        } else {
+            self.slices.push(slice);
+        }
+
+        // Restore any tombstoned entities belonging to this slice.
+        self.restore_tombstones_for_slice(&slice_id);
 
         self.bus.enqueue_next(CoreEvent::SliceMounted(slice_id));
         Ok(())
     }
 
     fn apply_unmount_slice(&mut self, slice_id: &str) {
-        let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) else {
+        let blob = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
+            let mut removed = self.slices.remove(pos);
+            self.unregister_slice_contracts(removed.as_ref());
+            let blob = removed
+                .save()
+                .map(|snap| {
+                    let bytes = snap.payload.clone();
+                    self.dormant_slice_snapshots
+                        .insert(slice_id.to_string(), snap);
+                    bytes
+                })
+                .unwrap_or_default();
+            removed.on_unload();
+            blob
+        } else if self.data_only_elements.remove(slice_id).is_some() {
+            Vec::new()
+        } else {
             return;
         };
-        let mut removed = self.slices.remove(pos);
-        let blob = removed
-            .save()
-            .map(|snap| {
-                let bytes = snap.payload.clone();
-                self.dormant_slice_snapshots
-                    .insert(slice_id.to_string(), snap);
-                bytes
-            })
-            .unwrap_or_default();
-        removed.on_unload();
 
+        self.active_scopes.remove(slice_id);
         let removed_elements = self.fallbacks.unregister_slice(slice_id);
 
         // Non-destructively tombstone entities owned by the removed slice and project fallbacks.

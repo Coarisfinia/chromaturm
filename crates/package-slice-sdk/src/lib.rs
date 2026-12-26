@@ -5,6 +5,7 @@
 //! `wasm32-wasip3` WASI 0.3 components.
 
 pub mod bus;
+pub mod contract;
 pub mod fallback;
 pub mod slice;
 pub mod typed_key;
@@ -14,6 +15,10 @@ pub use bus::{
     CoreCommand, CoreEvent, DispenseItemCmd, EntityMovedEvent, EntitySpawnedEvent, EventTopic,
     ExpressionChangedEvent, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd, NeedChangedEvent,
     SetVoxelCmd, SparkEffectEvent, SpawnEntityCmd, TickOutput, VoxelChangedEvent,
+};
+pub use contract::{
+    ContractError, ContractEventEnvelope, ContractTopic, SliceContractEvent,
+    decode_contract_events,
 };
 pub use fallback::{
     CorePrimitive, ElementRegistration, FallbackChain, FallbackChainBuilder, FallbackEntry,
