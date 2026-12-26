@@ -12,9 +12,15 @@
 
 - **Always use Orca-managed Git worktrees** under `/home/felix/_dev/workspaces/chromaturm/` for implementation work; merge verified milestones into `main` at `/home/felix/_dev/chromaturm`.
 - **Keep the repo root tidy** (`Cargo.toml`, `Cargo.lock`, `README.md`, `AGENTS.md`, `docs/`, `crates/`):
-  - Reusable host/shared crates live under `crates/package-*` (`package-core`, `package-slice-sdk`, `package-shell`).
-  - WIT protocol definitions live inside `crates/package-slice-sdk/wit/core-protocol.wit`.
+  - Shared pure libraries live under `crates/lib-*` (may **never** import `package-*` or `slice-*`).
+  - Reusable host/util/engine packages live under `crates/package-*` (`package-core`, `package-slice-sdk`, `package-shell`).
+  - WIT protocol definitions live inside `crates/package-slice-sdk/wit/core-protocol.wit` (or `crates/lib-*`).
   - Uniform vertical slices live under `crates/slice-*`.
+- **Hard dependency boundaries (enforced by tests):**
+  - `package-*` crates (util/engine packages, including `package-core` and `package-shell`) may **never** import any `slice-*` crate.
+  - `package-core` may **never** import any `slice-*` crate.
+  - Both `package-*` and `slice-*` **may** import `lib-*` crates.
+  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in a thin binary composition root (`crates/app-*`), never inside `package-*` or `lib-*`.
 
 ## Architecture & Asset Guardrails
 
