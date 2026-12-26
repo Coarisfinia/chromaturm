@@ -1,106 +1,193 @@
-//! Chromaturm Headless Shell Runner (Step 1 verification harness).
+//! Chromaturm Thin Wrapper Shell Runner.
 //!
-//! Demonstrates the Thin Wrapper <-> Thin Core <-> Uniform Slices contract
-//! end-to-end without requiring a GPU or display server:
+//! Demonstrates the Thin Wrapper <-> Thin Core <-> Uniform Slices contract end-to-end:
 //! 1. Parses and validates slice `manifest.toml` files and risk-tiered confirmation defaults.
 //! 2. Mounts all four uniform slices (`slice-voxel-build`, `slice-movement`,
 //!    `slice-needs`, `slice-faulty-vending`).
-//! 3. Seeds the cyberpunk rooftop apartment scene, runs fixed-timestep ticks, and
-//!    feeds the typed `RenderDelta` stream into `RenderDeltaConsumer`.
+//! 3. Seeds the stepped cyberpunk rooftop voxel corner via `slice-voxel-build`, ticks the
+//!    simulation, drains dirty chunks from `RenderDeltaConsumer`, and renders through
+//!    [`chromaturm_shell::renderer::RendererBackend`].
+//!
+//! CLI flags:
+//!   --screenshot <path>         Render the scene and write a PNG to <path>, then exit 0
+//!   --width <u32>               Render width in pixels (default: 1280)
+//!   --height <u32>              Render height in pixels (default: 720)
+//!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
+//!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
 
+use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process;
 
-use chromaturm_core::{
-    CoreCommand, DispenseItemCmd, Simulation, SimulationConfig, SliceManifest, SpawnEntityCmd,
-    Transform, VoxelPos, assess_slice_change,
-};
-use chromaturm_shell::render_consumer::RenderDeltaConsumer;
+use chromaturm_core::{SliceManifest, assess_slice_change};
+use chromaturm_shell::renderer::software::SoftwareRenderer;
+use chromaturm_shell::renderer::{RenderFrameInput, RendererBackend};
+use chromaturm_shell::scene::build_rooftop_demo_scene;
 use chromaturm_shell::ui::SliceModalRow;
-use slice_faulty_vending::FaultyVendingSlice;
-use slice_movement::MovementSlice;
-use slice_needs::NeedsSlice;
-use slice_voxel_build::{MAT_CATWALK_GRATE, MAT_NEON_CONCRETE, VoxelBuildSlice};
+use chromaturm_shell::window::ShellWindowConfig;
 
-fn main() {
-    println!("=== Chromaturm Thin Wrapper (Headless Step 1 Runner) ===");
+#[derive(Debug, Clone)]
+struct CliOptions {
+    window: ShellWindowConfig,
+    cutaway_y: i32,
+}
 
-    inspect_workspace_slice_manifests();
+impl Default for CliOptions {
+    fn default() -> Self {
+        Self {
+            window: ShellWindowConfig::default(),
+            cutaway_y: 16,
+        }
+    }
+}
 
-    let mut sim = Simulation::new(SimulationConfig {
-        tick_hz: 20,
-        max_ticks_per_frame: 5,
-    });
-    let mut consumer = RenderDeltaConsumer::new(16);
+fn parse_cli_args() -> Result<CliOptions, String> {
+    let mut opts = CliOptions::default();
+    let mut args = env::args().skip(1);
 
-    let mut voxel_slice = VoxelBuildSlice::new(8);
-    for x in 0..4 {
-        for z in 0..4 {
-            let mat = if x == 3 {
-                MAT_CATWALK_GRATE
-            } else {
-                MAT_NEON_CONCRETE
-            };
-            voxel_slice.enqueue_build(VoxelPos::new(x, 0, z), mat);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--screenshot" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --screenshot <path>".to_string())?;
+                opts.window.screenshot_path = Some(PathBuf::from(value));
+            }
+            "--width" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --width <u32>".to_string())?;
+                opts.window.width = value
+                    .parse::<u32>()
+                    .map_err(|e| format!("invalid --width '{value}': {e}"))?
+                    .max(1);
+            }
+            "--height" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --height <u32>".to_string())?;
+                opts.window.height = value
+                    .parse::<u32>()
+                    .map_err(|e| format!("invalid --height '{value}': {e}"))?
+                    .max(1);
+            }
+            "--auto-close-frames" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --auto-close-frames <u32>".to_string())?;
+                opts.window.auto_close_frames = Some(
+                    value
+                        .parse::<u32>()
+                        .map_err(|e| format!("invalid --auto-close-frames '{value}': {e}"))?
+                        .max(1),
+                );
+            }
+            "--cutaway-y" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --cutaway-y <i32>".to_string())?;
+                opts.cutaway_y = value
+                    .parse::<i32>()
+                    .map_err(|e| format!("invalid --cutaway-y '{value}': {e}"))?;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>]"
+                );
+                process::exit(0);
+            }
+            other => {
+                return Err(format!("unknown argument: {other}"));
+            }
         }
     }
 
-    sim.mount_slice(Box::new(voxel_slice))
-        .expect("mount slice-voxel-build");
-    sim.mount_slice(Box::new(MovementSlice::new(0.5)))
-        .expect("mount slice-movement");
-    sim.mount_slice(Box::new(NeedsSlice::default()))
-        .expect("mount slice-needs");
-    // 100% chance in this CLI smoke run so the spark + Annoyed face reaction is immediately visible.
-    sim.mount_slice(Box::new(FaultyVendingSlice::new(0x2077, 100)))
-        .expect("mount slice-faulty-vending");
+    Ok(opts)
+}
 
-    println!("Mounted slices: {:?}", sim.active_slice_ids());
+fn main() {
+    let opts = match parse_cli_args() {
+        Ok(opts) => opts,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!(
+                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>]"
+            );
+            process::exit(2);
+        }
+    };
 
-    // Seed rooftop apartment entities via typed CoreCommands.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
-        transform: Transform::from_xyz(1.0, 1.0, 1.0),
-        mesh: None,
-    }));
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(2.0, 1.0, 1.0),
-        mesh: None,
-    }));
+    println!("=== Chromaturm Thin Wrapper (Milestone 1 Renderer) ===");
 
-    // Tick 0: spawn entities and place initial voxel slab.
-    let d0 = sim.sim_tick();
-    consumer.consume(d0);
+    inspect_workspace_slice_manifests();
 
-    let ids = sim.entity_ids();
-    let vender = ids[0];
-    let runner = ids[1];
+    let scene = build_rooftop_demo_scene(opts.cutaway_y);
+    println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
-    // Queue a synth-noodle dispense command for Tick 1.
-    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
-        dispenser: vender,
-        recipient: runner,
-        item_element_id: "slice_faulty_vending:synth_noodles".into(),
-    }));
+    let mut backend: Box<dyn RendererBackend> =
+        Box::new(SoftwareRenderer::new(opts.window.width, opts.window.height));
+    backend.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
 
-    // Run ticks 1..=3 so ItemDispensed -> FaultyVending -> Mood/Spark/Expression propagate.
-    for _ in 0..3 {
-        let delta = sim.sim_tick();
-        consumer.consume(delta);
+    let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
+    let mut last_stats = Default::default();
+    for _ in 0..frame_count {
+        last_stats = backend.render_frame(&RenderFrameInput {
+            camera: &scene.camera,
+            lights: &scene.accent_lights,
+            cutaway_y: scene.consumer.cutaway_y(),
+        });
     }
 
-    let remeshed = consumer.drain_remesh_queue();
-    let runner_state = consumer.renderable(runner).expect("runner renderable");
+    let runner_state = scene
+        .consumer
+        .renderable(scene.runner)
+        .expect("runner renderable");
     println!(
-        "Completed {} ticks | solid voxels: {} | dirty chunks queued: {} | renderables: {} | runner face: {:?} (atlas #{})",
-        sim.tick(),
-        sim.voxels().solid_voxel_count(),
-        remeshed.len(),
-        consumer.renderable_count(),
+        "Backend: {} | viewport: {}x{} | frames: {} | ticks: {}",
+        backend.name(),
+        last_stats.width,
+        last_stats.height,
+        frame_count,
+        scene.sim.tick(),
+    );
+    println!(
+        "Scene: solid_voxels={} | chunks={} | visible_faces={} | culled_faces={} | triangles_submitted={} | triangles_rasterized={} | active_lights={} | renderables={} | runner_face={:?} (atlas #{})",
+        last_stats.solid_voxels,
+        last_stats.active_chunks,
+        last_stats.visible_faces,
+        last_stats.culled_faces,
+        last_stats.triangles_submitted,
+        last_stats.triangles_rasterized,
+        last_stats.active_lights,
+        scene.consumer.renderable_count(),
         runner_state.expression,
         runner_state.expression_atlas_index,
     );
+
+    if let Some(ref screenshot_path) = opts.window.screenshot_path {
+        let fb = backend
+            .framebuffer()
+            .expect("software backend provides an RGBA framebuffer for PNG export");
+        match fb.write_png(screenshot_path) {
+            Ok(bytes_written) => {
+                println!(
+                    "Saved screenshot: {} ({}x{}, {} bytes)",
+                    screenshot_path.display(),
+                    fb.width(),
+                    fb.height(),
+                    bytes_written,
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "error: failed to write screenshot to {}: {err}",
+                    screenshot_path.display()
+                );
+                process::exit(1);
+            }
+        }
+    }
 }
 
 fn inspect_workspace_slice_manifests() {

@@ -13,3 +13,23 @@ fallbacks = ["tag:structural_wall", "core:voxel_solid"]
 id = "slice_voxel_build:catwalk_grate"
 tags = ["walkable_floor"]
 fallbacks = ["tag:walkable_floor", "core:voxel_solid"]
+
+[[elements]]
+id = "slice_voxel_build:neon_cyan_trim"
+tags = ["emissive_trim"]
+fallbacks = ["tag:emissive_trim", "core:voxel_solid"]
+
+[[elements]]
+id = "slice_voxel_build:neon_magenta_trim"
+tags = ["emissive_trim"]
+fallbacks = ["tag:emissive_trim", "core:voxel_solid"]
+
+[[elements]]
+id = "slice_voxel_build:chrome_steel_frame"
+tags = ["structural_wall"]
+fallbacks = ["tag:structural_wall", "core:voxel_solid"]
+
+[[elements]]
+id = "slice_voxel_build:neon_amber_beacon"
+tags = ["emissive_trim"]
+fallbacks = ["tag:emissive_trim", "core:voxel_solid"]

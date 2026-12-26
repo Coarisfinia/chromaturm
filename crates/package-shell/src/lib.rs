@@ -5,5 +5,7 @@
 //! [`chromaturm_core::CoreCommand`]s.
 
 pub mod render_consumer;
+pub mod renderer;
+pub mod scene;
 pub mod ui;
 pub mod window;

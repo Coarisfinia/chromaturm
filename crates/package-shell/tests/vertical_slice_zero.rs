@@ -120,3 +120,32 @@ fn vertical_slice_zero_headless_end_to_end() {
     );
     assert_eq!(consumer.drain_remesh_queue().len(), 1);
 }
+
+#[test]
+fn milestone1_rooftop_scene_renders_valid_png_via_renderer_backend() {
+    use chromaturm_shell::renderer::software::SoftwareRenderer;
+    use chromaturm_shell::renderer::{RenderFrameInput, RendererBackend};
+    use chromaturm_shell::scene::build_rooftop_demo_scene;
+
+    let scene = build_rooftop_demo_scene(16);
+    assert!(scene.sim.voxels().solid_voxel_count() > 100);
+    assert!(!scene.dirty_chunks_remeshed.is_empty());
+
+    let mut renderer = SoftwareRenderer::new(320, 180);
+    renderer.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
+
+    let stats = renderer.render_frame(&RenderFrameInput {
+        camera: &scene.camera,
+        lights: &scene.accent_lights,
+        cutaway_y: scene.consumer.cutaway_y(),
+    });
+    assert_eq!(stats.solid_voxels, scene.sim.voxels().solid_voxel_count());
+    assert!(stats.culled_faces > 0);
+    assert!(stats.visible_faces > 0);
+    assert!(stats.triangles_rasterized > 100);
+    assert!(stats.pixels_shaded > 5_000);
+
+    let png = renderer.framebuffer().unwrap().encode_png();
+    assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    assert!(png.len() > 320 * 180 * 4);
+}

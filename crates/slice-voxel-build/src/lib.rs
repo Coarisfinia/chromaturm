@@ -16,6 +16,10 @@ pub const BUILT_VOXEL_COUNT_KEY: TypedKey<u64> = TypedKey::new("slice_voxel_buil
 /// Material IDs used by the vertical slice zero rooftop apartment scene.
 pub const MAT_NEON_CONCRETE: VoxelMaterialId = 1;
 pub const MAT_CATWALK_GRATE: VoxelMaterialId = 2;
+pub const MAT_NEON_CYAN: VoxelMaterialId = 3;
+pub const MAT_NEON_MAGENTA: VoxelMaterialId = 4;
+pub const MAT_CHROME_STEEL: VoxelMaterialId = 5;
+pub const MAT_NEON_AMBER: VoxelMaterialId = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildDesignation {
@@ -74,6 +78,34 @@ impl Slice for VoxelBuildSlice {
                     .floor(CorePrimitive::VoxelSolid),
             )
             .with_tag("walkable_floor"),
+            ElementRegistration::new(
+                "slice_voxel_build:neon_cyan_trim",
+                FallbackChain::builder()
+                    .prefer_tag("tag:emissive_trim")
+                    .floor(CorePrimitive::VoxelSolid),
+            )
+            .with_tag("emissive_trim"),
+            ElementRegistration::new(
+                "slice_voxel_build:neon_magenta_trim",
+                FallbackChain::builder()
+                    .prefer_tag("tag:emissive_trim")
+                    .floor(CorePrimitive::VoxelSolid),
+            )
+            .with_tag("emissive_trim"),
+            ElementRegistration::new(
+                "slice_voxel_build:chrome_steel_frame",
+                FallbackChain::builder()
+                    .prefer_tag("tag:structural_wall")
+                    .floor(CorePrimitive::VoxelSolid),
+            )
+            .with_tag("structural_wall"),
+            ElementRegistration::new(
+                "slice_voxel_build:neon_amber_beacon",
+                FallbackChain::builder()
+                    .prefer_tag("tag:emissive_trim")
+                    .floor(CorePrimitive::VoxelSolid),
+            )
+            .with_tag("emissive_trim"),
         ]
     }
 
