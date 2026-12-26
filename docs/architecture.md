@@ -107,44 +107,38 @@ To keep the WASM boundary fast without chatty FFI overhead, the event bus uses *
 
 ## 5. Rendering & UI Architecture (`wgpu` + `winit` + `egui`)
 
-Designed to hit locked 144+ FPS with **100+ multi-story voxel buildings, 200+ colonists, 300+ furniture props, and dense neon lighting**—combining **tactical voxel clarity zoomed out** with **expressive, agent-friendly Stylized PBR zoomed in**.
+Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay fast without over-engineering v1:
+- **v1 (Step 2):** A single cohesive **stylized-voxel + articulated-voxel-pawn** pipeline (100% aligned with `AGENTS.md`'s simple-voxel rule) with face-culled/2D greedy chunk meshing, 4-corner vertex AO, watertight capped floor cutaways, 2D expressive face decals, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
+- **Later Milestone (Step 6 — Post-Benchmark Polish & AAA Scaling):** Dual-Scale `.glb`/voxel pipeline, Local Asset Baker, GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling, Triplanar PBR + GTAO, VAT compute skinning, and Clustered Forward+ — unlocked only when Step 4 benchmarks or real `.glb` art assets demand them.
 
-### A. Decoupled Sync: The Typed `RenderDelta` Stream
-* **Simulation (Thin Core):** Runs at a fixed tick (20–30 Hz). At the end of each tick, it emits a strictly typed `RenderDelta` buffer containing only what changed: dirty voxel chunk coordinates, updated entity transforms, animation/expression IDs, and light deltas.
-* **Renderer (`wgpu` Shell):** Runs uncapped (60–144+ FPS), consumes `RenderDelta`, updates GPU buffers, and smoothly interpolates colonist transforms between Tick $N-1$ and Tick $N$. Zero lock contention.
+### A. Decoupled Sync: The Typed `RenderDelta` Stream *(v1)*
+* **Simulation (Thin Core):** Runs at a fixed tick (20–30 Hz). At the end of each tick, it emits a strictly typed `RenderDelta` buffer containing only what changed: dirty voxel chunk snapshots (`Option<Arc<VoxelChunk>>`), updated entity transforms, animation/expression IDs, and light/spark deltas.
+* **Renderer (`wgpu` Shell):** Runs uncapped (60–144+ FPS), consumes `RenderDelta` (never reading `Simulation::voxels()` directly), updates per-chunk GPU buffers, and smoothly interpolates colonist transforms between Tick $N-1$ and Tick $N$. Zero lock contention.
 
-### B. Dual-Scale Visual Pipeline & Diegetic Zoom Transition
-* **Zoomed Out (Tactical Netrunner View):** Crisp, color-coded voxel silhouettes for buildings, props, and pawns with clean architectural massing and data overlays (heatmaps, power grids, mood icons). Pure *RimWorld* / *Stonehearth* readability.
-* **Zoomed In (Live Optical Feed):** Crossing the zoom threshold triggers a fast, diegetic cyberpunk transition (subtle scanline / chromatic-aberration iris wipe) into smooth Stylized PBR characters, detailed props, and wet neon interiors—nailing the *Sims* domestic vibe without an uncanny LOD pop.
+### B. Voxel Buildings & Watertight Floor Cutaways *(v1)*
+* **Chunking & Per-Chunk Meshing:** World is partitioned into `32×32×32` chunks. Dirty chunks are face-culled / 2D greedy meshed with 4-corner vertex AO and uploaded to per-chunk GPU vertex/index buffers.
+* **Watertight Floor Cutaways:** Slicing at `cutaway_y` cleanly caps exposed wall cross-sections (solid top caps rather than hollow discarded walls) and hides upper-floor entities/effects above the cutaway plane.
 
-### C. Voxel Buildings (100+ Structures): Binary Greedy Meshing + Triplanar PBR
-* **Chunking & Async Meshing:** World is partitioned into `32×32×32` chunks. Background worker threads run **Binary Greedy Meshing** in microseconds on dirty chunks.
-* **Tight Vertex Packing & GPU Megabuffer:** Pack voxel vertices into **4–8 bytes** (local XYZ, normal, AO, material index) and sub-allocate into a single arena-managed GPU megabuffer drawn in **1–2 draw calls** via `multi_draw_indirect` + compute-shader frustum culling.
-* **Triplanar PBR & Beveled Normals (Up Close):** To prevent style clash with smooth pawns when zoomed in, voxel surfaces are shaded via **Triplanar PBR materials** (wet concrete, brushed steel, neon grates, tiled walls) with world-space grime, **GTAO**, and cheap shader-level edge beveling to soften 90° corners.
-* **Instant Floor Cutaways:** Pass a `cutaway_y` uniform to the shader and discard fragments (or cull indirect draw commands) above the active floor level. Zero CPU remeshing.
+### C. Colonists & Props *(v1)*
+* **Articulated Simple Voxel Assemblies:** Colonists and props render from data-driven voxel box prefabs (head/torso/arms/legs, vending kiosks, beds, rain collectors) defined in shared `lib-*` descriptors — zero hardcoded `slice-*` imports in Shell.
+* **2D Decal Face / Visor Expressions:** Swapping expressions (`neutral`, `happy`, `annoyed`, `caffeinated`, `cyberpsychosis_twitch`) is a single integer atlas/visor offset driven by `RenderDelta`.
 
-### D. Colonists (200+): 1 Shared Rig + 2D Expressive Face Atlases
-* **Single Master Humanoid Rig:** Every colonist shares one stylized rig and shared animation library driven via GPU-instanced compute skinning / Vertex Animation Textures (VAT).
-* **Modular `.glb` Attachments:** Cyberarms, trenchcoats, visors, and hairstyles are `.glb` pieces snapped to bone sockets.
-* **2D Decal Face Atlases:** Instead of complex 50-bone facial rigs, project a crisp 2D eye/brow/mouth texture atlas onto the stylized head. Swapping expressions (`annoyed`, `caffeinated`, `cyberpsychosis_twitch`) is a single integer UV offset driven directly by `slice_needs` events.
-
-### E. Furniture & Props (300+): Palette-Mapped PBR (Zero UV Hell)
-* **Material Palette Workflow:** Props are clean, beveled `.glb` meshes using flat material IDs or a tiny 16×16 color/roughness/metallic/emissive lookup texture—eliminating manual UV unwrapping and making procedural/agent-generated assets effortless.
-* **GPU Instancing:** Shared mesh buffer rendered via `draw_indexed_indirect`.
-
-### F. Deterministic Async Local Asset Baker (`.glb` $\rightarrow$ Voxel LOD)
-* **Single Source of Truth:** Slices ship only their stylized `.glb` assets in `/slices/<id>/assets/`.
-* **Background Baking:** When the slice watcher detects a new/updated slice (in parallel with Wasmtime compilation), a deterministic Rust Asset Baker voxelizes each `.glb` (surface voxelization + dominant PBR albedo/emissive sampling $\rightarrow$ binary greedy mesh) and caches the tiny zoomed-out voxel LOD on disk keyed by the asset's SHA-256 hash.
-* **Low Barrier to Entry:** If a slice author only provides a quick voxel model and no `.glb`, the renderer uses it at both zoom levels with triplanar/beveled PBR shading up close.
-
-### G. Cyberpunk Lighting Pipeline
+### D. Cyberpunk Lighting & Post-Processing *(v1)*
 * **Voxel RGB Light Propagation:** Fast flood-fill RGB lightmaps per chunk provide true colored neon bounce light through alleys and apartment windows at near-zero GPU cost.
-* **Clustered Forward+:** Frustum-clustered lighting for dozens/hundreds of dynamic point and spot lights (flickering holograms, streetlamps, welding sparks).
-* **Post-Processing:** GTAO, HDR tone mapping, and multi-pass bloom in `wgpu` for the signature neon glow.
+* **Dynamic Point Lights (≤64):** Storage/uniform buffer for live flickering signs, welding/vending sparks, and visor glows.
+* **Post-Processing:** HDR ACES tone mapping and multi-pass bloom in `wgpu` for the signature Chromaturm neon glow.
 
-### H. UI Layer (`egui`)
+### E. UI Layer (`egui`) *(v1)*
 * Integrated directly into the `winit` + `wgpu` render pass (`egui-wgpu` + `egui-winit`).
-* Reads immutable UI snapshots from Core and dispatches typed `CoreCommand`s back onto the event bus (build designations, job assignments, cutaway floor controls, slice permission modals).
+* Reads immutable UI snapshots and dispatches typed `UiClick` / `CoreCommand` actions back onto the event bus (build designations, job assignments, cutaway floor controls, slice permission modals).
+
+### F. Deferred Visual & GPU Scaling Upgrades *(Later Milestone — Step 6)*
+Moved out of v1 until real `.glb` art assets (tracked in `docs/asset-todos.md`) or Step 4 stress-test benchmarks justify the complexity:
+* **Dual-Scale Optical-Feed Pipeline & `.glb` → Voxel Local Asset Baker:** Stylized PBR `.glb` props/colonists zoomed in with diegetic scanline/chromatic-aberration zoom transition and SHA-256 cached background `.glb` voxelization.
+* **1 Shared Humanoid Rig + VAT Compute Skinning + Modular `.glb` Bone Sockets:** Upgrading articulated voxel pawns to skinned `.glb` colonists with cyberarm/trenchcoat/hair sockets.
+* **GPU Arena Megabuffer + `multi_draw_indirect` + Compute Frustum Culling:** Tight 4–8 byte packed voxel vertices drawn in 1–2 indirect draw calls.
+* **Triplanar PBR + Shader Edge Beveling + GTAO:** World-space wet concrete grime, micro-beveled corners, and screen-space ambient occlusion.
+* **Clustered Forward+ Lighting:** Scaling past 64 dynamic lights into hundreds of frustum-clustered point/spot lights.
 
 ---
 
@@ -268,37 +262,47 @@ We will build the smallest possible runnable executable first, then benchmark re
   * Implement `crates/package-slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
   * Verify with a headless CLI test that loads two dummy `.wasm` slices and exchanges typed events across ticks.
 
-### Step 2: The Thin Wrapper (`wgpu` + `winit` + `egui`)
-* **Goal:** A window rendering the Core's `RenderDelta` stream at 60–144+ FPS with the dual-scale visual pipeline.
+### Step 2: The Thin Wrapper (`wgpu` + `winit` + `egui` — Cohesive Voxel v1)
+* **Goal:** A window rendering the Core's `RenderDelta` stream at 60–144+ FPS with a cohesive stylized-voxel look and zero hardcoded slice imports.
 * **Deliverables:**
-  * Set up `winit` windowing, `wgpu` device/surface, and `egui` overlay (including the Slice Changes & Permissions Modal).
-  * Implement the decoupled `RenderDelta` channel between Core (20–30 Hz) and Shell (uncapped FPS) with transform interpolation.
-  * Build the initial voxel chunk mesher (binary greedy meshing + triplanar PBR shader) and camera + `cutaway_y` floor slider in `egui`.
-  * Build the GPU-instanced Stylized PBR pipeline (palette-mapped `.glb` props, 1 shared colonist rig + 2D face atlas) and the async Local Asset Baker for zoomed-out voxel LODs + optical-feed zoom transition.
+  * Set up `winit` windowing (with `--screenshot` + `--auto-close-frames` unattended safety), `wgpu` device/surface, and `egui` overlay (including the Slice Changes & Permissions Modal and `cutaway_y` floor slider).
+  * Implement the decoupled `RenderDelta` channel (carrying COW dirty chunk snapshots) between Core (20–30 Hz) and Shell (uncapped FPS) with transform interpolation.
+  * Build per-chunk face-culled/2D greedy voxel meshing + 4-corner vertex AO + watertight capped floor cutaways.
+  * Build data-driven articulated voxel pawn & prop rendering + 2D expressive face/visor offsets + Voxel RGB light propagation + ≤64 dynamic point lights + HDR ACES bloom.
 
 ### Step 3: Vertical Slice Zero (First Runnable Executable)
-* **Goal:** A playable, cross-platform executable proving the entire end-to-end loop—including live slice hot-loading, asset baking, and fallback resolution.
+* **Goal:** A playable, cross-platform executable proving the entire end-to-end loop—including live slice hot-loading and fallback resolution.
 * **Deliverables:**
-  * **Scene:** One cyberpunk rooftop apartment (`32×32×32` chunk) with 2 pawns, 3 needs (Hunger, Sleep, Entertainment), and 3 palette-mapped `.glb` props (Bed, Synth-Noodle Vending Machine, Neon TV).
-  * **Four Identical WASM Slices in `/slices`:**
+  * **Scene:** One cyberpunk rooftop apartment (`32×32×32` chunk) with 2 voxel pawns, 3 needs (Hunger, Sleep, Entertainment), and simple voxel props (Bed, Synth-Noodle Vending Machine, Neon TV, Rain Collector).
+  * **Uniform WASM Slices in `/slices`:**
     1. `slice-voxel-build`
     2. `slice-movement`
     3. `slice-needs`
-    4. `slice-faulty-vending` (Subscribes to `CoreEvent::ItemDispensed`, rolls a 10% chance, emits `CoreCommand::ModifyNeed { pawn, need: Mood, delta: -20 }` + `CoreEvent::SparkEffect` + swaps pawn 2D face atlas to `annoyed`).
+    4. `slice-faulty-vending` (Subscribes to `CoreEvent::ItemDispensed`, rolls a 10% chance, emits `CoreCommand::ModifyNeed { pawn, need: Mood, delta: -20 }` + `CoreEvent::SparkEffect` + swaps pawn expression to `annoyed`).
+    5. `slice-acid-rain` (Weather cycle + roof-aware shelter detection + exposed pawn/electronics reactions).
   * Confirm identical execution on Windows, Linux, and macOS, and test dropping/removing a slice mid-game via the async tick-barrier loader.
 
 ### Step 4: Benchmarking & Architectural Validation
-* **Goal:** Replace assumptions with hard numbers before scaling up gameplay features.
-* **Stress-Test Harness:** Generate a synthetic city inside the runnable executable with **100+ multi-story voxel buildings, 200+ active colonists, 300+ furniture props, and 100+ dynamic neon lights**.
+* **Goal:** Replace assumptions with hard numbers before scaling up gameplay or GPU complexity.
+* **Stress-Test Harness:** Generate a synthetic city inside the runnable executable with **100+ multi-story voxel buildings, 200+ active colonists, 300+ voxel props, and 64+ dynamic neon lights**.
 * **Benchmarks to Run:**
-  1. **Slice Boundary & Bus Throughput:** Measure `sim_tick` latency with 10+ active `wasm32-wasip3` slices processing thousands of batched events per tick. Compare against a native baseline (and evaluate whether `stabby` or batch-layout tuning is ever warranted).
-  2. **Voxel Meshing & Dual-Scale Rendering:** Measure chunk remesh times under heavy simultaneous building/destruction, Local Asset Baker throughput, and GPU frame times at both Tactical Voxel zoom and Stylized PBR close-up zoom.
-  3. **Lighting & Post-Processing:** Profile Voxel RGB light propagation vs. Clustered Forward+ + GTAO + HDR bloom to lock in the target lighting budget.
-* **Decision Gate:** Use the benchmark data to finalize buffer layouts, chunk sizes, tick rates, and threading strategy.
+  1. **Slice Boundary & Bus Throughput:** Measure `sim_tick` latency with 10+ active WASM slices processing thousands of batched events per tick.
+  2. **Voxel Meshing & Rendering:** Measure per-chunk remesh times under heavy simultaneous building/destruction and GPU frame times.
+  3. **Lighting & Post-Processing:** Profile Voxel RGB light propagation + dynamic point lights + HDR bloom to decide whether GPU megabuffers or Clustered Forward+ are actually needed.
+* **Decision Gate:** Use benchmark data to decide which Step 6 upgrades earn their complexity.
 
 ### Step 5: Vertical Expansion & Core Gameplay
 * **Goal:** Build out the full *Sims* × *RimWorld* × *Stonehearth* cyberpunk experience as modular slices.
 * **Deliverables:**
   * Core gameplay slices: `slice-cyberware`, `slice-social`, `slice-economy`, `slice-jobs`, `slice-city-director`.
   * Deterministic save/load pipeline (Core tables + `TypedStore` + slice snapshots + dormant tombstones).
-  * Slice-to-slice WIT contract registry and hot-reload workflow for rapid iteration.
+  * Slice-to-slice typed contract registry and hot-reload workflow for rapid iteration.
+
+### Step 6: Later Milestone — Visual Polish & GPU Scaling Upgrades (Deferred)
+* **Goal:** Layer in AAA visual fidelity and GPU-driven scaling only after core gameplay is fun and Step 4 benchmarks / real `.glb` art assets justify them.
+* **Deferred Deliverables:**
+  * Dual-Scale Optical-Feed zoom transition & `.glb` Stylized PBR pipeline + SHA-256 cached Local Asset Baker (`.glb` → Voxel LOD).
+  * Single Master Humanoid Rig + GPU-instanced VAT compute skinning + modular `.glb` bone-socket attachments.
+  * GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling + 4–8 byte packed voxel vertices.
+  * Triplanar PBR + shader edge beveling + GTAO.
+  * Clustered Forward+ lighting for hundreds of dynamic point/spot lights.
