@@ -1,0 +1,335 @@
+//! Tick-batched Central Event Bus with Tier 1 Core events and Tier 4
+//! slice-to-slice typed contract routing (Architecture Sections 3 & 4).
+
+use std::collections::BTreeMap;
+
+use chromaturm_slice_sdk::{
+    ContractError, ContractEventEnvelope, ContractTopic, CoreCommand, CoreEvent, EventTopic,
+    SliceContractEvent,
+};
+
+/// Commands emitted by a single slice during one tick, applied in deterministic slice load order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandBatch {
+    pub slice_id: String,
+    pub commands: Vec<CoreCommand>,
+}
+
+/// Central tick-batched event bus.
+///
+/// Events emitted during Tick `N` are queued for delivery at the start of Tick `N + 1`,
+/// ensuring every active slice receives a single contiguous filtered batch per tick.
+///
+/// Tier 4 cross-slice contract envelopes are strictly verified by `(interface_id, schema_hash)`
+/// at registration, publish, and delivery boundaries so mismatched schemas are rejected cleanly.
+#[derive(Debug, Default)]
+pub struct EventBus {
+    current_tick_events: Vec<CoreEvent>,
+    next_tick_events: Vec<CoreEvent>,
+    /// Canonical `interface_id -> (schema_hash, ref_count)` for mounted Tier 4 contracts.
+    registered_contracts: BTreeMap<String, (u64, usize)>,
+    /// Runtime schema-mismatch errors rejected since the last drain.
+    rejected_contracts: Vec<ContractError>,
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a Tier 4 contract topic's canonical `schema_hash`.
+    ///
+    /// Multiple slices referencing the same `interface_id` must agree on the exact
+    /// `schema_hash`; any mismatch is rejected immediately with [`ContractError::SchemaMismatch`].
+    pub fn register_contract(&mut self, topic: ContractTopic) -> Result<(), ContractError> {
+        if let Some((existing_hash, count)) = self.registered_contracts.get_mut(topic.interface_id)
+        {
+            if *existing_hash != topic.schema_hash {
+                let err = ContractError::SchemaMismatch {
+                    interface_id: topic.interface_id.to_string(),
+                    expected: *existing_hash,
+                    found: topic.schema_hash,
+                };
+                self.rejected_contracts.push(err.clone());
+                return Err(err);
+            }
+            *count += 1;
+        } else {
+            self.registered_contracts
+                .insert(topic.interface_id.to_string(), (topic.schema_hash, 1));
+        }
+        Ok(())
+    }
+
+    /// Releases one slice's registration for a Tier 4 contract topic (called on unmount).
+    pub fn unregister_contract(&mut self, topic: ContractTopic) {
+        if let Some((existing_hash, count)) = self.registered_contracts.get_mut(topic.interface_id)
+            && *existing_hash == topic.schema_hash
+        {
+            if *count <= 1 {
+                self.registered_contracts.remove(topic.interface_id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    /// Returns the registered canonical `schema_hash` for `interface_id`, if any.
+    pub fn registered_schema_hash(&self, interface_id: &str) -> Option<u64> {
+        self.registered_contracts
+            .get(interface_id)
+            .map(|(hash, _)| *hash)
+    }
+
+    /// Publishes a strongly typed Tier 4 [`SliceContractEvent`] onto the next-tick bus
+    /// with runtime `schema_hash` verification.
+    pub fn publish_contract<E: SliceContractEvent>(
+        &mut self,
+        event: &E,
+    ) -> Result<(), ContractError> {
+        self.enqueue_contract_envelope(event.to_envelope())
+    }
+
+    /// Validates and enqueues a raw Tier 4 [`ContractEventEnvelope`] for the upcoming tick.
+    ///
+    /// Rejects the envelope immediately if `interface_id` is registered with a different
+    /// `schema_hash`, recording the [`ContractError`] for diagnostics.
+    pub fn enqueue_contract_envelope(
+        &mut self,
+        envelope: ContractEventEnvelope,
+    ) -> Result<(), ContractError> {
+        if let Some((expected_hash, _)) = self.registered_contracts.get(&envelope.interface_id)
+            && *expected_hash != envelope.schema_hash
+        {
+            let err = ContractError::SchemaMismatch {
+                interface_id: envelope.interface_id,
+                expected: *expected_hash,
+                found: envelope.schema_hash,
+            };
+            self.rejected_contracts.push(err.clone());
+            return Err(err);
+        }
+        self.next_tick_events.push(CoreEvent::Contract(envelope));
+        Ok(())
+    }
+
+    /// Enqueues an event to be delivered on the upcoming tick.
+    ///
+    /// If `event` is a Tier 4 [`CoreEvent::Contract`] whose `schema_hash` disagrees with
+    /// the registered schema, it is dropped and recorded in [`Self::rejected_contracts`].
+    pub fn enqueue_next(&mut self, event: CoreEvent) {
+        match event {
+            CoreEvent::Contract(envelope) => {
+                let _ = self.enqueue_contract_envelope(envelope);
+            }
+            other => self.next_tick_events.push(other),
+        }
+    }
+
+    /// Enqueues multiple events for the upcoming tick, validating any Tier 4 envelopes.
+    pub fn extend_next(&mut self, events: impl IntoIterator<Item = CoreEvent>) {
+        for event in events {
+            self.enqueue_next(event);
+        }
+    }
+
+    /// Transitions queued next-tick events into the active tick batch and prepends `TickStarted`.
+    pub fn begin_tick(&mut self, tick: u64) -> &[CoreEvent] {
+        self.current_tick_events.clear();
+        self.current_tick_events.push(CoreEvent::TickStarted(tick));
+        self.current_tick_events.append(&mut self.next_tick_events);
+        &self.current_tick_events
+    }
+
+    /// Returns all events in the current tick batch.
+    pub fn current_events(&self) -> &[CoreEvent] {
+        &self.current_tick_events
+    }
+
+    /// Filters current tick Tier 1 events matching `topics`.
+    ///
+    /// Tier 4 [`CoreEvent::Contract`] envelopes are never delivered through untyped
+    /// [`EventTopic`] subscriptions — use [`Self::filter_for_slice`] with explicit
+    /// [`ContractTopic`] subscriptions.
+    pub fn filter_for_topics(&self, topics: &[EventTopic]) -> Vec<CoreEvent> {
+        if topics.is_empty() {
+            return Vec::new();
+        }
+        self.current_tick_events
+            .iter()
+            .filter(|event| {
+                !matches!(event, CoreEvent::Contract(_)) && topics.contains(&event.topic())
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Filters the current tick batch for a slice's Tier 1 `topics` and Tier 4 `contracts`.
+    ///
+    /// Any Tier 4 envelope whose `interface_id` matches a subscribed [`ContractTopic`]
+    /// but carries a mismatched `schema_hash` is rejected cleanly (never delivered) and
+    /// logged in [`Self::rejected_contracts`].
+    pub fn filter_for_slice(
+        &mut self,
+        topics: &[EventTopic],
+        contracts: &[ContractTopic],
+    ) -> Vec<CoreEvent> {
+        if topics.is_empty() && contracts.is_empty() {
+            return Vec::new();
+        }
+
+        let mut out = Vec::new();
+        for event in &self.current_tick_events {
+            match event {
+                CoreEvent::Contract(envelope) => {
+                    for sub in contracts {
+                        if sub.interface_id == envelope.interface_id {
+                            if sub.schema_hash == envelope.schema_hash {
+                                out.push(CoreEvent::Contract(envelope.clone()));
+                            } else {
+                                self.rejected_contracts.push(ContractError::SchemaMismatch {
+                                    interface_id: envelope.interface_id.clone(),
+                                    expected: sub.schema_hash,
+                                    found: envelope.schema_hash,
+                                });
+                            }
+                            break;
+                        }
+                    }
+                }
+                tier1 => {
+                    if topics.contains(&tier1.topic()) {
+                        out.push(tier1.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns all rejected Tier 4 contract schema mismatches accumulated so far.
+    pub fn rejected_contracts(&self) -> &[ContractError] {
+        &self.rejected_contracts
+    }
+
+    /// Drains and returns all rejected Tier 4 contract schema mismatches.
+    pub fn take_rejected_contracts(&mut self) -> Vec<ContractError> {
+        std::mem::take(&mut self.rejected_contracts)
+    }
+
+    /// Returns the number of events queued for the next tick.
+    pub fn pending_next_count(&self) -> usize {
+        self.next_tick_events.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chromaturm_slice_sdk::{
+        CodecError, EntityId, SparkEffectEvent, Vec3, decode_contract_events, fnv1a_64_str,
+    };
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct TestShortCircuitV1 {
+        entity: EntityId,
+        severity: u8,
+    }
+
+    impl SliceContractEvent for TestShortCircuitV1 {
+        const INTERFACE_ID: &'static str = "chromaturm:cyberware/events@0.1.0";
+        const SCHEMA_HASH: u64 = fnv1a_64_str("chromaturm:cyberware/events@0.1.0|v1");
+
+        fn encode_contract(&self) -> Vec<u8> {
+            let mut buf = Vec::with_capacity(9);
+            buf.extend_from_slice(&self.entity.to_u64().to_le_bytes());
+            buf.push(self.severity);
+            buf
+        }
+
+        fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+            if bytes.len() != 9 {
+                return Err(CodecError::UnexpectedEof);
+            }
+            let mut raw = [0u8; 8];
+            raw.copy_from_slice(&bytes[..8]);
+            Ok(Self {
+                entity: EntityId::from_u64(u64::from_le_bytes(raw)),
+                severity: bytes[8],
+            })
+        }
+    }
+
+    #[test]
+    fn filters_events_by_typed_subscription_topics() {
+        let mut bus = EventBus::new();
+        bus.enqueue_next(CoreEvent::SparkEffect(SparkEffectEvent {
+            position: Vec3::new(1.0, 2.0, 3.0),
+            intensity: 0.8,
+        }));
+        bus.enqueue_next(CoreEvent::SliceMounted("slice-needs".into()));
+
+        bus.begin_tick(0);
+
+        let spark_only = bus.filter_for_topics(&[EventTopic::SparkEffect]);
+        assert_eq!(spark_only.len(), 1);
+        assert!(matches!(spark_only[0], CoreEvent::SparkEffect(_)));
+
+        let tick_and_slice =
+            bus.filter_for_topics(&[EventTopic::TickStarted, EventTopic::SliceLifecycle]);
+        assert_eq!(tick_and_slice.len(), 2);
+    }
+
+    #[test]
+    fn routes_tier4_contract_events_and_rejects_mismatched_schema_hash() {
+        let mut bus = EventBus::new();
+        let valid_topic = ContractTopic::of::<TestShortCircuitV1>();
+        bus.register_contract(valid_topic).unwrap();
+
+        // Registering the same interface with a conflicting schema hash is rejected.
+        let wrong_topic = ContractTopic::new(TestShortCircuitV1::INTERFACE_ID, 0xBAD5_C4E1);
+        assert!(matches!(
+            bus.register_contract(wrong_topic),
+            Err(ContractError::SchemaMismatch { .. })
+        ));
+        assert_eq!(bus.take_rejected_contracts().len(), 1);
+
+        // Publish valid event.
+        let ev = TestShortCircuitV1 {
+            entity: EntityId::new(3, 1),
+            severity: 70,
+        };
+        bus.publish_contract(&ev).unwrap();
+
+        // Attempting to publish an envelope with a wrong schema_hash is rejected cleanly.
+        let bad_env = ContractEventEnvelope::new(
+            TestShortCircuitV1::INTERFACE_ID,
+            0xDEAD_BEEF,
+            ev.encode_contract(),
+        );
+        assert!(matches!(
+            bus.enqueue_contract_envelope(bad_env),
+            Err(ContractError::SchemaMismatch { .. })
+        ));
+        assert_eq!(bus.take_rejected_contracts().len(), 1);
+
+        bus.begin_tick(0);
+
+        // Tier 1 topic filter (even with EventTopic::Contract) never leaks Tier 4 contracts.
+        assert!(bus.filter_for_topics(&[EventTopic::Contract]).is_empty());
+
+        // Matching ContractTopic receives and decodes the exact typed event.
+        let matched = bus.filter_for_slice(&[], &[valid_topic]);
+        let decoded: Vec<TestShortCircuitV1> = decode_contract_events(&matched)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(decoded, vec![ev]);
+        assert!(bus.rejected_contracts().is_empty());
+
+        // Subscriber expecting a different schema_hash receives nothing and logs mismatch.
+        let mismatched = bus.filter_for_slice(&[], &[wrong_topic]);
+        assert!(mismatched.is_empty());
+        assert_eq!(bus.take_rejected_contracts().len(), 1);
+    }
+}

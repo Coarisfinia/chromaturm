@@ -3,17 +3,12 @@
 version = 4
 
 [[package]]
-name = "chromaturm-core"
-version = "0.1.0"
-dependencies = [
- "chromaturm-slice-sdk",
-]
-
-[[package]]
-name = "chromaturm-shell"
+name = "app-chromaturm"
 version = "0.1.0"
 dependencies = [
  "chromaturm-core",
+ "chromaturm-shell",
+ "lib-render-desc",
  "slice-acid-rain",
  "slice-faulty-vending",
  "slice-movement",
@@ -22,7 +17,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "chromaturm-core"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-crypto",
+]
+
+[[package]]
+name = "chromaturm-shell"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "lib-crypto",
+ "lib-render-desc",
+]
+
+[[package]]
 name = "chromaturm-slice-sdk"
+version = "0.1.0"
+
+[[package]]
+name = "lib-crypto"
+version = "0.1.0"
+
+[[package]]
+name = "lib-render-desc"
 version = "0.1.0"
 
 [[package]]
@@ -31,6 +51,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-render-desc",
 ]
 
 [[package]]
@@ -59,4 +80,5 @@ name = "slice-voxel-build"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+ "lib-render-desc",
 ]

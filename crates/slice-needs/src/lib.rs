@@ -172,8 +172,8 @@ impl Slice for NeedsSlice {
         }
 
         if !self.profiles.is_empty() {
-            let avg_mood: f32 = self.profiles.values().map(|p| p.mood).sum::<f32>()
-                / (self.profiles.len() as f32);
+            let avg_mood: f32 =
+                self.profiles.values().map(|p| p.mood).sum::<f32>() / (self.profiles.len() as f32);
             let _ = store.set(AVERAGE_MOOD_KEY, &avg_mood);
         }
 

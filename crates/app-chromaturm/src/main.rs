@@ -1,0 +1,278 @@
+//! Chromaturm Thin Binary Composition Root (`chromaturm`).
+//!
+//! Wires `core-sim` + `core-shell` + `lib-render-desc` + native dev-mode vertical slices.
+//! Consumes voxel chunks exclusively through `RenderDeltaConsumer::chunks()` (never reading
+//! `Simulation::voxels()` directly).
+//!
+//! CLI flags:
+//!   --screenshot <path>         Render the scene and write a PNG to <path>, then exit 0
+//!   --width <u32>               Render width in pixels (default: 1280)
+//!   --height <u32>              Render height in pixels (default: 720)
+//!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
+//!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
+//!   --camera <tactical|closeup> Camera framing preset (default: tactical)
+//!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
+
+use std::env;
+use std::fs;
+use std::ops::Sub;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use app_chromaturm::scene::build_rooftop_demo_scene;
+use chromaturm_core::{SliceManifest, assess_slice_change};
+use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
+use chromaturm_shell::renderer::software::SoftwareRenderer;
+use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
+use chromaturm_shell::ui::SliceModalRow;
+use chromaturm_shell::window::ShellWindowConfig;
+
+#[derive(Debug, Clone)]
+struct CliOptions {
+    window: ShellWindowConfig,
+    cutaway_y: i32,
+    camera_preset: CameraPreset,
+    acid_rain: bool,
+}
+
+impl Default for CliOptions {
+    fn default() -> Self {
+        Self {
+            window: ShellWindowConfig::default(),
+            cutaway_y: 16,
+            camera_preset: CameraPreset::Tactical,
+            acid_rain: false,
+        }
+    }
+}
+
+fn parse_cli_args() -> Result<CliOptions, String> {
+    let mut opts = CliOptions::default();
+    let mut args = env::args().skip(1);
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--screenshot" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --screenshot <path>".to_string())?;
+                opts.window.screenshot_path = Some(PathBuf::from(value));
+            }
+            "--width" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --width <u32>".to_string())?;
+                opts.window.width = value
+                    .parse::<u32>()
+                    .map_err(|e| format!("invalid --width '{value}': {e}"))?
+                    .max(1);
+            }
+            "--height" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --height <u32>".to_string())?;
+                opts.window.height = value
+                    .parse::<u32>()
+                    .map_err(|e| format!("invalid --height '{value}': {e}"))?
+                    .max(1);
+            }
+            "--auto-close-frames" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --auto-close-frames <u32>".to_string())?;
+                opts.window.auto_close_frames = Some(
+                    value
+                        .parse::<u32>()
+                        .map_err(|e| format!("invalid --auto-close-frames '{value}': {e}"))?
+                        .max(1),
+                );
+            }
+            "--cutaway-y" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --cutaway-y <i32>".to_string())?;
+                opts.cutaway_y = value
+                    .parse::<i32>()
+                    .map_err(|e| format!("invalid --cutaway-y '{value}': {e}"))?;
+            }
+            "--camera" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --camera <tactical|closeup>".to_string())?;
+                opts.camera_preset = CameraPreset::parse(&value)?;
+            }
+            "--acid-rain" => {
+                opts.acid_rain = true;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
+                );
+                process::exit(0);
+            }
+            other => {
+                return Err(format!("unknown argument: {other}"));
+            }
+        }
+    }
+
+    Ok(opts)
+}
+
+fn main() {
+    let opts = match parse_cli_args() {
+        Ok(opts) => opts,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!(
+                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
+            );
+            process::exit(2);
+        }
+    };
+
+    println!("=== Chromaturm Thin Wrapper (Milestone 4 Decoupled Composition Root) ===");
+
+    inspect_workspace_slice_manifests();
+
+    let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain);
+    println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
+
+    let mut backend: Box<dyn RendererBackend> = Box::new(SoftwareRenderer::with_palette(
+        opts.window.width,
+        opts.window.height,
+        scene.palette.clone(),
+    ));
+    backend.set_cutaway_y(scene.consumer.cutaway_y());
+    backend.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
+
+    let dynamic_mesh = build_dynamic_voxel_mesh(
+        &scene.consumer,
+        &scene.prefabs,
+        &scene.palette,
+        scene.interpolation_alpha,
+        scene.consumer.cutaway_y(),
+        scene.weather,
+    );
+
+    let camera_dist = scene.camera.position.sub(scene.camera.target).length();
+    let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
+
+    let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
+    let mut last_stats = Default::default();
+    for _ in 0..frame_count {
+        last_stats = backend.render_frame(&RenderFrameInput {
+            camera: &scene.camera,
+            lights: &scene.accent_lights,
+            cutaway_y: scene.consumer.cutaway_y(),
+            dynamic_mesh: Some(&dynamic_mesh),
+            weather: scene.weather,
+        });
+    }
+
+    let runner_vending_state = scene
+        .consumer
+        .renderable(scene.runner_vending)
+        .expect("vending runner renderable");
+    let runner_rooftop_state = scene
+        .consumer
+        .renderable(scene.runner_rooftop)
+        .expect("rooftop runner renderable");
+
+    println!(
+        "Backend: {} | viewport: {}x{} | camera: {} ({:?}, dist={:.1}) | cutaway_y: {} | frames: {} | ticks: {}",
+        backend.name(),
+        last_stats.width,
+        last_stats.height,
+        scene.camera_preset.as_str(),
+        visual_scale,
+        camera_dist,
+        scene.consumer.cutaway_y(),
+        frame_count,
+        scene.sim.tick(),
+    );
+    if let Some(w) = scene.weather {
+        println!(
+            "Weather (lib-render-desc): phase={:?} | intensity={:.2} | tick_in_phase={}/{} | rain_streaks={}",
+            w.phase, w.intensity, w.phase_tick, w.phase_duration, last_stats.rain_streaks
+        );
+    }
+    println!(
+        "Scene: cached_solid_voxels={} | visible_voxels={} | chunks={} | visible_faces={} | culled_faces={} | entities_drawn={}/{} | sparks={} | triangles_submitted={} | triangles_rasterized={} | active_lights={}",
+        scene.consumer.solid_voxel_count(),
+        last_stats.solid_voxels,
+        last_stats.active_chunks,
+        last_stats.visible_faces,
+        last_stats.culled_faces,
+        last_stats.dynamic_entities,
+        scene.consumer.renderable_count(),
+        last_stats.spark_bursts,
+        last_stats.triangles_submitted,
+        last_stats.triangles_rasterized,
+        last_stats.active_lights,
+    );
+    println!(
+        "Runners: ground_sheltered={:?} (atlas #{}) | rooftop_exposed={:?} (atlas #{})",
+        runner_vending_state.expression,
+        runner_vending_state.expression_atlas_index,
+        runner_rooftop_state.expression,
+        runner_rooftop_state.expression_atlas_index,
+    );
+
+    if let Some(ref screenshot_path) = opts.window.screenshot_path {
+        let fb = backend
+            .framebuffer()
+            .expect("software backend provides an RGBA framebuffer for PNG export");
+        match fb.write_png(screenshot_path) {
+            Ok(bytes_written) => {
+                println!(
+                    "Saved screenshot: {} ({}x{}, {} bytes)",
+                    screenshot_path.display(),
+                    fb.width(),
+                    fb.height(),
+                    bytes_written,
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "error: failed to write screenshot to {}: {err}",
+                    screenshot_path.display()
+                );
+                process::exit(1);
+            }
+        }
+    }
+}
+
+fn inspect_workspace_slice_manifests() {
+    let manifest_paths = [
+        "crates/slice-voxel-build/manifest.toml",
+        "crates/slice-movement/manifest.toml",
+        "crates/slice-needs/manifest.toml",
+        "crates/slice-faulty-vending/manifest.toml",
+        "crates/slice-acid-rain/manifest.toml",
+    ];
+
+    for rel in manifest_paths {
+        let path = Path::new(rel);
+        if let Ok(raw) = fs::read_to_string(path) {
+            match SliceManifest::parse_toml(&raw) {
+                Ok(manifest) => {
+                    let assessment = assess_slice_change(&manifest, "dev-local-sha256", None);
+                    let row = SliceModalRow::from_assessment(&assessment);
+                    println!(
+                        "  [manifest] {} v{} -> default_checked={} ({:?}), elements={}",
+                        row.slice_id,
+                        manifest.version,
+                        row.checked,
+                        row.badge.unwrap_or("none"),
+                        manifest.elements.len(),
+                    );
+                }
+                Err(err) => {
+                    eprintln!("  [manifest] FAILED to parse {rel}: {err}");
+                }
+            }
+        }
+    }
+}

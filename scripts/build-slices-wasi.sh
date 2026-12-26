@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds every uniform vertical slice crate (`crates/slice-*`) for WASI 0.3
-# (`wasm32-wasip3`) and stages the runtime distribution layout (Architecture Section 8):
+# (`wasm32-wasip3`) and stages the runtime distribution layout (Architecture Section 8)
+# alongside the `core-sim` / `core-shell` / `app-chromaturm` workspace layout:
 #
 #   <out>/slices/<slice-id>/
 #     ├── manifest.toml

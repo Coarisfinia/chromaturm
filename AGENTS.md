@@ -12,26 +12,26 @@
 
 - **Always use Orca-managed Git worktrees** under `/home/felix/_dev/workspaces/chromaturm/` for implementation work; merge verified milestones into `main` at `/home/felix/_dev/chromaturm`.
 - **Keep the repo root tidy** (`Cargo.toml`, `Cargo.lock`, `README.md`, `AGENTS.md`, `docs/`, `crates/`):
-  - Shared pure libraries live under `crates/lib-*` (`lib-slice-sdk`, `lib-render-desc`, `lib-crypto`, etc.) — may **never** import `core-*`, `slice-*`, or `app-*`.
-  - Core runtime & shell packages live under `crates/core-*` (`core-sim`, `core-shell`).
-  - WIT protocol definitions live inside `crates/lib-slice-sdk/wit/`.
+  - Shared pure libraries live under `crates/lib-*` (`lib-slice-sdk`, `lib-render-desc`, `lib-crypto`) — may **never** import `core-*`, `slice-*`, or `app-*`.
+  - Engine/host core crates live under `crates/core-*` (`core-sim`, `core-shell`) — may **never** import `slice-*` or `app-*`, may import `lib-*`.
+  - WIT protocol definitions live inside `crates/lib-slice-sdk/wit/core-protocol.wit` (and other `crates/lib-*` crates).
   - Uniform vertical slices live under `crates/slice-*`.
   - Thin binary composition root lives under `crates/app-*` (`app-chromaturm`).
-- **Hard dependency boundaries (enforced by automated workspace tests):**
-  - `core-*` crates (including `core-sim` and `core-shell`) may **never** import any `slice-*` or `app-*` crate.
-  - Both `core-*` and `slice-*` **may** import `lib-*` crates.
-  - `slice-*` crates may **never** import `core-*` or `app-*` in `[dependencies]` (dev-dep on `core-sim` for headless integration tests only).
-  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in `crates/app-*`, never inside `core-*` or `lib-*`.
+- **Zero-exception hard dependency boundaries (enforced by `crates/core-sim/tests/dependency_boundaries.rs`):**
+  - `crates/lib-*` may **never** import `core-*`, `slice-*`, or `app-*` (only other `lib-*` if needed).
+  - `crates/core-*` (`core-sim`, `core-shell`) may **never** import any `slice-*` or `app-*` crate (in `[dependencies]`, `[build-dependencies]`, or `[dev-dependencies]`); `core-sim` may never import `core-shell`.
+  - `crates/slice-*` may **never** import `core-*` or `app-*` in `[dependencies]` or `[build-dependencies]` (dev-dep on `core-sim` only for headless integration tests); both `core-*` and `slice-*` **may** import `lib-*` crates.
+  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in the thin binary composition root (`crates/app-*`), never inside `core-*` or `lib-*`.
 
 ## Architecture & Asset Guardrails
 
 - Source of truth: [docs/architecture.md](docs/architecture.md).
 - **100% Pure Rust** (`unsafe_code = "forbid"`), zero scripting languages, strict compile-time typing across the slice boundary.
-- **Zero rendering/GPU/windowing dependencies in `package-core`:** Keep the Thin Core completely headless and deterministic.
+- **Zero rendering/GPU/windowing dependencies in `core-sim`:** Keep the Thin Core completely headless and deterministic.
 - **One way for all:** Every gameplay feature is a uniform slice under `crates/slice-*` with its own `manifest.toml`.
 - **Simple voxel shapes only for agent-authored geometry:** Agents must **not** model anything more complicated than simple voxel shapes (blocky primitives / voxel assemblies). Any geometry or asset more complex than simple voxel shapes (e.g., stylized rigged colonists, beveled `.glb` furniture/props, detailed decals, VFX meshes) must be recorded as a TODO item in [docs/asset-todos.md](docs/asset-todos.md) rather than hand-modeled in code.
 
 ## Testing Strategy
 
 - **Headless simulation tests by default:** Test core systems, event bus routing, slices, fallbacks, persistence, and balance deterministically and headlessly via `cargo test --workspace` against `chromaturm-core`.
-- **Exactly one E2E click-through user flow (no more):** Maintain **one single** end-to-end test (`crates/package-shell/tests/e2e_user_journey.rs`) that exercises the full player click-through journey from start to finish (launch → Slice Changes Modal confirmation → interactive build/dispense/weather/cutaway clicks → rendered output → clean exit). Do **not** add additional E2E test suites; extend or keep that single canonical user journey up to date as major user-facing milestones land.
+- **Exactly one E2E click-through user flow (no more):** Maintain **one single** end-to-end test (`crates/app-chromaturm/tests/e2e_user_journey.rs`) that exercises the full player click-through journey from start to finish (launch → Slice Changes Modal confirmation → interactive build/dispense/weather/cutaway clicks → rendered output → clean exit). Do **not** add additional E2E test suites; extend or keep that single canonical user journey up to date as major user-facing milestones land.
