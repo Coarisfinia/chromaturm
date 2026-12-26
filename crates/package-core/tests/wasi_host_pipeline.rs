@@ -13,12 +13,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chromaturm_core::{
-    CodecError, ContractError, ContractEventEnvelope, ContractTopic, CoreCommand, CoreEvent,
-    CorePrimitive, ElementRegistration, EntityId, EventTopic, ExpressionChangedEvent, ExpressionId,
-    FallbackChain, HostError, HotReloadError, InProcessSliceHost, RawTypedStore, Simulation,
-    SimulationConfig, Slice, SliceChangeKind, SliceContractEvent, SliceError, SliceKind,
-    SliceRuntimeHost, Snapshot, SparkEffectEvent, SpawnEntityCmd, TickOutput, ToggleDefault,
-    Transform, TypedKey, TypedStore, Vec3, decode_contract_events, load_slices_lock,
+    Capability, CodecError, ContractError, ContractEventEnvelope, ContractTopic, CoreCommand,
+    CoreEvent, CorePrimitive, ElementRegistration, EntityId, EventTopic, ExpressionChangedEvent,
+    ExpressionId, FallbackChain, HostError, HotReloadError, InProcessSliceHost, RawTypedStore,
+    Simulation, SimulationConfig, Slice, SliceChangeKind, SliceContractEvent, SliceError,
+    SliceKind, SliceRuntimeHost, Snapshot, SparkEffectEvent, SpawnEntityCmd, StagedSliceOp,
+    TickOutput, ToggleDefault, Transform, TypedKey, TypedStore, Vec3, WasiCapabilityScope,
+    decode_contract_events, discover_slices, load_slices_lock, prepare_discovered_slice_op,
     save_slices_lock, scan_and_diff_slices, sha256_file, sha256_hex,
 };
 use chromaturm_core::sdk::fnv1a_64_str;
@@ -641,4 +642,140 @@ fallbacks = ["core:prop_static"]
     ));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prepare_discovered_slice_op_closes_toctou_sha256_gap_before_compilation() {
+    let root = temp_test_dir("toctou_sha256");
+    let slices_dir = root.join("slices");
+    let lock_path = root.join("slices_lock.toml");
+    let slice_dir = slices_dir.join("slice-toctou");
+    fs::create_dir_all(&slice_dir).unwrap();
+    fs::write(
+        slice_dir.join("manifest.toml"),
+        "id = \"slice-toctou\"\nversion = \"0.1.0\"\nwasm = \"slice.wasm\"\ncapabilities = [\"fs:isolated\"]\n",
+    )
+    .unwrap();
+    let original_wasm = b"\0asm\x01\0\0\0clean-approved-binary";
+    fs::write(slice_dir.join("slice.wasm"), original_wasm).unwrap();
+
+    // Discover and lock the clean binary.
+    let (_, diff) = scan_and_diff_slices(&slices_dir, &lock_path).unwrap();
+    let lock = diff.build_updated_lock(&BTreeMap::new());
+    let discovered = discover_slices(&slices_dir).unwrap().remove(0);
+    let lock_entry = lock.get("slice-toctou").unwrap();
+
+    // Tamper with `slice.wasm` on disk AFTER `discover_slices()` ran (TOCTOU attack).
+    let tampered_wasm = b"\0asm\x01\0\0\0tampered-evil-binary!";
+    fs::write(slice_dir.join("slice.wasm"), tampered_wasm).unwrap();
+
+    let host = InProcessSliceHost::new();
+    let err = prepare_discovered_slice_op(
+        &discovered,
+        lock_entry,
+        &root.join("isolated"),
+        &host,
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        err,
+        HotReloadError::Sha256Mismatch {
+            slice_id: "slice-toctou".into(),
+            expected: sha256_hex(original_wasm),
+            found: sha256_hex(tampered_wasm),
+        }
+    );
+    // Must reject before invoking the host's factory/instantiation.
+    assert!(host.instantiated_scopes().is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_wasm() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    let queue = sim.stage_queue();
+    let scope = WasiCapabilityScope::from_approved(
+        "slice-chrome-clinic",
+        PathBuf::from("/tmp/iso/slice-chrome-clinic"),
+        &std::collections::BTreeSet::from([Capability::FsIsolated]),
+    );
+
+    // 1. Mismatched `slice.id()` vs `StagedSliceOp::Mount.slice_id` is rejected cleanly.
+    queue.stage_swap(vec![StagedSliceOp::Mount {
+        slice_id: "slice-impostor".into(),
+        sha256: "abc".into(),
+        scope: scope.clone(),
+        slice: Box::new(HotSwappableCyberSlice::new(1)),
+    }]);
+    sim.sim_tick();
+    assert_eq!(sim.last_swap_reports().len(), 1);
+    assert!(sim.last_swap_reports()[0].mounted.is_empty());
+    assert_eq!(sim.last_swap_reports()[0].errors.len(), 1);
+    assert!(sim.active_slice_ids().is_empty());
+    assert!(sim.capability_scope("slice-impostor").is_none());
+
+    // 2. Mount `slice-chrome-clinic` initially as a DataOnly slice.
+    let data_elem = ElementRegistration::new(
+        "slice_chrome_clinic:ripper_chair",
+        FallbackChain::builder().floor(CorePrimitive::PropStatic),
+    );
+    queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
+        slice_id: "slice-chrome-clinic".into(),
+        sha256: "data-v1".into(),
+        elements: vec![data_elem.clone()],
+    }]);
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_chrome_clinic:ripper_chair".into(),
+        transform: Transform::from_xyz(0.0, 0.0, 0.0),
+        mesh: None,
+    }));
+    sim.sim_tick();
+    assert!(sim.active_slice_ids().is_empty());
+    assert_eq!(sim.active_data_only_slice_ids(), vec!["slice-chrome-clinic"]);
+    assert_eq!(
+        sim.entities().iter().next().unwrap().active_element_id,
+        "slice_chrome_clinic:ripper_chair"
+    );
+
+    // 3. Hot-reload same slice ID from DataOnly -> Wasm: clears data_only_elements and starts ticking!
+    queue.stage_swap(vec![StagedSliceOp::Mount {
+        slice_id: "slice-chrome-clinic".into(),
+        sha256: "wasm-v1".into(),
+        scope,
+        slice: Box::new(HotSwappableCyberSlice::new(1)),
+    }]);
+    sim.sim_tick();
+    assert_eq!(sim.active_slice_ids(), vec!["slice-chrome-clinic"]);
+    assert!(sim.active_data_only_slice_ids().is_empty());
+    assert!(sim.capability_scope("slice-chrome-clinic").is_some());
+    assert_eq!(
+        sim.store()
+            .get(TypedKey::<u32>::new("slice_chrome_clinic", 2))
+            .unwrap(),
+        Some(1)
+    );
+
+    // 4. Hot-reload same slice ID from Wasm -> DataOnly: unmounts executable slice, drops scope,
+    // stops ticking, and keeps matching element live (or tombstones dropped ones).
+    queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
+        slice_id: "slice-chrome-clinic".into(),
+        sha256: "data-v2".into(),
+        elements: vec![data_elem],
+    }]);
+    sim.sim_tick();
+    assert!(sim.active_slice_ids().is_empty());
+    assert_eq!(sim.active_data_only_slice_ids(), vec!["slice-chrome-clinic"]);
+    assert!(sim.capability_scope("slice-chrome-clinic").is_none());
+    // Ticks seen did NOT increment because executable slice was cleanly unmounted!
+    assert_eq!(
+        sim.store()
+            .get(TypedKey::<u32>::new("slice_chrome_clinic", 2))
+            .unwrap(),
+        Some(1)
+    );
+    let chair = sim.entities().iter().next().unwrap();
+    assert_eq!(chair.active_element_id, "slice_chrome_clinic:ripper_chair");
+    assert!(chair.tombstone.is_none());
 }

@@ -37,6 +37,7 @@ pub use hot_reload::{
 pub use permissions::{
     Capability, LockedSliceEntry, ManifestElement, PermissionDiff, RiskAssessment, SliceChangeKind,
     SliceManifest, SlicesLock, ToggleDefault, assess_removed_slice, assess_slice_change,
+    is_valid_slice_id,
 };
 pub use render_delta::{ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta};
 pub use simulation::{Simulation, SimulationConfig};

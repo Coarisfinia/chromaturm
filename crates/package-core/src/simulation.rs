@@ -359,15 +359,24 @@ impl Simulation {
                     sha256: _,
                     scope,
                     slice,
-                } => match self.apply_mount_slice(slice) {
-                    Ok(()) => {
-                        self.active_scopes.insert(slice_id.clone(), scope);
-                        report.mounted.push(slice_id);
+                } => {
+                    if slice.id() != slice_id {
+                        report.errors.push(format!(
+                            "{slice_id}: staged slice id '{}' does not match expected '{slice_id}'",
+                            slice.id()
+                        ));
+                        continue;
                     }
-                    Err(err) => {
-                        report.errors.push(format!("{slice_id}: {err}"));
+                    match self.apply_mount_slice(slice) {
+                        Ok(()) => {
+                            self.active_scopes.insert(slice_id.clone(), scope);
+                            report.mounted.push(slice_id);
+                        }
+                        Err(err) => {
+                            report.errors.push(format!("{slice_id}: {err}"));
+                        }
                     }
-                },
+                }
                 StagedSliceOp::MountDataOnly {
                     slice_id,
                     sha256: _,
@@ -430,10 +439,55 @@ impl Simulation {
     }
 
     fn apply_mount_data_only(&mut self, slice_id: String, elements: Vec<ElementRegistration>) {
+        // If this slice ID was previously mounted as an executable slice, cleanly unload it,
+        // release its contracts and capability scope, and preserve its snapshot.
+        let mut prev_blob = Vec::new();
+        if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
+            let mut old = self.slices.remove(pos);
+            self.unregister_slice_contracts(old.as_ref());
+            if let Ok(snap) = old.save() {
+                prev_blob = snap.payload.clone();
+                self.dormant_slice_snapshots
+                    .insert(slice_id.clone(), snap);
+            }
+            old.on_unload();
+            self.active_scopes.remove(&slice_id);
+        }
+
         self.fallbacks.register_slice(&slice_id, elements.clone());
         self.data_only_elements.insert(slice_id.clone(), elements);
-        self.restore_tombstones_for_slice(&slice_id);
+        self.reconcile_entities_after_slice_update(&slice_id, &prev_blob);
         self.bus.enqueue_next(CoreEvent::SliceMounted(slice_id));
+    }
+
+    fn reconcile_entities_after_slice_update(&mut self, slice_id: &str, serialized_blob: &[u8]) {
+        self.restore_tombstones_for_slice(slice_id);
+
+        // Any entity previously owned by `slice_id` whose element is no longer registered
+        // after a hot-reload (e.g. Wasm -> DataOnly transition) is non-destructively tombstoned.
+        for entity in self.entities.iter_mut() {
+            let original = entity
+                .tombstone
+                .as_ref()
+                .map_or(entity.element_id.as_str(), |t| t.original_element_id.as_str())
+                .to_string();
+            if self.fallbacks.known_owner(&original) == Some(slice_id)
+                && self.fallbacks.live_owner(&original).is_none()
+            {
+                let active_id = self.fallbacks.resolve(&original).active_id();
+                entity.active_element_id = active_id.clone();
+                if let Some(tomb) = &mut entity.tombstone {
+                    tomb.resolved_fallback = active_id;
+                } else {
+                    entity.tombstone = Some(EntityTombstone {
+                        original_element_id: original,
+                        owner_slice_id: slice_id.to_string(),
+                        serialized_blob: serialized_blob.to_vec(),
+                        resolved_fallback: active_id,
+                    });
+                }
+            }
+        }
     }
 
     fn apply_mount_slice(&mut self, mut slice: Box<dyn Slice>) -> Result<(), SliceError> {
@@ -483,8 +537,10 @@ impl Simulation {
             return Err(err);
         }
 
-        // Commit swap: unload replaced slice, clear dormant snapshot, register new elements.
+        // Commit swap: unload replaced slice, clear any prior data-only registration,
+        // clear dormant snapshot, and register new elements.
         self.dormant_slice_snapshots.remove(&slice_id);
+        self.data_only_elements.remove(&slice_id);
         let insert_pos = if let Some((pos, mut old, _)) = replaced {
             old.on_unload();
             self.fallbacks.unregister_slice(&slice_id);
@@ -501,8 +557,8 @@ impl Simulation {
             self.slices.push(slice);
         }
 
-        // Restore any tombstoned entities belonging to this slice.
-        self.restore_tombstones_for_slice(&slice_id);
+        // Restore any tombstoned entities belonging to this slice (and tombstone dropped ones).
+        self.reconcile_entities_after_slice_update(&slice_id, &[]);
 
         self.bus.enqueue_next(CoreEvent::SliceMounted(slice_id));
         Ok(())

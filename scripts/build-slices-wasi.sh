@@ -112,11 +112,6 @@ EOF
     fi
 fi
 
-CARGO_PROFILE_ARGS=()
-if [[ "$PROFILE" == "release" ]]; then
-    CARGO_PROFILE_ARGS+=(--release)
-fi
-
 STAGED_ROOT="${OUT_DIR}/slices"
 echo "Staging ${#SLICE_DIRS[@]} Chromaturm slices for ${TARGET} (${PROFILE}) -> ${STAGED_ROOT}"
 
@@ -134,6 +129,10 @@ for dir in "${SLICE_DIRS[@]}"; do
         echo "error: ${manifest_path} is missing required field 'id'" >&2
         exit 1
     fi
+    if [[ ! "$slice_id" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+        echo "error: ${manifest_path} has invalid id '${slice_id}' (must match ^[a-zA-Z0-9_-]+$)" >&2
+        exit 1
+    fi
 
     crate_snake="${crate_dir_name//-/_}"
     stage_dir="${STAGED_ROOT}/${slice_id}"
@@ -141,7 +140,11 @@ for dir in "${SLICE_DIRS[@]}"; do
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
         if [[ -n "$wasm_entry" ]]; then
-            echo "  [dry-run] cargo build --package ${crate_dir_name} --target ${TARGET} ${CARGO_PROFILE_ARGS[*]}"
+            if [[ "$PROFILE" == "release" ]]; then
+                echo "  [dry-run] cargo build --package ${crate_dir_name} --target ${TARGET} --release"
+            else
+                echo "  [dry-run] cargo build --package ${crate_dir_name} --target ${TARGET}"
+            fi
             echo "  [dry-run] stage ${stage_dir}/{manifest.toml, ${wasm_entry}}"
         else
             echo "  [dry-run] data-only slice -> stage ${stage_dir}/manifest.toml"
@@ -158,11 +161,18 @@ for dir in "${SLICE_DIRS[@]}"; do
 
     if [[ -n "$wasm_entry" ]]; then
         echo "  [build] ${crate_dir_name} -> ${TARGET} (${PROFILE})"
-        cargo build \
-            --manifest-path "${REPO_ROOT}/Cargo.toml" \
-            --package "${crate_dir_name}" \
-            --target "${TARGET}" \
-            "${CARGO_PROFILE_ARGS[@]}"
+        if [[ "$PROFILE" == "release" ]]; then
+            cargo build \
+                --manifest-path "${REPO_ROOT}/Cargo.toml" \
+                --package "${crate_dir_name}" \
+                --target "${TARGET}" \
+                --release
+        else
+            cargo build \
+                --manifest-path "${REPO_ROOT}/Cargo.toml" \
+                --package "${crate_dir_name}" \
+                --target "${TARGET}"
+        fi
 
         if [[ ! -f "${built_wasm}" ]]; then
             echo "error: expected built artifact '${built_wasm}' not found" >&2

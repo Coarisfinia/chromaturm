@@ -16,13 +16,14 @@ use std::thread;
 
 use chromaturm_slice_sdk::{ElementRegistration, Slice};
 
-use crate::permissions::{LockedSliceEntry, SliceManifest};
-use crate::slice_loader::{DiscoveredSlice, SliceKind};
+use crate::permissions::{LockedSliceEntry, SliceManifest, is_valid_slice_id};
+use crate::slice_loader::{DiscoveredSlice, SliceKind, sha256_hex};
 use crate::wasm_host::{CapabilityDeniedError, HostError, SliceRuntimeHost, WasiCapabilityScope};
 
 /// Error produced while validating or staging a slice off the main tick thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotReloadError {
+    InvalidSliceId(String),
     SliceIdMismatch {
         manifest_id: String,
         lock_id: String,
@@ -44,6 +45,10 @@ pub enum HotReloadError {
 impl fmt::Display for HotReloadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidSliceId(id) => write!(
+                f,
+                "invalid slice id '{id}': must be non-empty ASCII [a-zA-Z0-9_-]"
+            ),
             Self::SliceIdMismatch {
                 manifest_id,
                 lock_id,
@@ -128,6 +133,9 @@ pub fn validate_slice_for_staging(
     lock_entry: &LockedSliceEntry,
     isolated_root: &Path,
 ) -> Result<WasiCapabilityScope, HotReloadError> {
+    if !is_valid_slice_id(&manifest.id) {
+        return Err(HotReloadError::InvalidSliceId(manifest.id.clone()));
+    }
     if manifest.id != lock_entry.id {
         return Err(HotReloadError::SliceIdMismatch {
             manifest_id: manifest.id.clone(),
@@ -192,12 +200,22 @@ pub fn prepare_discovered_slice_op(
                 path: wasm_path.clone(),
                 message: err.to_string(),
             })?;
+            // Re-hash the exact bytes read from disk to eliminate TOCTOU tampering
+            // between `discover_slices()` and compilation.
+            let actual_sha256 = sha256_hex(&wasm_bytes);
+            if actual_sha256 != lock_entry.sha256 {
+                return Err(HotReloadError::Sha256Mismatch {
+                    slice_id: discovered.manifest.id.clone(),
+                    expected: lock_entry.sha256.clone(),
+                    found: actual_sha256,
+                });
+            }
             let artifact =
-                host.compile_slice(&discovered.manifest, Some(&wasm_bytes), &discovered.sha256)?;
+                host.compile_slice(&discovered.manifest, Some(&wasm_bytes), &actual_sha256)?;
             let slice = host.instantiate_slice(&artifact, scope.clone())?;
             Ok(StagedSliceOp::Mount {
                 slice_id: discovered.manifest.id.clone(),
-                sha256: discovered.sha256.clone(),
+                sha256: actual_sha256,
                 scope,
                 slice,
             })
@@ -384,5 +402,30 @@ mod tests {
             validate_slice_for_staging(&manifest, "abc", &ok_lock, Path::new("/tmp/iso")).unwrap();
         assert!(scope.permits_domain("api.local:443"));
         assert!(!scope.permits_domain("evil.example:443"));
+    }
+
+    #[test]
+    fn validate_slice_for_staging_rejects_path_traversal_slice_ids() {
+        for bad_id in ["/", "../escape", "..", ".", ""] {
+            let manifest = SliceManifest {
+                id: bad_id.into(),
+                version: "0.1.0".into(),
+                description: String::new(),
+                wasm_entry: Some("slice.wasm".into()),
+                capabilities: vec![Capability::FsIsolated],
+                elements: Vec::new(),
+            };
+            let lock = LockedSliceEntry {
+                id: bad_id.into(),
+                version: "0.1.0".into(),
+                sha256: "abc".into(),
+                enabled: true,
+                approved_capabilities: BTreeSet::new(),
+            };
+            assert_eq!(
+                validate_slice_for_staging(&manifest, "abc", &lock, Path::new("/tmp/iso")),
+                Err(HotReloadError::InvalidSliceId(bad_id.into()))
+            );
+        }
     }
 }

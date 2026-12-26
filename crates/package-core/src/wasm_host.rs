@@ -136,7 +136,7 @@ impl WasiCapabilityScope {
     ) -> Self {
         let mut scope = Self {
             slice_id: slice_id.into(),
-            isolated_dir: normalize_lexical_path(&isolated_dir),
+            isolated_dir: sanitize_capability_root(&isolated_dir).unwrap_or_default(),
             allowed_domains: BTreeSet::new(),
             allow_network_full: false,
             host_read_paths: Vec::new(),
@@ -154,14 +154,14 @@ impl WasiCapabilityScope {
                     scope.allow_network_full = true;
                 }
                 Capability::FsRead(path) => {
-                    scope
-                        .host_read_paths
-                        .push(normalize_lexical_path(Path::new(path)));
+                    if let Some(root) = sanitize_capability_root(Path::new(path)) {
+                        scope.host_read_paths.push(root);
+                    }
                 }
                 Capability::FsWrite(path) => {
-                    scope
-                        .host_write_paths
-                        .push(normalize_lexical_path(Path::new(path)));
+                    if let Some(root) = sanitize_capability_root(Path::new(path)) {
+                        scope.host_write_paths.push(root);
+                    }
                 }
                 Capability::HostPrivilegedEvents => {
                     scope.allow_privileged_events = true;
@@ -178,7 +178,14 @@ impl WasiCapabilityScope {
         isolated_dir: PathBuf,
         approved: &BTreeSet<Capability>,
     ) -> Result<Self, CapabilityDeniedError> {
-        let scope = Self::from_approved(manifest.id.clone(), isolated_dir, approved);
+        let valid_isolated = sanitize_capability_root(&isolated_dir).ok_or_else(|| {
+            CapabilityDeniedError {
+                slice_id: manifest.id.clone(),
+                capability: "fs:isolated".to_string(),
+                reason: "isolated sandbox root path is empty or contains traversal".to_string(),
+            }
+        })?;
+        let scope = Self::from_approved(manifest.id.clone(), valid_isolated, approved);
 
         for cap in &manifest.capabilities {
             match cap {
@@ -204,20 +211,25 @@ impl WasiCapabilityScope {
                     }
                 }
                 Capability::FsRead(path) => {
-                    if !scope.permits_host_read(Path::new(path)) {
+                    if sanitize_capability_root(Path::new(path)).is_none()
+                        || !scope.permits_host_read(Path::new(path))
+                    {
                         return Err(CapabilityDeniedError {
                             slice_id: manifest.id.clone(),
                             capability: format!("fs:read({path})"),
-                            reason: "host read directory was not approved".to_string(),
+                            reason: "host read directory was not approved or is unsafe".to_string(),
                         });
                     }
                 }
                 Capability::FsWrite(path) => {
-                    if !scope.permits_host_write(Path::new(path)) {
+                    if sanitize_capability_root(Path::new(path)).is_none()
+                        || !scope.permits_host_write(Path::new(path))
+                    {
                         return Err(CapabilityDeniedError {
                             slice_id: manifest.id.clone(),
                             capability: format!("fs:write({path})"),
-                            reason: "host write directory was not approved".to_string(),
+                            reason: "host write directory was not approved or is unsafe"
+                                .to_string(),
                         });
                     }
                 }
@@ -240,6 +252,13 @@ impl WasiCapabilityScope {
     /// Resolves a relative path inside the slice's implicit `fs:isolated` sandbox,
     /// rejecting absolute paths or `..` traversal attempts.
     pub fn resolve_isolated_path(&self, relative: &Path) -> Result<PathBuf, CapabilityDeniedError> {
+        if self.isolated_dir.as_os_str().is_empty() || has_parent_traversal(&self.isolated_dir) {
+            return Err(CapabilityDeniedError {
+                slice_id: self.slice_id.clone(),
+                capability: "fs:isolated".to_string(),
+                reason: "isolated sandbox root is unconfigured or unsafe".to_string(),
+            });
+        }
         if relative.is_absolute()
             || relative
                 .components()
@@ -274,13 +293,21 @@ impl WasiCapabilityScope {
 
     /// Returns `true` if `path` lies inside `isolated_dir` or an approved `fs:read(...)` root.
     pub fn permits_host_read(&self, path: &Path) -> bool {
-        if has_parent_traversal(path) {
+        let Some(norm) = sanitize_capability_root(path) else {
             return false;
-        }
-        let norm = normalize_lexical_path(path);
-        norm.starts_with(&self.isolated_dir)
-            || self.host_read_paths.iter().any(|root| norm.starts_with(root))
-            || self.host_write_paths.iter().any(|root| norm.starts_with(root))
+        };
+        let allowed_by_root = |root: &Path| {
+            !root.as_os_str().is_empty() && !has_parent_traversal(root) && norm.starts_with(root)
+        };
+        allowed_by_root(&self.isolated_dir)
+            || self
+                .host_read_paths
+                .iter()
+                .any(|root| allowed_by_root(root))
+            || self
+                .host_write_paths
+                .iter()
+                .any(|root| allowed_by_root(root))
     }
 
     /// Enforces host filesystem read policy (`fs:read` or `fs:isolated`).
@@ -298,12 +325,17 @@ impl WasiCapabilityScope {
 
     /// Returns `true` if `path` lies inside `isolated_dir` or an approved `fs:write(...)` root.
     pub fn permits_host_write(&self, path: &Path) -> bool {
-        if has_parent_traversal(path) {
+        let Some(norm) = sanitize_capability_root(path) else {
             return false;
-        }
-        let norm = normalize_lexical_path(path);
-        norm.starts_with(&self.isolated_dir)
-            || self.host_write_paths.iter().any(|root| norm.starts_with(root))
+        };
+        let allowed_by_root = |root: &Path| {
+            !root.as_os_str().is_empty() && !has_parent_traversal(root) && norm.starts_with(root)
+        };
+        allowed_by_root(&self.isolated_dir)
+            || self
+                .host_write_paths
+                .iter()
+                .any(|root| allowed_by_root(root))
     }
 
     /// Enforces host filesystem write policy (`fs:write` or `fs:isolated`).
@@ -575,6 +607,19 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
     normalized
 }
 
+/// Normalizes a capability root path while rejecting `..` traversal or empty/`.` roots
+/// (whose empty normalized form would otherwise match every path via `starts_with("")`).
+fn sanitize_capability_root(path: &Path) -> Option<PathBuf> {
+    if has_parent_traversal(path) {
+        return None;
+    }
+    let normalized = normalize_lexical_path(path);
+    if normalized.as_os_str().is_empty() {
+        return None;
+    }
+    Some(normalized)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,5 +738,77 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn rejects_dot_and_empty_capability_roots_preventing_wildcard_host_fs_bypass() {
+        let mut approved = BTreeSet::new();
+        approved.insert(Capability::FsRead(".".into()));
+        approved.insert(Capability::FsWrite("./.".into()));
+
+        // Even if constructed directly via `from_approved` with empty or `.` roots,
+        // arbitrary host paths like `/etc/shadow` must NEVER be permitted.
+        let scope_dot = WasiCapabilityScope::from_approved(
+            "slice-dot",
+            PathBuf::from("."),
+            &approved,
+        );
+        assert!(!scope_dot.permits_host_read(Path::new("/etc/shadow")));
+        assert!(!scope_dot.permits_host_write(Path::new("/etc/shadow")));
+        assert!(!scope_dot.permits_host_read(Path::new("relative/file.txt")));
+        assert!(scope_dot.resolve_isolated_path(Path::new("cache.bin")).is_err());
+
+        let scope_empty = WasiCapabilityScope::from_approved(
+            "slice-empty",
+            PathBuf::new(),
+            &approved,
+        );
+        assert!(!scope_empty.permits_host_read(Path::new("/etc/shadow")));
+        assert!(!scope_empty.permits_host_write(Path::new("/etc/shadow")));
+        assert!(scope_empty.resolve_isolated_path(Path::new("cache.bin")).is_err());
+
+        // `validate_manifest_request` explicitly rejects `.` in fs:read / fs:write and empty isolated_dir.
+        let manifest_dot_read = SliceManifest {
+            id: "slice-dot".into(),
+            version: "0.1.0".into(),
+            description: String::new(),
+            wasm_entry: Some("slice.wasm".into()),
+            capabilities: vec![Capability::FsRead(".".into())],
+            elements: Vec::new(),
+        };
+        assert!(
+            WasiCapabilityScope::validate_manifest_request(
+                &manifest_dot_read,
+                PathBuf::from("/tmp/iso/slice-dot"),
+                &approved,
+            )
+            .is_err()
+        );
+
+        let manifest_dot_write = SliceManifest {
+            capabilities: vec![Capability::FsWrite(".".into())],
+            ..manifest_dot_read.clone()
+        };
+        assert!(
+            WasiCapabilityScope::validate_manifest_request(
+                &manifest_dot_write,
+                PathBuf::from("/tmp/iso/slice-dot"),
+                &approved,
+            )
+            .is_err()
+        );
+
+        let manifest_safe = SliceManifest {
+            capabilities: vec![Capability::FsIsolated],
+            ..manifest_dot_read
+        };
+        assert!(
+            WasiCapabilityScope::validate_manifest_request(
+                &manifest_safe,
+                PathBuf::new(),
+                &BTreeSet::new(),
+            )
+            .is_err()
+        );
     }
 }
