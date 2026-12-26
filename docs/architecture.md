@@ -165,7 +165,10 @@ Each slice declares its requested capabilities in `manifest.toml`. Wasmtime cons
 * **`network:full`:** Unrestricted outbound sockets.
 * **`fs:read(path)` / `fs:write(path)`:** Explicit host directory access (e.g., exporting screenshots or reading custom audio).
 * **`host:privileged_events`:** Access to sensitive lifecycle hooks (e.g., raw input streams, save-file inspection, or cross-slice telemetry).
-* **CPU & Memory Isolation (Implicit / Always Enforced):** Every slice runs under per-tick **Wasmtime fuel / epoch interruption budgets** (trapping and auto-disabling runaway infinite loops without stalling the sim loop) and a **linear memory cap** via `ResourceLimiter` (e.g., 64 MB default per slice) so a buggy or hostile slice cannot freeze or OOM the host.
+* **CPU & Memory Isolation (Implicit / Always Enforced):** Every slice runs under sensible default Wasmtime resource guardrails so a buggy or hostile slice cannot freeze or OOM the host:
+  * **Per-tick CPU budget:** `10_000_000` fuel / **4 ms epoch timeout** per slice per tick (soft warning logged at `> 1.5 ms`; hard trap + auto-disable on overrun so a single slice can never blow a 20 Hz / 50 ms sim tick).
+  * **Linear memory cap (`ResourceLimiter`):** **64 MiB default** per slice (up to **256 MiB** max when explicitly opted in via host policy).
+  * **Table / instance bounds:** max `10_000` table elements and `16` component instances per slice.
 
 ### B. Live Detection & Risk-Tiered Confirmation UI
 A background file watcher (`notify`) monitors `/slices` even mid-game. When new, modified, or removed slices are detected, the UI displays a **Slice Changes Modal** showing all permissions and diffs. To prevent "muscle-memory OK" security leaks, toggles follow **Risk-Tiered Defaults**:
@@ -282,11 +285,14 @@ We will build the smallest possible runnable executable first, then benchmark re
     5. `slice-acid-rain` (Weather cycle + roof-aware shelter detection + exposed pawn/electronics reactions).
   * Confirm identical execution on Windows, Linux, and macOS, and test dropping/removing a slice mid-game via the async tick-barrier loader.
 
-### Step 4: Benchmarking & Architectural Validation
-* **Goal:** Replace assumptions with hard numbers before scaling up gameplay or GPU complexity.
-* **Stress-Test Harness:** Generate a synthetic city inside the runnable executable with **100+ multi-story voxel buildings, 200+ active colonists, 300+ voxel props, and 64+ dynamic neon lights**.
-* **Benchmarks to Run:**
-  1. **Slice Boundary & Bus Throughput:** Measure `sim_tick` latency with 10+ active WASM slices processing thousands of batched events per tick.
+### Step 4: In-Game Perf Analyzer, Benchmarking & Architectural Validation
+* **Goal:** Replace assumptions with hard numbers and catch performance regressions automatically before scaling up gameplay or GPU complexity.
+* **Milestone 4a — In-Game Perf Analyzer & 200+ Pawn E2E Spike Guard:**
+  * Add rolling per-tick telemetry (`PerfSnapshot`) in `core-sim` & `core-shell`: p50 / p95 / max `sim_tick` duration, per-slice execution time & Wasmtime fuel consumed, `RenderDelta` byte/chunk counts, chunk remesh time, and frame time.
+  * Expose a toggleable **In-Game Perf Analyzer HUD** panel in `core-shell` (`egui`) showing live per-slice timing bars, fuel usage, and memory footprint so players and slice authors immediately spot hotspots.
+  * Wire the `PerfSnapshot` assertions into our single canonical **E2E flow** (`tests/e2e_user_journey.rs`) with a **200+ pawn stress phase** asserting no tick-time spikes exceed budget (protecting against accidental $O(N^2)$ regressions in CI).
+* **Milestone 4b — Full Synthetic City Stress Harness:** Generate a synthetic city inside the runnable executable with **100+ multi-story voxel buildings, 200+ active colonists, 300+ voxel props, and 64+ dynamic neon lights**:
+  1. **Slice Boundary & Bus Throughput:** Measure `sim_tick` latency with 10+ active `wasm32-wasip3` slices processing thousands of batched events per tick.
   2. **Voxel Meshing & Rendering:** Measure per-chunk remesh times under heavy simultaneous building/destruction and GPU frame times.
   3. **Lighting & Post-Processing:** Profile Voxel RGB light propagation + dynamic point lights + HDR bloom to decide whether GPU megabuffers or Clustered Forward+ are actually needed.
 * **Decision Gate:** Use benchmark data to decide which Step 6 upgrades earn their complexity.
