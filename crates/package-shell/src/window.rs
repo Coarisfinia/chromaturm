@@ -7,13 +7,19 @@
 //! - Diegetic Optical-Feed zoom transition between Tactical Voxel view and Stylized PBR close-up
 //! - Background deterministic Local Asset Baker (`.glb` -> SHA-256 keyed voxel LOD cache)
 
-/// Window and presentation configuration for Step 2 `winit` + `wgpu` startup.
+use std::path::PathBuf;
+
+/// Window and presentation configuration for Shell startup (`SoftwareRenderer` or `winit`/`wgpu`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShellWindowConfig {
     pub title: String,
     pub width: u32,
     pub height: u32,
     pub optical_zoom_threshold: f32,
+    /// Optional automated frame budget so non-interactive runs always exit cleanly.
+    pub auto_close_frames: Option<u32>,
+    /// Optional PNG export path triggered after rendering the scene.
+    pub screenshot_path: Option<PathBuf>,
 }
 
 impl Default for ShellWindowConfig {
@@ -23,6 +29,8 @@ impl Default for ShellWindowConfig {
             width: 1280,
             height: 720,
             optical_zoom_threshold: 18.0,
+            auto_close_frames: Some(1),
+            screenshot_path: None,
         }
     }
 }
