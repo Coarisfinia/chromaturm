@@ -12,15 +12,16 @@
 
 - **Always use Orca-managed Git worktrees** under `/home/felix/_dev/workspaces/chromaturm/` for implementation work; merge verified milestones into `main` at `/home/felix/_dev/chromaturm`.
 - **Keep the repo root tidy** (`Cargo.toml`, `Cargo.lock`, `README.md`, `AGENTS.md`, `docs/`, `crates/`):
-  - Shared pure libraries live under `crates/lib-*` (may **never** import `package-*` or `slice-*`).
-  - Reusable host/util/engine packages live under `crates/package-*` (`package-core`, `package-slice-sdk`, `package-shell`).
-  - WIT protocol definitions live inside `crates/package-slice-sdk/wit/core-protocol.wit` (or `crates/lib-*`).
+  - Shared pure libraries live under `crates/lib-*` (`lib-slice-sdk`, `lib-render-desc`, `lib-crypto`, etc.) — may **never** import `core-*`, `slice-*`, or `app-*`.
+  - Core runtime & shell packages live under `crates/core-*` (`core-sim`, `core-shell`).
+  - WIT protocol definitions live inside `crates/lib-slice-sdk/wit/`.
   - Uniform vertical slices live under `crates/slice-*`.
-- **Hard dependency boundaries (enforced by tests):**
-  - `package-*` crates (util/engine packages, including `package-core` and `package-shell`) may **never** import any `slice-*` crate.
-  - `package-core` may **never** import any `slice-*` crate.
-  - Both `package-*` and `slice-*` **may** import `lib-*` crates.
-  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in a thin binary composition root (`crates/app-*`), never inside `package-*` or `lib-*`.
+  - Thin binary composition root lives under `crates/app-*` (`app-chromaturm`).
+- **Hard dependency boundaries (enforced by automated workspace tests):**
+  - `core-*` crates (including `core-sim` and `core-shell`) may **never** import any `slice-*` or `app-*` crate.
+  - Both `core-*` and `slice-*` **may** import `lib-*` crates.
+  - `slice-*` crates may **never** import `core-*` or `app-*` in `[dependencies]` (dev-dep on `core-sim` for headless integration tests only).
+  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in `crates/app-*`, never inside `core-*` or `lib-*`.
 
 ## Architecture & Asset Guardrails
 
