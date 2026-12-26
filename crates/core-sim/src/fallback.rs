@@ -133,8 +133,12 @@ impl FallbackRegistry {
         self.known_owners.get(element_id).map(String::as_str)
     }
 
-    /// Returns the registered semantic tags for a currently live `element_id`.
+    /// Returns the registered semantic tags for a currently live `element_id`
+    /// (or the inherent tag for a [`CorePrimitive`] floor element).
     pub fn tags_for(&self, element_id: &str) -> Vec<String> {
+        if let Some(core) = CorePrimitive::from_canonical_id(element_id) {
+            return vec![core.inherent_tag().to_string()];
+        }
         let Some(slice_id) = self.live_elements.get(element_id) else {
             return Vec::new();
         };
@@ -146,6 +150,18 @@ impl FallbackRegistry {
             .find(|reg| reg.element_id == element_id)
             .map(|reg| reg.tags.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns `true` if `element_id` currently carries semantic `tag`
+    /// (normalizing optional `"tag:"` prefix and honoring [`CorePrimitive`] inherent tags).
+    pub fn has_tag(&self, element_id: &str, tag: &str) -> bool {
+        let normalized = tag.strip_prefix("tag:").unwrap_or(tag);
+        if let Some(core) = CorePrimitive::from_canonical_id(element_id) {
+            return core.inherent_tag() == normalized;
+        }
+        self.live_tags
+            .get(normalized)
+            .is_some_and(|set| set.contains(element_id))
     }
 
     /// Resolves `element_id` against live elements, ordered fallbacks, and the Core floor.

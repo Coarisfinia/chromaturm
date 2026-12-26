@@ -157,6 +157,12 @@ impl<V: SchemaTyped> TypedKey<V> {
     }
 }
 
+/// Converts a canonical slice ID (e.g. `"slice-acid-rain"`) to its Tier 3 store
+/// namespace (e.g. `"slice_acid_rain"`).
+pub fn canonical_slice_namespace(slice_id: &str) -> String {
+    slice_id.replace('-', "_")
+}
+
 /// Dyn-compatible raw host boundary for Tier 3 [`TypedStore`] implementations.
 ///
 /// Any type implementing `RawTypedStore` (including `dyn RawTypedStore`) automatically
@@ -165,6 +171,23 @@ pub trait RawTypedStore {
     fn get_raw(&self, key: &TypedKeyHeader) -> Result<Option<Vec<u8>>, StoreError>;
     fn set_raw(&mut self, key: &TypedKeyHeader, value: Vec<u8>) -> Result<(), StoreError>;
     fn remove_raw(&mut self, key: &TypedKeyHeader) -> Result<bool, StoreError>;
+
+    /// Migration API (namespace-owner only): reads `(schema_hash, raw_bytes)` for
+    /// `(namespace, id)` regardless of `schema_hash`, allowing a slice to migrate
+    /// v1 entries into v2 without failing with [`StoreError::SchemaMismatch`].
+    ///
+    /// Calling this on a foreign namespace returns [`StoreError::PermissionDenied`].
+    fn get_raw_any_schema(
+        &self,
+        namespace: &str,
+        id: u64,
+    ) -> Result<Option<(u64, Vec<u8>)>, StoreError>;
+
+    /// Migration API (namespace-owner only): deletes `(namespace, id)` regardless of
+    /// its stored `schema_hash`, allowing a slice to replace a v1 schema entry with v2.
+    ///
+    /// Calling this on a foreign namespace returns [`StoreError::PermissionDenied`].
+    fn remove_any_schema(&mut self, namespace: &str, id: u64) -> Result<bool, StoreError>;
 }
 
 /// Tier 3 strictly typed key-value store interface.
@@ -188,6 +211,40 @@ pub trait TypedStore: RawTypedStore {
     fn remove<V: SchemaTyped>(&mut self, key: TypedKey<V>) -> Result<bool, StoreError> {
         let header = key.to_header();
         self.remove_raw(&header)
+    }
+
+    /// Migrates an entry owned by `namespace` at `id` from schema `V1` to schema `V2`.
+    ///
+    /// - Returns `Ok(true)` if a `V1` entry was found, decoded, upgraded, and rewritten as `V2`.
+    /// - Returns `Ok(false)` if no entry exists or if it is already stored under `V2::SCHEMA_HASH`.
+    /// - Returns `Err(StoreError::PermissionDenied)` if the caller does not own `namespace`.
+    /// - Returns `Err(StoreError::SchemaMismatch)` if the entry has an unexpected third schema.
+    fn migrate<V1: SchemaTyped, V2: SchemaTyped, F>(
+        &mut self,
+        namespace: &'static str,
+        id: u64,
+        upgrade: F,
+    ) -> Result<bool, StoreError>
+    where
+        F: FnOnce(V1) -> V2,
+    {
+        let Some((found_hash, bytes)) = self.get_raw_any_schema(namespace, id)? else {
+            return Ok(false);
+        };
+        if found_hash == V2::SCHEMA_HASH {
+            return Ok(false);
+        }
+        if found_hash != V1::SCHEMA_HASH {
+            return Err(StoreError::SchemaMismatch {
+                expected: V1::SCHEMA_HASH,
+                found: found_hash,
+            });
+        }
+        let old_val = V1::decode(&bytes).map_err(StoreError::Codec)?;
+        let new_val = upgrade(old_val);
+        self.remove_any_schema(namespace, id)?;
+        self.set(TypedKey::<V2>::new(namespace, id), &new_val)?;
+        Ok(true)
     }
 }
 

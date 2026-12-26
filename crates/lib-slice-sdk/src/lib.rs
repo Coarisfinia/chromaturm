@@ -10,24 +10,31 @@ pub mod fallback;
 pub mod slice;
 pub mod typed_key;
 pub mod types;
+pub mod world_query;
 
 pub use bus::{
-    CoreCommand, CoreEvent, DispenseItemCmd, EntityMovedEvent, EntitySpawnedEvent, EventTopic,
-    ExpressionChangedEvent, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd, NeedChangedEvent,
-    SetVoxelCmd, SparkEffectEvent, SpawnEntityCmd, TickOutput, VoxelChangedEvent,
+    CoreCommand, CoreEvent, DispenseItemCmd, EXPRESSION_PRIORITY_ACUTE,
+    EXPRESSION_PRIORITY_BASELINE, EXPRESSION_PRIORITY_WEATHER, EntityMovedEvent,
+    EntitySpawnedEvent, EventTopic, ExpressionChangedEvent, ItemDispensedEvent, ModifyNeedCmd,
+    MoveEntityCmd, NeedChangedEvent, ReleaseReservationCmd, ReservationDeniedEvent,
+    ReservationGrantedEvent, ReservationReleasedEvent, SetExpressionCmd, SetVoxelCmd,
+    SparkEffectEvent, SpawnEntityCmd, TickOutput, TryReserveCmd, VoxelChangedEvent,
 };
 pub use contract::{
-    ContractError, ContractEventEnvelope, ContractTopic, SliceContractEvent, decode_contract_events,
+    ContractCommandEnvelope, ContractError, ContractEventEnvelope, ContractTopic,
+    SliceContractCommand, SliceContractEvent, decode_contract_commands, decode_contract_events,
 };
 pub use fallback::{
     CorePrimitive, ElementRegistration, FallbackChain, FallbackChainBuilder, FallbackEntry,
+    TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC,
 };
 pub use slice::{Slice, SliceError};
 pub use typed_key::{
-    CodecError, RawTypedStore, SchemaTyped, StoreError, TypedKey, TypedStore, fnv1a_64,
-    fnv1a_64_pair, fnv1a_64_str,
+    CodecError, RawTypedStore, SchemaTyped, StoreError, TypedKey, TypedStore,
+    canonical_slice_namespace, fnv1a_64, fnv1a_64_pair, fnv1a_64_str,
 };
 pub use types::{
     ChunkCoord, EntityId, ExpressionId, NeedKind, Quat, RenderMeshId, Snapshot, Transform,
     TypedKeyHeader, Vec3, VoxelMaterialId, VoxelPos,
 };
+pub use world_query::{EmptyWorldQuery, WorldQuery};

@@ -3,6 +3,12 @@
 
 use core::fmt;
 
+/// Canonical semantic tag identifying colonist/actor pawn entities across slices.
+pub const TAG_ACTOR_PAWN: &str = "actor_pawn";
+
+/// Canonical semantic tag identifying powered electronic props (vending kiosks, terminals, etc.).
+pub const TAG_POWERED_ELECTRONIC: &str = "powered_electronic";
+
 /// The immutable Core Primitive Floor owned by the Thin Core.
 ///
 /// Guarantees the world remains valid and renderable even if *zero* content
@@ -26,6 +32,15 @@ impl CorePrimitive {
             Self::PropStatic => "core:prop_static",
             Self::ItemGeneric => "core:item_generic",
             Self::ActorPawn => "core:actor_pawn",
+        }
+    }
+
+    pub const fn inherent_tag(self) -> &'static str {
+        match self {
+            Self::VoxelSolid => "voxel_solid",
+            Self::PropStatic => "prop_static",
+            Self::ItemGeneric => "item_generic",
+            Self::ActorPawn => TAG_ACTOR_PAWN,
         }
     }
 

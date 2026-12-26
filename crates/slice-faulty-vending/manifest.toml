@@ -6,7 +6,7 @@ capabilities = ["fs:isolated"]
 
 [[elements]]
 id = "slice_faulty_vending:synth_noodle_vender"
-tags = ["food_dispenser", "cyberpunk_prop"]
+tags = ["food_dispenser", "cyberpunk_prop", "powered_electronic"]
 fallbacks = ["tag:food_dispenser", "core:prop_static"]
 
 [[elements]]

@@ -7,8 +7,8 @@
 use std::ops::Add;
 
 use chromaturm_core::{
-    ChunkCoord, CoreCommand, DispenseItemCmd, EntityId, MoveEntityCmd, Simulation,
-    SimulationConfig, SpawnEntityCmd, Transform, TypedStore, Vec3, VoxelPos,
+    ChunkCoord, CoreCommand, DispenseItemCmd, EntityId, Simulation, SimulationConfig,
+    SpawnEntityCmd, Transform, TypedStore, Vec3, VoxelPos,
 };
 use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
@@ -18,11 +18,11 @@ use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
 use slice_faulty_vending::FaultyVendingSlice;
-use slice_movement::MovementSlice;
+use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_needs::NeedsSlice;
 use slice_voxel_build::{
-    MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN,
-    MAT_NEON_MAGENTA, VoxelBuildSlice,
+    DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
+    MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
 use crate::catalog::{build_material_palette, build_prefab_registry};
@@ -85,17 +85,17 @@ pub fn build_rooftop_demo_scene(
     let prefabs = build_prefab_registry();
 
     // Budget 128 placements/tick so the 2-level structure finishes construction across ticks 0..=4.
-    let mut voxel_slice = VoxelBuildSlice::new(128);
-    enqueue_two_level_cyberpunk_rooftop(&mut voxel_slice);
-
-    sim.mount_slice(Box::new(voxel_slice))
+    sim.mount_slice(Box::new(VoxelBuildSlice::new(128)))
         .expect("mount slice-voxel-build");
-    sim.mount_slice(Box::new(MovementSlice::new(0.45)))
+    sim.mount_slice(Box::new(MovementSlice::new(0.38)))
         .expect("mount slice-movement");
     sim.mount_slice(Box::new(NeedsSlice::default()))
         .expect("mount slice-needs");
     sim.mount_slice(Box::new(FaultyVendingSlice::new(0x2077, 100)))
         .expect("mount slice-faulty-vending");
+
+    // Dispatch all rooftop build designations cleanly via Tier 4 DesignateBuild contract commands.
+    dispatch_two_level_cyberpunk_rooftop(&mut sim);
 
     if acid_rain {
         let rain_slice = AcidRainSlice::new(AcidRainConfig {
@@ -166,29 +166,23 @@ pub fn build_rooftop_demo_scene(
     let neon_bed = ids[3];
     let rooftop_kiosk = if acid_rain { Some(ids[4]) } else { None };
 
-    // Ticks 1..=4: complete 2-level voxel build and walk both runners smoothly across their floors.
-    for step in 1..=4 {
-        let t = step as f32 / 4.0;
-        let vending_pos = Vec3::new(6.2, 1.0, 3.7).lerp(Vec3::new(5.6, 1.0, 3.7), t);
-        let rooftop_pos = Vec3::new(2.8, 6.0, 3.4).lerp(Vec3::new(4.1, 6.0, 3.7), t);
-        sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
-            entity: runner_vending,
-            transform: Transform {
-                position: vending_pos,
-                ..Transform::IDENTITY
-            },
-        }));
-        sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
-            entity: runner_rooftop,
-            transform: Transform {
-                position: rooftop_pos,
-                ..Transform::IDENTITY
-            },
-        }));
+    // Direct both runners via Tier 4 SetMoveTarget contract commands handled by MovementSlice.
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_vending,
+        target: Vec3::new(5.6, 1.0, 3.7),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_rooftop,
+        target: Vec3::new(4.7, 6.0, 3.8),
+    });
+
+    // Ticks 1..=5: complete 2-level voxel build and walk both runners smoothly via MovementSlice.
+    for _ in 1..=5 {
         let delta = sim.sim_tick();
         consumer.consume(delta);
     }
 
+    // Tick 6: dispense synth-noodles (settling DispenseItem -> FaultyVending -> Needs -> Expression in 1 tick!).
     if !acid_rain {
         sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
             dispenser: vender,
@@ -196,18 +190,6 @@ pub fn build_rooftop_demo_scene(
             item_element_id: "slice_faulty_vending:synth_noodles".into(),
         }));
     }
-    sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
-        entity: runner_rooftop,
-        transform: Transform::from_xyz(4.4, 6.0, 3.8),
-    }));
-
-    let d5 = sim.sim_tick();
-    consumer.consume(d5);
-
-    sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
-        entity: runner_rooftop,
-        transform: Transform::from_xyz(4.7, 6.0, 3.8),
-    }));
     let d6 = sim.sim_tick();
     consumer.consume(d6);
 
@@ -264,7 +246,11 @@ pub fn build_rooftop_demo_scene(
     }
 }
 
-fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
+fn dispatch_two_level_cyberpunk_rooftop(sim: &mut Simulation) {
+    let mut designate = |pos: VoxelPos, material| {
+        sim.dispatch_contract_command(&DesignateBuild { pos, material });
+    };
+
     // 1. Ground-floor wet concrete slab (y = 0, 10x10) with glowing cyan perimeter & magenta interior strip.
     for x in 0..10 {
         for z in 0..10 {
@@ -279,27 +265,27 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(x, 0, z), mat);
+            designate(VoxelPos::new(x, 0, z), mat);
         }
     }
 
     // Protruding cantilevered metal catwalk grates around the open front edges (y = 0).
     for z in 1..9 {
-        slice.enqueue_build(VoxelPos::new(10, 0, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(10, 0, z), MAT_CATWALK_GRATE);
     }
     for x in 1..9 {
-        slice.enqueue_build(VoxelPos::new(x, 0, 10), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(x, 0, 10), MAT_CATWALK_GRATE);
     }
-    slice.enqueue_build(VoxelPos::new(10, 0, 0), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(10, 0, 9), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(0, 0, 10), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(9, 0, 10), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(10, 0, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(10, 0, 9), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(0, 0, 10), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(9, 0, 10), MAT_CHROME_STEEL);
 
     // 2. Corner steel spine (y = 0..9) + glowing rooftop amber beacon at (0, 9, 0).
     for y in 0..9 {
-        slice.enqueue_build(VoxelPos::new(0, y, 0), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(0, y, 0), MAT_CHROME_STEEL);
     }
-    slice.enqueue_build(VoxelPos::new(0, 9, 0), MAT_NEON_AMBER);
+    designate(VoxelPos::new(0, 9, 0), MAT_NEON_AMBER);
 
     // 3. Ground-floor back walls (y = 1..5).
     for z in 1..10 {
@@ -318,7 +304,7 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(0, y, z), mat);
+            designate(VoxelPos::new(0, y, z), mat);
         }
     }
 
@@ -338,24 +324,24 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(x, y, 0), mat);
+            designate(VoxelPos::new(x, y, 0), mat);
         }
     }
 
     // Ground-floor interior low divider counter.
-    slice.enqueue_build(VoxelPos::new(3, 1, 1), MAT_NEON_CONCRETE);
-    slice.enqueue_build(VoxelPos::new(3, 1, 2), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(3, 1, 1), MAT_NEON_CONCRETE);
+    designate(VoxelPos::new(3, 1, 2), MAT_CHROME_STEEL);
 
     // Ground-floor structural support columns.
     for y in 1..5 {
-        slice.enqueue_build(VoxelPos::new(1, y, 6), MAT_CHROME_STEEL);
-        slice.enqueue_build(VoxelPos::new(7, y, 1), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(1, y, 6), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(7, y, 1), MAT_CHROME_STEEL);
     }
 
     // Foreground power-relay / cargo voxel stack.
-    slice.enqueue_build(VoxelPos::new(8, 1, 4), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(8, 1, 5), MAT_NEON_CONCRETE);
-    slice.enqueue_build(VoxelPos::new(8, 2, 4), MAT_NEON_AMBER);
+    designate(VoxelPos::new(8, 1, 4), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(8, 1, 5), MAT_NEON_CONCRETE);
+    designate(VoxelPos::new(8, 2, 4), MAT_NEON_AMBER);
 
     // 4. Second-floor / roof slab (y = 5).
     for x in 0..7 {
@@ -367,19 +353,19 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(x, 5, z), mat);
+            designate(VoxelPos::new(x, 5, z), mat);
         }
     }
     for z in 1..6 {
-        slice.enqueue_build(VoxelPos::new(7, 5, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(7, 5, z), MAT_CATWALK_GRATE);
     }
     for x in 1..7 {
-        slice.enqueue_build(VoxelPos::new(x, 5, 6), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(x, 5, 6), MAT_CATWALK_GRATE);
     }
-    slice.enqueue_build(VoxelPos::new(7, 5, 0), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(0, 5, 6), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(7, 5, 6), MAT_CHROME_STEEL);
-    slice.enqueue_build(VoxelPos::new(7, 6, 6), MAT_NEON_AMBER);
+    designate(VoxelPos::new(7, 5, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(0, 5, 6), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(7, 5, 6), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(7, 6, 6), MAT_NEON_AMBER);
 
     // 5. Upper-level rooftop parapet & glowing neon rooftop sign walls (y = 6..9).
     for z in 1..6 {
@@ -391,7 +377,7 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(0, y, z), mat);
+            designate(VoxelPos::new(0, y, z), mat);
         }
     }
     for x in 1..6 {
@@ -403,27 +389,28 @@ fn enqueue_two_level_cyberpunk_rooftop(slice: &mut VoxelBuildSlice) {
             } else {
                 MAT_NEON_CONCRETE
             };
-            slice.enqueue_build(VoxelPos::new(x, y, 0), mat);
+            designate(VoxelPos::new(x, y, 0), mat);
         }
     }
 
     // Upper rooftop canopy cornice (y = 8).
     for z in 0..4 {
-        slice.enqueue_build(VoxelPos::new(1, 8, z), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(1, 8, z), MAT_CHROME_STEEL);
     }
     for x in 2..4 {
-        slice.enqueue_build(VoxelPos::new(x, 8, 1), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(x, 8, 1), MAT_CHROME_STEEL);
     }
-    slice.enqueue_build(VoxelPos::new(2, 8, 2), MAT_NEON_CYAN);
+    designate(VoxelPos::new(2, 8, 2), MAT_NEON_CYAN);
 }
 
 #[cfg(test)]
 mod tests {
-    use chromaturm_core::{ExpressionId, NeedKind};
+    use chromaturm_core::{ExpressionId, TypedStore};
     use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
     use chromaturm_shell::renderer::software::SoftwareRenderer;
     use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
     use lib_render_desc::WeatherVisualPhase;
+    use slice_needs::entity_needs_key;
 
     use super::build_rooftop_demo_scene;
 
@@ -517,8 +504,13 @@ mod tests {
         assert_eq!(weather.phase, WeatherVisualPhase::AcidDownpour);
         assert!(weather.intensity >= 0.8);
 
-        let exposed_record = scene.sim.entities().get(scene.runner_rooftop).unwrap();
-        assert!(exposed_record.needs.get(&NeedKind::Mood).unwrap() < &100.0);
+        let exposed_needs = scene
+            .sim
+            .store()
+            .get(entity_needs_key(scene.runner_rooftop))
+            .unwrap()
+            .expect("slice-needs owns rooftop runner profile");
+        assert!(exposed_needs.mood < 100.0);
         assert_eq!(
             scene
                 .consumer
@@ -528,8 +520,13 @@ mod tests {
             ExpressionId::Annoyed
         );
 
-        let sheltered_record = scene.sim.entities().get(scene.runner_vending).unwrap();
-        assert_eq!(sheltered_record.needs.get(&NeedKind::Mood), None);
+        let sheltered_needs = scene
+            .sim
+            .store()
+            .get(entity_needs_key(scene.runner_vending))
+            .unwrap()
+            .expect("slice-needs owns sheltered runner profile");
+        assert_eq!(sheltered_needs.mood, 100.0);
         assert_eq!(
             scene
                 .consumer

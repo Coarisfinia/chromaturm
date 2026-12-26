@@ -1,22 +1,21 @@
 //! Uniform vertical slice: `slice-voxel-build`.
 //!
-//! Processes queued voxel build designations and tracks total built blocks in Tier 3 `TypedStore`.
+//! Accepts typed [`DesignateBuild`] Tier 4 contract commands through the Central Event Bus,
+//! processes queued voxel build designations up to a per-tick placement budget, and tracks
+//! total built blocks in Tier 3 `TypedStore`.
 
 use std::collections::VecDeque;
 
 use chromaturm_slice_sdk::{
-    CodecError, CoreCommand, CoreEvent, CorePrimitive, ElementRegistration, EventTopic,
-    FallbackChain, RawTypedStore, SchemaTyped, SetVoxelCmd, Slice, SliceError, Snapshot,
-    StoreError, TickOutput, TypedKey, TypedStore, VoxelMaterialId, VoxelPos,
+    CodecError, ContractTopic, CoreCommand, CoreEvent, CorePrimitive, ElementRegistration,
+    EventTopic, FallbackChain, RawTypedStore, SetVoxelCmd, Slice, SliceContractCommand, SliceError,
+    Snapshot, TickOutput, TypedKey, TypedStore, VoxelMaterialId, VoxelPos, WorldQuery,
+    decode_contract_commands, fnv1a_64_str,
 };
 use lib_render_desc::{MaterialDef, MaterialId, SurfacePattern};
 
 /// Tier 3 shared counter tracking how many voxels this slice has constructed.
 pub const BUILT_VOXEL_COUNT_KEY: TypedKey<u64> = TypedKey::new("slice_voxel_build", 1);
-
-/// Tier 3 strictly typed build-designation inbox read by [`VoxelBuildSlice`] each tick.
-pub const PENDING_BUILD_DESIGNATIONS_KEY: TypedKey<BuildDesignationQueue> =
-    TypedKey::new("slice_voxel_build", 2);
 
 /// Material IDs used by the vertical slice zero rooftop apartment scene.
 pub const MAT_NEON_CONCRETE: VoxelMaterialId = 1;
@@ -25,6 +24,9 @@ pub const MAT_NEON_CYAN: VoxelMaterialId = 3;
 pub const MAT_NEON_MAGENTA: VoxelMaterialId = 4;
 pub const MAT_CHROME_STEEL: VoxelMaterialId = 5;
 pub const MAT_NEON_AMBER: VoxelMaterialId = 6;
+
+const SNAPSHOT_VERSION: u32 = 2;
+const DESIGNATION_ENCODED_LEN: usize = 14;
 
 /// Returns data-driven [`MaterialDef`] descriptors owned by `slice-voxel-build`.
 pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
@@ -110,87 +112,60 @@ pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
     ]
 }
 
-const DESIGNATION_ENCODED_LEN: usize = 14;
-
+/// Tier 4 typed slice command designating a voxel placement processed by [`VoxelBuildSlice`].
+///
+/// Replaces the legacy `TypedStore` inbox hack so Shell UI and peer slices dispatch build
+/// orders strictly through [`CoreCommand::DispatchContract`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuildDesignation {
+pub struct DesignateBuild {
     pub pos: VoxelPos,
     pub material: VoxelMaterialId,
 }
 
-/// Strictly typed batch of queued build designations stored in Tier 3 [`TypedStore`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BuildDesignationQueue {
-    pub designations: Vec<BuildDesignation>,
-}
+impl SliceContractCommand for DesignateBuild {
+    const INTERFACE_ID: &'static str = "chromaturm:voxel-build/designate@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str(
+        "chromaturm:voxel-build/designate@0.1.0|DesignateBuild(x:i32,y:i32,z:i32,mat:u16)",
+    );
 
-impl SchemaTyped for BuildDesignationQueue {
-    const SCHEMA_NAME: &'static str = "chromaturm:slice_voxel_build/build_designation_queue:v1";
-
-    fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(4 + self.designations.len() * DESIGNATION_ENCODED_LEN);
-        let count = u32::try_from(self.designations.len()).unwrap_or(u32::MAX);
-        out.extend_from_slice(&count.to_le_bytes());
-        for job in self.designations.iter().take(count as usize) {
-            out.extend_from_slice(&job.pos.x.to_le_bytes());
-            out.extend_from_slice(&job.pos.y.to_le_bytes());
-            out.extend_from_slice(&job.pos.z.to_le_bytes());
-            out.extend_from_slice(&job.material.to_le_bytes());
-        }
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DESIGNATION_ENCODED_LEN);
+        out.extend_from_slice(&self.pos.x.to_le_bytes());
+        out.extend_from_slice(&self.pos.y.to_le_bytes());
+        out.extend_from_slice(&self.pos.z.to_le_bytes());
+        out.extend_from_slice(&self.material.to_le_bytes());
         out
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        if bytes.len() < 4 {
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        if bytes.len() < DESIGNATION_ENCODED_LEN {
             return Err(CodecError::UnexpectedEof);
         }
-        let count = u32::from_le_bytes(bytes[0..4].try_into().expect("4 bytes")) as usize;
-        let expected_len = count
-            .checked_mul(DESIGNATION_ENCODED_LEN)
-            .and_then(|n| n.checked_add(4))
-            .ok_or(CodecError::InvalidValue("build designation count overflow"))?;
-        if bytes.len() < expected_len {
-            return Err(CodecError::UnexpectedEof);
-        }
-        if bytes.len() > expected_len {
+        if bytes.len() > DESIGNATION_ENCODED_LEN {
             return Err(CodecError::TrailingBytes);
         }
-
-        let mut designations = Vec::with_capacity(count);
-        for i in 0..count {
-            let o = 4 + i * DESIGNATION_ENCODED_LEN;
-            let x = i32::from_le_bytes(bytes[o..o + 4].try_into().expect("4 bytes"));
-            let y = i32::from_le_bytes(bytes[o + 4..o + 8].try_into().expect("4 bytes"));
-            let z = i32::from_le_bytes(bytes[o + 8..o + 12].try_into().expect("4 bytes"));
-            let material = u16::from_le_bytes(bytes[o + 12..o + 14].try_into().expect("2 bytes"));
-            designations.push(BuildDesignation {
-                pos: VoxelPos::new(x, y, z),
-                material,
-            });
-        }
-        Ok(Self { designations })
+        let x = i32::from_le_bytes(bytes[0..4].try_into().expect("4 bytes"));
+        let y = i32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+        let z = i32::from_le_bytes(bytes[8..12].try_into().expect("4 bytes"));
+        let material = u16::from_le_bytes(bytes[12..14].try_into().expect("2 bytes"));
+        Ok(Self {
+            pos: VoxelPos::new(x, y, z),
+            material,
+        })
     }
 }
 
-/// Appends a typed build designation into Tier 3 [`TypedStore`] so `slice-voxel-build`
-/// consumes it on the next simulation tick and emits [`CoreCommand::SetVoxel`] through the bus.
-pub fn enqueue_build_designation(
-    store: &mut dyn RawTypedStore,
-    pos: VoxelPos,
-    material: VoxelMaterialId,
-) -> Result<(), StoreError> {
-    let mut queue = store
-        .get(PENDING_BUILD_DESIGNATIONS_KEY)?
-        .unwrap_or_default();
-    queue.designations.push(BuildDesignation { pos, material });
-    store.set(PENDING_BUILD_DESIGNATIONS_KEY, &queue)
-}
+/// Type alias matching a single queued build job.
+pub type BuildDesignation = DesignateBuild;
 
 #[derive(Debug, Default)]
 pub struct VoxelBuildSlice {
-    queue: VecDeque<BuildDesignation>,
+    queue: VecDeque<DesignateBuild>,
     max_placements_per_tick: usize,
     total_placed: u64,
+    /// Tracks remaining per-tick placement budget across intra-tick sub-passes.
+    budget_tick: Option<u64>,
+    placed_this_tick: usize,
 }
 
 impl VoxelBuildSlice {
@@ -199,15 +174,21 @@ impl VoxelBuildSlice {
             queue: VecDeque::new(),
             max_placements_per_tick: max_placements_per_tick.max(1),
             total_placed: 0,
+            budget_tick: None,
+            placed_this_tick: 0,
         }
     }
 
     pub fn enqueue_build(&mut self, pos: VoxelPos, material: VoxelMaterialId) {
-        self.queue.push_back(BuildDesignation { pos, material });
+        self.queue.push_back(DesignateBuild { pos, material });
     }
 
     pub fn pending_count(&self) -> usize {
         self.queue.len()
+    }
+
+    pub const fn total_placed(&self) -> u64 {
+        self.total_placed
     }
 }
 
@@ -218,6 +199,11 @@ impl Slice for VoxelBuildSlice {
 
     fn subscriptions(&self) -> &[EventTopic] {
         &[EventTopic::TickStarted, EventTopic::VoxelChanged]
+    }
+
+    fn handled_contract_commands(&self) -> &[ContractTopic] {
+        const COMMANDS: &[ContractTopic] = &[ContractTopic::of_command::<DesignateBuild>()];
+        COMMANDS
     }
 
     fn registered_elements(&self) -> Vec<ElementRegistration> {
@@ -270,11 +256,16 @@ impl Slice for VoxelBuildSlice {
 
     fn on_tick(
         &mut self,
-        _tick: u64,
+        tick: u64,
         events: &[CoreEvent],
+        _query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
+        if self.budget_tick != Some(tick) {
+            self.budget_tick = Some(tick);
+            self.placed_this_tick = 0;
+        }
 
         for event in events {
             if let CoreEvent::VoxelChanged(changed) = event
@@ -286,15 +277,16 @@ impl Slice for VoxelBuildSlice {
             }
         }
 
-        if let Ok(Some(pending)) = store.get(PENDING_BUILD_DESIGNATIONS_KEY)
-            && !pending.designations.is_empty()
+        for job in decode_contract_commands::<DesignateBuild>(events)
+            .into_iter()
+            .flatten()
         {
-            self.queue.extend(pending.designations);
-            let _ = store.remove(PENDING_BUILD_DESIGNATIONS_KEY);
+            self.queue.push_back(job);
         }
 
-        for _ in 0..self.max_placements_per_tick {
+        while self.placed_this_tick < self.max_placements_per_tick {
             if let Some(job) = self.queue.pop_front() {
+                self.placed_this_tick += 1;
                 out.push_command(CoreCommand::SetVoxel(SetVoxelCmd {
                     pos: job.pos,
                     material: job.material,
@@ -308,21 +300,57 @@ impl Slice for VoxelBuildSlice {
     }
 
     fn save(&self) -> Result<Snapshot, SliceError> {
-        Ok(Snapshot::new(1, self.total_placed.to_le_bytes().to_vec()))
+        let count = u32::try_from(self.queue.len())
+            .map_err(|_| SliceError::new("build queue too large for snapshot"))?;
+        let mut bytes = Vec::with_capacity(12 + self.queue.len() * DESIGNATION_ENCODED_LEN);
+        bytes.extend_from_slice(&self.total_placed.to_le_bytes());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        for job in &self.queue {
+            bytes.extend_from_slice(&job.encode_contract());
+        }
+        Ok(Snapshot::new(SNAPSHOT_VERSION, bytes))
     }
 
     fn load(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
-        if snapshot.schema_version != 1 {
+        if snapshot.schema_version != SNAPSHOT_VERSION {
             return Err(SliceError::new(format!(
                 "unsupported slice-voxel-build snapshot version {}",
                 snapshot.schema_version
             )));
         }
-        if snapshot.payload.len() == 8 {
-            let mut bytes = [0u8; 8];
-            bytes.copy_from_slice(&snapshot.payload);
-            self.total_placed = u64::from_le_bytes(bytes);
+        if snapshot.payload.len() < 12 {
+            return Err(SliceError::new(
+                "truncated slice-voxel-build snapshot payload",
+            ));
         }
+        let total_placed = u64::from_le_bytes(snapshot.payload[0..8].try_into().expect("8 bytes"));
+        let count =
+            u32::from_le_bytes(snapshot.payload[8..12].try_into().expect("4 bytes")) as usize;
+        let expected_len = count
+            .checked_mul(DESIGNATION_ENCODED_LEN)
+            .and_then(|n| n.checked_add(12))
+            .ok_or_else(|| SliceError::new("slice-voxel-build snapshot count overflow"))?;
+        if snapshot.payload.len() != expected_len {
+            return Err(SliceError::new(
+                "corrupt slice-voxel-build snapshot payload",
+            ));
+        }
+
+        let mut queue = VecDeque::with_capacity(count);
+        for i in 0..count {
+            let o = 12 + i * DESIGNATION_ENCODED_LEN;
+            let job =
+                DesignateBuild::decode_contract(&snapshot.payload[o..o + DESIGNATION_ENCODED_LEN])
+                    .map_err(|err| {
+                        SliceError::new(format!("corrupt DesignateBuild in snapshot: {err}"))
+                    })?;
+            queue.push_back(job);
+        }
+
+        self.total_placed = total_placed;
+        self.queue = queue;
+        self.budget_tick = None;
+        self.placed_this_tick = 0;
         Ok(())
     }
 }
@@ -330,101 +358,104 @@ impl Slice for VoxelBuildSlice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chromaturm_slice_sdk::{EmptyWorldQuery, StoreError, TypedKeyHeader};
+
+    struct NoopStore;
+    impl RawTypedStore for NoopStore {
+        fn get_raw(&self, _key: &TypedKeyHeader) -> Result<Option<Vec<u8>>, StoreError> {
+            Ok(None)
+        }
+        fn set_raw(&mut self, _key: &TypedKeyHeader, _value: Vec<u8>) -> Result<(), StoreError> {
+            Ok(())
+        }
+        fn remove_raw(&mut self, _key: &TypedKeyHeader) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+        fn get_raw_any_schema(
+            &self,
+            _namespace: &str,
+            _id: u64,
+        ) -> Result<Option<(u64, Vec<u8>)>, StoreError> {
+            Ok(None)
+        }
+        fn remove_any_schema(&mut self, _namespace: &str, _id: u64) -> Result<bool, StoreError> {
+            Ok(false)
+        }
+    }
 
     #[test]
-    fn emits_batched_set_voxel_commands_up_to_tick_budget() {
+    fn emits_batched_set_voxel_commands_from_designate_build_contracts_up_to_budget() {
         let mut slice = VoxelBuildSlice::new(2);
-        slice.enqueue_build(VoxelPos::new(0, 0, 0), MAT_NEON_CONCRETE);
-        slice.enqueue_build(VoxelPos::new(1, 0, 0), MAT_NEON_CONCRETE);
-        slice.enqueue_build(VoxelPos::new(2, 0, 0), MAT_CATWALK_GRATE);
-
-        struct NoopStore;
-        impl RawTypedStore for NoopStore {
-            fn get_raw(
-                &self,
-                _key: &chromaturm_slice_sdk::TypedKeyHeader,
-            ) -> Result<Option<Vec<u8>>, chromaturm_slice_sdk::StoreError> {
-                Ok(None)
-            }
-            fn set_raw(
-                &mut self,
-                _key: &chromaturm_slice_sdk::TypedKeyHeader,
-                _value: Vec<u8>,
-            ) -> Result<(), chromaturm_slice_sdk::StoreError> {
-                Ok(())
-            }
-            fn remove_raw(
-                &mut self,
-                _key: &chromaturm_slice_sdk::TypedKeyHeader,
-            ) -> Result<bool, chromaturm_slice_sdk::StoreError> {
-                Ok(false)
-            }
-        }
-
         let mut store = NoopStore;
-        let out = slice.on_tick(0, &[CoreEvent::TickStarted(0)], &mut store);
+        let events = [
+            CoreEvent::TickStarted(0),
+            CoreEvent::contract_command(&DesignateBuild {
+                pos: VoxelPos::new(0, 0, 0),
+                material: MAT_NEON_CONCRETE,
+            }),
+            CoreEvent::contract_command(&DesignateBuild {
+                pos: VoxelPos::new(1, 0, 0),
+                material: MAT_NEON_CONCRETE,
+            }),
+            CoreEvent::contract_command(&DesignateBuild {
+                pos: VoxelPos::new(2, 0, 0),
+                material: MAT_CATWALK_GRATE,
+            }),
+        ];
+
+        let out = slice.on_tick(0, &events, &EmptyWorldQuery, &mut store);
         assert_eq!(out.commands.len(), 2);
         assert_eq!(slice.pending_count(), 1);
     }
 
     #[test]
-    fn build_designation_queue_roundtrips_and_drains_from_typed_store() {
-        use std::collections::BTreeMap;
+    fn lossless_snapshot_roundtrip_preserves_total_placed_and_pending_queue() {
+        let mut original = VoxelBuildSlice::new(1);
+        let mut store = NoopStore;
+        original.enqueue_build(VoxelPos::new(1, 2, 3), MAT_NEON_CONCRETE);
+        original.enqueue_build(VoxelPos::new(4, 5, 6), MAT_CATWALK_GRATE);
+        original.enqueue_build(VoxelPos::new(7, 8, 9), MAT_NEON_CYAN);
 
-        #[derive(Default)]
-        struct LocalStore {
-            entries: BTreeMap<(String, u64), (u64, Vec<u8>)>,
+        // Place first voxel and simulate VoxelChanged feedback so total_placed = 1 and 2 remain queued.
+        let _ = original.on_tick(
+            0,
+            &[
+                CoreEvent::TickStarted(0),
+                CoreEvent::VoxelChanged(chromaturm_slice_sdk::VoxelChangedEvent {
+                    pos: VoxelPos::new(1, 2, 3),
+                    old_material: 0,
+                    new_material: MAT_NEON_CONCRETE,
+                }),
+            ],
+            &EmptyWorldQuery,
+            &mut store,
+        );
+        assert_eq!(original.total_placed(), 1);
+        assert_eq!(original.pending_count(), 2);
+
+        let snap = original.save().expect("save succeeds");
+        let mut restored = VoxelBuildSlice::new(1);
+        restored.load(snap).expect("load succeeds");
+        assert_eq!(restored.total_placed(), 1);
+        assert_eq!(restored.pending_count(), 2);
+
+        // Subsequent ticks emit identical SetVoxel commands in exact FIFO order.
+        for tick in 1..=2 {
+            let a = original.on_tick(
+                tick,
+                &[CoreEvent::TickStarted(tick)],
+                &EmptyWorldQuery,
+                &mut store,
+            );
+            let b = restored.on_tick(
+                tick,
+                &[CoreEvent::TickStarted(tick)],
+                &EmptyWorldQuery,
+                &mut store,
+            );
+            assert_eq!(a, b);
+            assert_eq!(a.commands.len(), 1);
         }
-
-        impl RawTypedStore for LocalStore {
-            fn get_raw(
-                &self,
-                key: &chromaturm_slice_sdk::TypedKeyHeader,
-            ) -> Result<Option<Vec<u8>>, StoreError> {
-                match self.entries.get(&(key.namespace.clone(), key.id)) {
-                    Some((hash, bytes)) if *hash == key.schema_hash => Ok(Some(bytes.clone())),
-                    Some((found, _)) => Err(StoreError::SchemaMismatch {
-                        expected: key.schema_hash,
-                        found: *found,
-                    }),
-                    None => Ok(None),
-                }
-            }
-
-            fn set_raw(
-                &mut self,
-                key: &chromaturm_slice_sdk::TypedKeyHeader,
-                value: Vec<u8>,
-            ) -> Result<(), StoreError> {
-                self.entries
-                    .insert((key.namespace.clone(), key.id), (key.schema_hash, value));
-                Ok(())
-            }
-
-            fn remove_raw(
-                &mut self,
-                key: &chromaturm_slice_sdk::TypedKeyHeader,
-            ) -> Result<bool, StoreError> {
-                Ok(self
-                    .entries
-                    .remove(&(key.namespace.clone(), key.id))
-                    .is_some())
-            }
-        }
-
-        let mut store = LocalStore::default();
-        enqueue_build_designation(&mut store, VoxelPos::new(1, 3, 1), MAT_NEON_CONCRETE).unwrap();
-        enqueue_build_designation(&mut store, VoxelPos::new(2, 0, 1), MAT_CATWALK_GRATE).unwrap();
-
-        let queued = store
-            .get(PENDING_BUILD_DESIGNATIONS_KEY)
-            .unwrap()
-            .expect("queued designations");
-        assert_eq!(queued.designations.len(), 2);
-
-        let mut slice = VoxelBuildSlice::new(4);
-        let out = slice.on_tick(0, &[CoreEvent::TickStarted(0)], &mut store);
-        assert_eq!(out.commands.len(), 2);
-        assert_eq!(store.get(PENDING_BUILD_DESIGNATIONS_KEY).unwrap(), None);
+        assert_eq!(restored.pending_count(), 0);
     }
 }

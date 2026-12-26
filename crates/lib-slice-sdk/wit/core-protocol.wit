@@ -143,8 +143,10 @@ interface bus {
         item-dispensed,
         spark-effect,
         expression-changed,
+        reservation,
         slice-lifecycle,
         contract,
+        contract-command,
     }
 
     /// Compile-time typed subscription descriptor for Tier 4 slice-to-slice contracts.
@@ -155,6 +157,13 @@ interface bus {
 
     /// Wire envelope carrying a Tier 4 strongly typed cross-slice event batch entry.
     record contract-event-envelope {
+        interface-id: string,
+        schema-hash: u64,
+        payload: list<u8>,
+    }
+
+    /// Wire envelope carrying a Tier 4 strongly typed slice command dispatched via `dispatch-contract`.
+    record contract-command-envelope {
         interface-id: string,
         schema-hash: u64,
         payload: list<u8>,
@@ -203,6 +212,23 @@ interface bus {
         expression: expression-id,
     }
 
+    record reservation-granted-event {
+        target: entity-id,
+        claimant: entity-id,
+        expires-at-tick: u64,
+    }
+
+    record reservation-denied-event {
+        target: entity-id,
+        claimant: entity-id,
+        current-holder: entity-id,
+    }
+
+    record reservation-released-event {
+        target: entity-id,
+        claimant: entity-id,
+    }
+
     /// Strictly typed Core events delivered in a single contiguous batch per tick.
     variant core-event {
         tick-started(u64),
@@ -214,9 +240,13 @@ interface bus {
         item-dispensed(item-dispensed-event),
         spark-effect(spark-effect-event),
         expression-changed(expression-changed-event),
+        reservation-granted(reservation-granted-event),
+        reservation-denied(reservation-denied-event),
+        reservation-released(reservation-released-event),
         slice-mounted(string),
         slice-unmounted(string),
         contract(contract-event-envelope),
+        contract-command(contract-command-envelope),
     }
 
     record spawn-entity-cmd {
@@ -235,16 +265,29 @@ interface bus {
         transform: transform,
     }
 
-    record modify-need-cmd {
-        entity: entity-id,
-        need: need-kind,
-        delta: f32,
-    }
-
     record dispense-item-cmd {
         dispenser: entity-id,
         recipient: entity-id,
         item-element-id: string,
+    }
+
+    record set-expression-cmd {
+        entity: entity-id,
+        expression: expression-id,
+        priority: u8,
+        ttl-ticks: u32,
+        source-slice: string,
+    }
+
+    record try-reserve-cmd {
+        target: entity-id,
+        claimant: entity-id,
+        ttl-ticks: u32,
+    }
+
+    record release-reservation-cmd {
+        target: entity-id,
+        claimant: entity-id,
     }
 
     /// Strictly typed Core commands applied deterministically in slice load order.
@@ -253,10 +296,12 @@ interface bus {
         despawn-entity(entity-id),
         set-voxel(set-voxel-cmd),
         move-entity(move-entity-cmd),
-        modify-need(modify-need-cmd),
         dispense-item(dispense-item-cmd),
         emit-spark(spark-effect-event),
-        set-expression(expression-changed-event),
+        set-expression(set-expression-cmd),
+        try-reserve(try-reserve-cmd),
+        release-reservation(release-reservation-cmd),
+        dispatch-contract(contract-command-envelope),
     }
 
     /// Return payload from a single slice's `on-tick` boundary crossing.
@@ -266,7 +311,21 @@ interface bus {
     }
 }
 
+/// Read-only world query host interface (Tier 1 Core state without slice mirroring).
+interface world-query {
+    use types.{entity-id, transform, vec3, voxel-material-id, voxel-pos};
+
+    get-voxel: func(pos: voxel-pos) -> voxel-material-id;
+    column-top-y: func(x: s32, z: s32) -> option<s32>;
+    entity-transform: func(entity: entity-id) -> option<transform>;
+    entity-has-tag: func(entity: entity-id, tag: string) -> bool;
+    entities-with-tag: func(tag: string) -> list<entity-id>;
+    entities-in-radius: func(center: vec3, radius: f32) -> list<entity-id>;
+    is-reserved: func(target: entity-id) -> option<entity-id>;
+}
+
 /// Tier 3 Strictly Typed KV-Store exposed by the Thin Core host.
+/// Enforces per-namespace write isolation and double-buffered per-tick reads.
 interface typed-store {
     use types.{typed-key-header};
 
@@ -276,14 +335,25 @@ interface typed-store {
         permission-denied,
     }
 
-    /// Reads the raw bytes for `key`, rejecting immediately if `schema-hash` mismatches.
+    record raw-schema-entry {
+        schema-hash: u64,
+        payload: list<u8>,
+    }
+
+    /// Reads the raw bytes for `key` from the frozen tick snapshot, rejecting if `schema-hash` mismatches.
     get: func(key: typed-key-header) -> result<list<u8>, store-error>;
 
-    /// Writes `value` under `key`, recording `schema-hash` and rejecting schema changes.
+    /// Stages a write to `value` under `key` (owner namespace only), rejecting schema changes.
     set: func(key: typed-key-header, value: list<u8>) -> result<_, store-error>;
 
-    /// Removes `key` after verifying `schema-hash`. Returns whether an entry existed.
+    /// Removes `key` after verifying namespace ownership and `schema-hash`. Returns whether an entry existed.
     remove: func(key: typed-key-header) -> result<bool, store-error>;
+
+    /// Migration API (owner namespace only): reads `(schema-hash, payload)` regardless of `schema-hash`.
+    get-raw-any-schema: func(namespace: string, id: u64) -> result<option<raw-schema-entry>, store-error>;
+
+    /// Migration API (owner namespace only): removes `(namespace, id)` regardless of `schema-hash`.
+    remove-any-schema: func(namespace: string, id: u64) -> result<bool, store-error>;
 }
 
 /// Slice lifecycle hooks invoked at atomic tick barriers.
@@ -296,6 +366,7 @@ interface slice-lifecycle {
         core-topics: list<event-topic>,
         published-contracts: list<contract-topic>,
         contract-subscriptions: list<contract-topic>,
+        handled-contract-commands: list<contract-topic>,
     }
 
     /// Called once when mounted at a tick barrier. Returns the slice's typed event subscriptions.
@@ -323,6 +394,7 @@ interface slice-tick {
 world slice {
     import types;
     import bus;
+    import world-query;
     import typed-store;
 
     export slice-lifecycle;

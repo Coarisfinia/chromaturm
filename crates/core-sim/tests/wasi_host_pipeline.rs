@@ -15,13 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chromaturm_core::sdk::fnv1a_64_str;
 use chromaturm_core::{
     Capability, CodecError, ContractError, ContractEventEnvelope, ContractTopic, CoreCommand,
-    CoreEvent, CorePrimitive, ElementRegistration, EntityId, EventTopic, ExpressionChangedEvent,
+    CoreEvent, CorePrimitive, EXPRESSION_PRIORITY_ACUTE, ElementRegistration, EntityId, EventTopic,
     ExpressionId, FallbackChain, HostError, HotReloadError, InProcessSliceHost, RawTypedStore,
-    Simulation, SimulationConfig, Slice, SliceChangeKind, SliceContractEvent, SliceError,
-    SliceKind, SliceRuntimeHost, Snapshot, SparkEffectEvent, SpawnEntityCmd, StagedSliceOp,
-    TickOutput, ToggleDefault, Transform, TypedKey, TypedStore, Vec3, WasiCapabilityScope,
-    decode_contract_events, discover_slices, load_slices_lock, prepare_discovered_slice_op,
-    save_slices_lock, scan_and_diff_slices, sha256_file, sha256_hex,
+    SetExpressionCmd, Simulation, SimulationConfig, Slice, SliceChangeKind, SliceContractEvent,
+    SliceError, SliceKind, SliceRuntimeHost, Snapshot, SparkEffectEvent, SpawnEntityCmd,
+    StagedSliceOp, TickOutput, ToggleDefault, Transform, TypedKey, TypedStore, Vec3,
+    WasiCapabilityScope, WorldQuery, decode_contract_events, discover_slices, load_slices_lock,
+    prepare_discovered_slice_op, save_slices_lock, scan_and_diff_slices, sha256_file, sha256_hex,
 };
 
 fn temp_test_dir(label: &str) -> PathBuf {
@@ -128,13 +128,22 @@ impl Slice for CyberwareProducerSlice {
         &mut self,
         tick: u64,
         events: &[CoreEvent],
+        _query: &dyn WorldQuery,
         _store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
+        let mut saw_tick_started = false;
         for ev in events {
-            if let CoreEvent::EntitySpawned(spawned) = ev {
-                self.runner = Some(spawned.entity);
+            match ev {
+                CoreEvent::TickStarted(_) => saw_tick_started = true,
+                CoreEvent::EntitySpawned(spawned) => {
+                    self.runner = Some(spawned.entity);
+                }
+                _ => {}
             }
+        }
+        if !saw_tick_started {
+            return out;
         }
         if tick == 0 {
             out.push_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -188,6 +197,7 @@ impl Slice for AcidRainConsumerSlice {
         &mut self,
         _tick: u64,
         events: &[CoreEvent],
+        _query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
@@ -200,10 +210,13 @@ impl Slice for AcidRainConsumerSlice {
                 position: ev.position,
                 intensity: f32::from(ev.severity) / 100.0,
             }));
-            out.push_command(CoreCommand::SetExpression(ExpressionChangedEvent {
-                entity: ev.entity,
-                expression: ExpressionId::CyberpsychosisTwitch,
-            }));
+            out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
+                ev.entity,
+                ExpressionId::CyberpsychosisTwitch,
+                EXPRESSION_PRIORITY_ACUTE,
+                4,
+                self.id(),
+            )));
         }
         out
     }
@@ -234,6 +247,7 @@ impl Slice for StaleSchemaConsumerSlice {
         &mut self,
         _tick: u64,
         _events: &[CoreEvent],
+        _query: &dyn WorldQuery,
         _store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         TickOutput::new()
@@ -253,25 +267,23 @@ fn tier4_typed_contracts_route_across_slices_and_reject_schema_mismatches() {
         .unwrap_err();
     assert!(err.0.contains("schema hash mismatch"));
 
-    // Tick 0: CyberwareProducerSlice spawns pawn.
+    // Tick 0: CyberwareProducerSlice spawns pawn (and receives EntitySpawned within Tick 0).
     sim.sim_tick();
 
     // Tick 1: CyberwareProducerSlice emits 1 valid Tier 4 event + 1 rogue mismatched envelope.
-    sim.sim_tick();
+    // Bounded intra-tick sub-pass delivers ONLY the valid event to AcidRainConsumerSlice in Tick 1!
+    let delta1 = sim.sim_tick();
     assert_eq!(sim.last_contract_errors().len(), 1);
     assert!(matches!(
         &sim.last_contract_errors()[0],
         ContractError::SchemaMismatch { interface_id, .. }
             if interface_id == ImplantShortCircuited::INTERFACE_ID
     ));
-
-    // Tick 2: AcidRainConsumerSlice receives ONLY the valid typed contract event and reacts!
-    let delta2 = sim.sim_tick();
-    assert_eq!(delta2.spark_effects.len(), 1);
-    assert_eq!(delta2.spark_effects[0].position, Vec3::new(5.0, 1.0, 2.0));
-    assert_eq!(delta2.expression_updates.len(), 1);
+    assert_eq!(delta1.spark_effects.len(), 1);
+    assert_eq!(delta1.spark_effects[0].position, Vec3::new(5.0, 1.0, 2.0));
+    assert_eq!(delta1.expression_updates.len(), 1);
     assert_eq!(
-        delta2.expression_updates[0].expression,
+        delta1.expression_updates[0].expression,
         ExpressionId::CyberpsychosisTwitch
     );
     assert_eq!(
@@ -333,6 +345,7 @@ impl Slice for HotSwappableCyberSlice {
         &mut self,
         _tick: u64,
         _events: &[CoreEvent],
+        _query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         self.ticks_seen += 1;

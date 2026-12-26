@@ -5,7 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use chromaturm_core::{EntityId, SliceManifest, SpawnEntityCmd, Transform, TypedStore};
+use chromaturm_core::{
+    CoreCommand, EntityId, SliceManifest, SpawnEntityCmd, TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC,
+    Transform, TypedStore,
+};
 use chromaturm_shell::catalog::{CatalogLoadError, SliceCatalog, SliceCatalogEntry};
 use chromaturm_shell::ui::HudTelemetry;
 use lib_render_desc::{
@@ -21,8 +24,8 @@ use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
 use slice_movement::MovementSlice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
 use slice_voxel_build::{
-    BUILT_VOXEL_COUNT_KEY, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN,
-    MAT_NEON_MAGENTA, VoxelBuildSlice, enqueue_build_designation,
+    BUILT_VOXEL_COUNT_KEY, DesignateBuild, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
+    MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
 /// Ordered canonical IDs of the five uniform workspace vertical slices.
@@ -164,6 +167,7 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
     let pawn = runner_pawn_prefab();
     registry.register_element("slice_movement:runner_pawn", pawn.clone());
     registry.register_element("core:actor_pawn", pawn.clone());
+    registry.register_tag(TAG_ACTOR_PAWN, pawn.clone());
     registry.register_tag("pawn", pawn.clone());
     registry.register_tag("colonist", pawn);
 
@@ -180,6 +184,7 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
     registry.register_tag("acid_puddle", puddle);
 
     let terminal = rooftop_terminal_prefab();
+    registry.register_tag(TAG_POWERED_ELECTRONIC, terminal.clone());
     registry.register_tag("electronic", terminal.clone());
     registry.register_tag("outdoor_gear", terminal);
 
@@ -213,8 +218,8 @@ pub fn build_native_slice_catalog(
                 mesh: None,
             },
         ],
-        build_voxel_handler: Some(Box::new(|store, pos, material| {
-            enqueue_build_designation(store, pos, material)
+        build_voxel_command: Some(Box::new(|pos, material| {
+            CoreCommand::dispatch_contract(&DesignateBuild { pos, material })
         })),
         weather_reader: Some(Box::new(|store| {
             store

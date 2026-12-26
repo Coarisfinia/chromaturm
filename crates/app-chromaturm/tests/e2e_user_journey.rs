@@ -11,8 +11,8 @@ use app_chromaturm::catalog::{
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    Capability, ExpressionId, NeedKind, SliceChangeKind, SliceManifest, SlicesLock, TypedStore,
-    Vec3, VoxelPos,
+    Capability, ExpressionId, SliceChangeKind, SliceManifest, SlicesLock, TypedStore, Vec3,
+    VoxelPos,
 };
 use chromaturm_shell::app_session::{
     ClickOutcome, SessionError, ShellAppSession, ShellSessionConfig,
@@ -22,7 +22,7 @@ use chromaturm_shell::window::VisualScale;
 use lib_render_desc::WeatherVisualPhase;
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
-use slice_needs::AVERAGE_MOOD_KEY;
+use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 
 #[test]
@@ -51,8 +51,8 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         vending_malfunction_percent: 100,
         acid_rain: AcidRainConfig {
             seed: 0xAC1D_E2E0,
-            clear_ticks: 6,
-            drizzle_ticks: 3,
+            clear_ticks: 4,
+            drizzle_ticks: 4,
             downpour_ticks: 6,
             phase_jitter_ticks: 0,
             exposed_mood_penalty: 5.0,
@@ -219,9 +219,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     );
 
     // -------------------------------------------------------------------------
-    // 4. Dispense synth-noodles at vending machine -> step frames -> verify
-    //    Event Bus -> `slice-faulty-vending` (Spark + Annoyed + Mood -20)
-    //    and `slice-needs` telemetry (`AVERAGE_MOOD_KEY`)
+    // 4. Dispense synth-noodles at vending machine -> step 1 SINGLE tick -> verify
+    //    bounded intra-tick sub-passes settle DispenseItem -> FaultyVending ->
+    //    Needs -> Prioritized Expression in 1 tick!
     // -------------------------------------------------------------------------
     session
         .click(UiClick::DispenseItem {
@@ -233,15 +233,15 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
 
     let dispense_step = match session
         .click(UiClick::StepFrames {
-            frames: 3,
+            frames: 1,
             dt_seconds: 0.05,
         })
-        .expect("step frames after dispensing synth-noodles")
+        .expect("step 1 frame after dispensing synth-noodles")
     {
         ClickOutcome::FramesStepped(summary) => summary,
         other => panic!("expected FramesStepped, got {other:?}"),
     };
-    assert_eq!(dispense_step.ticks_executed, 3);
+    assert_eq!(dispense_step.ticks_executed, 1);
 
     let vending_pos = Vec3::new(3.0, 1.0, 2.0);
     let vending_sparks: Vec<_> = dispense_step
@@ -252,21 +252,29 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(
         vending_sparks.len(),
         1,
-        "faulty vending malfunction must emit exactly one SparkEffect"
+        "faulty vending malfunction must emit exactly one SparkEffect in the same tick"
     );
     assert_eq!(vending_sparks[0].position, vending_pos);
 
-    let runner_b_post_vending = session
+    let runner_b_needs_post_vending = session
         .simulation()
-        .entities()
-        .get(actors.runner_b)
-        .expect("Runner B alive");
+        .store()
+        .get(entity_needs_key(actors.runner_b))
+        .unwrap()
+        .expect("slice-needs owns Runner B profile");
     assert_eq!(
-        runner_b_post_vending.needs.get(&NeedKind::Mood),
-        Some(&80.0),
-        "FaultyVendingSlice drops Runner B mood by -20"
+        runner_b_needs_post_vending.mood, 80.0,
+        "FaultyVendingSlice drops Runner B mood by -20 via slice-needs in 1 tick"
     );
-    assert_eq!(runner_b_post_vending.expression, ExpressionId::Annoyed);
+    assert_eq!(
+        session
+            .simulation()
+            .entities()
+            .get(actors.runner_b)
+            .expect("Runner B alive")
+            .expression,
+        ExpressionId::Annoyed
+    );
 
     let shell_runner_b = session
         .render_consumer()
@@ -288,7 +296,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(
         session.simulation().store().get(AVERAGE_MOOD_KEY).unwrap(),
         Some(90.0),
-        "slice-needs must reflect Runner A (100) + Runner B (80) = 90.0 average mood"
+        "slice-needs must reflect Runner A (100) + Runner B (80) = 90.0 average mood in 1 tick"
     );
 
     let runner_a_expr_before_rain = session
@@ -299,17 +307,18 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_ne!(runner_a_expr_before_rain, ExpressionId::Annoyed);
 
     // -------------------------------------------------------------------------
-    // 5. Step frames into `AcidDownpour` via `slice-acid-rain` -> verify:
+    // 5. Step frames through `NeonDrizzle` (verifying vending Annoyed TTL expires
+    //    cleanly back to baseline Neutral) and into `AcidDownpour` -> verify:
     //    - Sheltered Runner A stays dry & unaffected
-    //    - Exposed Runner B reacts (Mood drops further + Annoyed)
+    //    - Exposed Runner B reacts (Mood drops further + Annoyed overrides baseline)
     //    - Exposed Vending Machine sparks under acid rain
     // -------------------------------------------------------------------------
     session
         .click(UiClick::StepFrames {
-            frames: 3,
+            frames: 4,
             dt_seconds: 0.05,
         })
-        .expect("step into NeonDrizzle");
+        .expect("step through NeonDrizzle");
     assert_eq!(
         session
             .simulation()
@@ -319,6 +328,15 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             .unwrap()
             .phase,
         WeatherPhase::NeonDrizzle
+    );
+    assert_eq!(
+        session
+            .render_consumer()
+            .renderable(actors.runner_b)
+            .unwrap()
+            .expression,
+        ExpressionId::Neutral,
+        "vending Annoyed burst must auto-expire after TTL back to baseline Neutral"
     );
 
     let downpour_step = match session
@@ -342,21 +360,18 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(weather_now.phase, WeatherPhase::AcidDownpour);
     assert!(weather_now.intensity >= 0.80);
 
-    let runner_a_rec = session
+    let runner_a_needs = session
         .simulation()
-        .entities()
-        .get(actors.runner_a)
-        .expect("Runner A alive");
+        .store()
+        .get(entity_needs_key(actors.runner_a))
+        .unwrap()
+        .expect("Runner A needs profile");
     assert_eq!(
-        runner_a_rec.needs.get(&NeedKind::Mood),
-        None,
+        runner_a_needs.mood, 100.0,
         "sheltered Runner A must receive zero Mood penalties during AcidDownpour"
     );
     assert!(
-        runner_a_rec
-            .needs
-            .get(&NeedKind::Hunger)
-            .is_some_and(|&h| h < 100.0),
+        runner_a_needs.hunger < 100.0,
         "slice-needs physiological decay stays active on Runner A"
     );
     let runner_a_downpour_exprs = downpour_step
@@ -378,13 +393,22 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         runner_a_expr_before_rain
     );
 
-    let runner_b_post_rain = session
+    let runner_b_needs_post_rain = session
         .simulation()
-        .entities()
-        .get(actors.runner_b)
-        .expect("Runner B alive");
-    assert_eq!(runner_b_post_rain.needs.get(&NeedKind::Mood), Some(&60.0));
-    assert_eq!(runner_b_post_rain.expression, ExpressionId::Annoyed);
+        .store()
+        .get(entity_needs_key(actors.runner_b))
+        .unwrap()
+        .expect("Runner B needs profile");
+    assert_eq!(runner_b_needs_post_rain.mood, 60.0);
+    assert_eq!(
+        session
+            .simulation()
+            .entities()
+            .get(actors.runner_b)
+            .expect("Runner B alive")
+            .expression,
+        ExpressionId::Annoyed
+    );
     assert!(
         downpour_step
             .deltas_consumed
@@ -482,9 +506,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(exit_report.renderable_count, 3);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 12);
-    assert_eq!(exit_report.total_ticks, 13);
-    assert_eq!(exit_report.total_deltas_consumed, 13);
+    assert_eq!(exit_report.total_frames, 11);
+    assert_eq!(exit_report.total_ticks, 12);
+    assert_eq!(exit_report.total_deltas_consumed, 12);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");

@@ -7,6 +7,7 @@ use crate::contract::ContractTopic;
 use crate::fallback::ElementRegistration;
 use crate::typed_key::RawTypedStore;
 use crate::types::Snapshot;
+use crate::world_query::WorldQuery;
 
 /// Error returned by slice lifecycle hooks (`on_load`, `save`, `load`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +56,15 @@ pub trait Slice: Send + fmt::Debug {
         &[]
     }
 
+    /// Tier 4 typed slice command interfaces handled by this slice.
+    ///
+    /// When Shell UI or another slice emits [`crate::CoreCommand::DispatchContract`],
+    /// the Thin Core validates `schema_hash` and routes matching
+    /// [`crate::CoreEvent::ContractCommand`] envelopes to this slice.
+    fn handled_contract_commands(&self) -> &[ContractTopic] {
+        &[]
+    }
+
     /// Content elements and fallback chains declared by this slice.
     fn registered_elements(&self) -> Vec<ElementRegistration> {
         Vec::new()
@@ -68,11 +78,14 @@ pub trait Slice: Send + fmt::Debug {
     /// Invoked when the slice is unmounted at an atomic tick barrier.
     fn on_unload(&mut self) {}
 
-    /// Processes the entire filtered event batch for `tick` in a single boundary crossing.
+    /// Processes the entire filtered event batch for `tick` (or an intra-tick reactive sub-pass)
+    /// in a single boundary crossing, with read-only [`WorldQuery`] access and a
+    /// namespace-isolated, double-buffered [`RawTypedStore`].
     fn on_tick(
         &mut self,
         tick: u64,
         events: &[CoreEvent],
+        query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput;
 

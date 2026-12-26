@@ -2,9 +2,11 @@
 //!
 //! Coordinates:
 //! - Atomic tick-barrier slice mounting/unmounting (Section 7.C)
-//! - Tick-batched Central Event Bus (1 crossing per active slice per tick, Section 4)
-//! - Deterministic load-order command application
-//! - Generational `EntityRegistry`, `32x32x32` `VoxelGrid`, `InMemoryTypedStore`,
+//! - Bounded intra-tick reactive sub-passes (Phase 1 -> Phase 2 depth <= 3 -> Phase 3, Section 4)
+//! - Read-only [`WorldQuery`] host view & atomic TTL resource reservations (Section 3, Tier 1)
+//! - Namespace-isolated, double-buffered Tier 3 `TypedStore`
+//! - Tier 4 `DispatchContract` slice commands & pub/sub contract events
+//! - Domain-agnostic `EntityRegistry` with prioritized expression stack, `32x32x32` `VoxelGrid`,
 //!   `FallbackRegistry` + non-destructive tombstones, and typed `RenderDelta` emission.
 
 use std::collections::BTreeMap;
@@ -12,7 +14,9 @@ use std::collections::BTreeMap;
 use chromaturm_slice_sdk::{
     ContractError, ContractTopic, CoreCommand, CoreEvent, ElementRegistration, EntityId,
     EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent, ItemDispensedEvent,
-    NeedChangedEvent, Slice, SliceContractEvent, SliceError, Snapshot, Vec3, VoxelChangedEvent,
+    ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent, Slice,
+    SliceContractCommand, SliceContractEvent, SliceError, Snapshot, Transform, Vec3,
+    VoxelChangedEvent, VoxelMaterialId, VoxelPos, WorldQuery,
 };
 
 use crate::bus::{CommandBatch, EventBus};
@@ -25,6 +29,17 @@ use crate::render_delta::{
 use crate::typed_store::InMemoryTypedStore;
 use crate::voxel::VoxelGrid;
 use crate::wasm_host::WasiCapabilityScope;
+
+/// Maximum number of intra-tick reactive sub-passes executed before overflow events
+/// are deferred to `tick + 1` (Architecture Section 4).
+pub const MAX_REACTIVE_SUBPASS_DEPTH: usize = 3;
+
+/// Active exclusive lease on a target entity held by a claimant until `expires_at_tick`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReservationLease {
+    pub claimant: EntityId,
+    pub expires_at_tick: u64,
+}
 
 /// Configuration for the fixed-timestep simulation loop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +71,66 @@ enum PendingSliceOp {
     Unmount(String),
 }
 
+/// Borrowed read-only [`WorldQuery`] projection of Core tables for slice `on_tick` calls.
+struct SimWorldView<'a> {
+    entities: &'a EntityRegistry,
+    voxels: &'a VoxelGrid,
+    fallbacks: &'a FallbackRegistry,
+    reservations: &'a BTreeMap<EntityId, ReservationLease>,
+    current_tick: u64,
+}
+
+impl WorldQuery for SimWorldView<'_> {
+    fn get_voxel(&self, pos: VoxelPos) -> VoxelMaterialId {
+        self.voxels.get(pos)
+    }
+
+    fn column_top_y(&self, x: i32, z: i32) -> Option<i32> {
+        self.voxels.column_top_y(x, z)
+    }
+
+    fn entity_transform(&self, entity: EntityId) -> Option<Transform> {
+        self.entities.get(entity).map(|record| record.transform)
+    }
+
+    fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
+        self.entities
+            .get(entity)
+            .is_some_and(|record| self.fallbacks.has_tag(&record.active_element_id, tag))
+    }
+
+    fn entities_with_tag(&self, tag: &str) -> Vec<EntityId> {
+        self.entities
+            .iter()
+            .filter(|record| self.fallbacks.has_tag(&record.active_element_id, tag))
+            .map(|record| record.id)
+            .collect()
+    }
+
+    fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId> {
+        if !radius.is_finite() || radius < 0.0 {
+            return Vec::new();
+        }
+        self.entities
+            .iter()
+            .filter(|record| record.transform.position.distance(center) <= radius)
+            .map(|record| record.id)
+            .collect()
+    }
+
+    fn is_reserved(&self, target: EntityId) -> Option<EntityId> {
+        if !self.entities.is_alive(target) {
+            return None;
+        }
+        self.reservations
+            .get(&target)
+            .filter(|lease| {
+                lease.expires_at_tick > self.current_tick && self.entities.is_alive(lease.claimant)
+            })
+            .map(|lease| lease.claimant)
+    }
+}
+
 /// Deterministic headless Thin Core simulation.
 #[derive(Debug)]
 pub struct Simulation {
@@ -67,6 +142,8 @@ pub struct Simulation {
     bus: EventBus,
     store: InMemoryTypedStore,
     fallbacks: FallbackRegistry,
+    /// Atomic exclusive resource leases indexed by target [`EntityId`].
+    reservations: BTreeMap<EntityId, ReservationLease>,
     /// Active slices stored in deterministic load order.
     slices: Vec<Box<dyn Slice>>,
     /// Data-only slices mounted with manifest-declared element registrations.
@@ -94,6 +171,37 @@ impl Default for Simulation {
     }
 }
 
+impl WorldQuery for Simulation {
+    fn get_voxel(&self, pos: VoxelPos) -> VoxelMaterialId {
+        self.world_view(self.tick).get_voxel(pos)
+    }
+
+    fn column_top_y(&self, x: i32, z: i32) -> Option<i32> {
+        self.world_view(self.tick).column_top_y(x, z)
+    }
+
+    fn entity_transform(&self, entity: EntityId) -> Option<Transform> {
+        self.world_view(self.tick).entity_transform(entity)
+    }
+
+    fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
+        self.world_view(self.tick).entity_has_tag(entity, tag)
+    }
+
+    fn entities_with_tag(&self, tag: &str) -> Vec<EntityId> {
+        self.world_view(self.tick).entities_with_tag(tag)
+    }
+
+    fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId> {
+        self.world_view(self.tick)
+            .entities_in_radius(center, radius)
+    }
+
+    fn is_reserved(&self, target: EntityId) -> Option<EntityId> {
+        self.world_view(self.tick).is_reserved(target)
+    }
+}
+
 impl Simulation {
     pub fn new(config: SimulationConfig) -> Self {
         Self {
@@ -105,6 +213,7 @@ impl Simulation {
             bus: EventBus::new(),
             store: InMemoryTypedStore::new(),
             fallbacks: FallbackRegistry::new(),
+            reservations: BTreeMap::new(),
             slices: Vec::new(),
             data_only_elements: BTreeMap::new(),
             active_scopes: BTreeMap::new(),
@@ -114,6 +223,16 @@ impl Simulation {
             last_swap_reports: Vec::new(),
             last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
+        }
+    }
+
+    fn world_view(&self, current_tick: u64) -> SimWorldView<'_> {
+        SimWorldView {
+            entities: &self.entities,
+            voxels: &self.voxels,
+            fallbacks: &self.fallbacks,
+            reservations: &self.reservations,
+            current_tick,
         }
     }
 
@@ -149,6 +268,10 @@ impl Simulation {
         &self.bus
     }
 
+    pub fn reservations(&self) -> &BTreeMap<EntityId, ReservationLease> {
+        &self.reservations
+    }
+
     /// Returns a cloneable, thread-safe handle to the background hot-reload staging queue.
     pub fn stage_queue(&self) -> SliceStageQueue {
         self.stage_queue.clone()
@@ -180,6 +303,11 @@ impl Simulation {
         event: &E,
     ) -> Result<(), ContractError> {
         self.bus.publish_contract(event)
+    }
+
+    /// Enqueues a strongly typed Tier 4 slice command for the upcoming tick via [`CoreCommand::DispatchContract`].
+    pub fn dispatch_contract_command<C: SliceContractCommand>(&mut self, command: &C) {
+        self.enqueue_command(CoreCommand::dispatch_contract(command));
     }
 
     pub fn active_slice_ids(&self) -> Vec<&'static str> {
@@ -224,7 +352,6 @@ impl Simulation {
                 *counts.entry(entity.element_id.clone()).or_default() += 1;
             }
         }
-        // Build a preview registry with the slice removed to compute exact fallback targets.
         let mut warnings = Vec::new();
         for (element_id, affected_entities) in counts {
             let resolved_fallback = self.preview_fallback_without(slice_id, &element_id);
@@ -274,14 +401,15 @@ impl Simulation {
         (self.accumulator / self.config.fixed_dt()).clamp(0.0, 1.0) as f32
     }
 
-    /// Executes exactly one deterministic simulation tick and emits a typed [`RenderDelta`].
+    /// Executes exactly one deterministic simulation tick with bounded intra-tick
+    /// reactive sub-passes and emits a typed [`RenderDelta`].
     pub fn sim_tick(&mut self) -> RenderDelta {
         let current_tick = self.tick;
         let mut delta = RenderDelta::new(current_tick);
         self.last_swap_reports.clear();
         self.last_contract_errors.clear();
 
-        // 1. Atomic tick-barrier mounting/unmounting (zero mid-tick race conditions).
+        // 0. Atomic tick-barrier mounting/unmounting (zero mid-tick race conditions).
         for swap in self.stage_queue.drain_ready() {
             let report = self.apply_staged_swap(current_tick, swap);
             self.last_swap_reports.push(report);
@@ -299,12 +427,20 @@ impl Simulation {
             }
         }
 
-        // 2. Collect and publish Tick N events on the central bus.
+        // Prune expired or orphaned resource leases at tick start.
+        self.expire_reservations(current_tick);
+
+        // Freeze Tier 3 TypedStore read snapshot for this tick (double-buffered reads).
+        self.store.begin_tick();
+
+        // Collect and publish Tick N initial events on the central bus.
         self.bus.begin_tick(current_tick);
 
-        // 3. Process each active slice in deterministic load order (1 crossing per slice).
+        // =====================================================================
+        // Phase 1: Initial tick batch + external/slice commands & reservations
+        // =====================================================================
         let mut command_batches: Vec<CommandBatch> = Vec::with_capacity(self.slices.len() + 1);
-        let mut slice_emitted_events: Vec<CoreEvent> = Vec::new();
+        let mut reactive_events: Vec<CoreEvent> = Vec::new();
 
         if !self.external_commands.is_empty() {
             command_batches.push(CommandBatch {
@@ -314,38 +450,145 @@ impl Simulation {
         }
 
         for slice in &mut self.slices {
-            let batch = self
-                .bus
-                .filter_for_slice(slice.subscriptions(), slice.contract_subscriptions());
-            let output = slice.on_tick(current_tick, &batch, &mut self.store);
+            let batch = self.bus.filter_for_slice(
+                slice.subscriptions(),
+                slice.contract_subscriptions(),
+                slice.handled_contract_commands(),
+            );
+            let world_view = SimWorldView {
+                entities: &self.entities,
+                voxels: &self.voxels,
+                fallbacks: &self.fallbacks,
+                reservations: &self.reservations,
+                current_tick,
+            };
+            let mut scoped = self.store.scoped(slice.id());
+            let output = slice.on_tick(current_tick, &batch, &world_view, &mut scoped);
             if !output.commands.is_empty() {
                 command_batches.push(CommandBatch {
                     slice_id: slice.id().to_string(),
                     commands: output.commands,
                 });
             }
-            if !output.events.is_empty() {
-                slice_emitted_events.extend(output.events);
+            for ev in output.events {
+                if let Some(valid) = self.bus.validate_event(ev) {
+                    reactive_events.push(valid);
+                }
             }
         }
 
-        // 4. Apply all commands in deterministic load order, updating Core tables and RenderDelta.
         for batch in command_batches {
             for cmd in batch.commands {
-                self.apply_command(cmd, &mut delta);
+                self.apply_command(
+                    current_tick,
+                    &batch.slice_id,
+                    cmd,
+                    &mut delta,
+                    &mut reactive_events,
+                );
             }
         }
 
-        // 5. Queue slice-emitted events for Tick N+1 (verifying Tier 4 contract schema hashes).
-        self.bus.extend_next(slice_emitted_events);
+        // =====================================================================
+        // Phase 2: Bounded intra-tick reactive sub-passes (depth <= 3)
+        // =====================================================================
+        for _depth in 0..MAX_REACTIVE_SUBPASS_DEPTH {
+            if reactive_events.is_empty() {
+                break;
+            }
+            let wave = std::mem::take(&mut reactive_events);
+            let mut subpass_batches: Vec<CommandBatch> = Vec::new();
+            let mut next_wave: Vec<CoreEvent> = Vec::new();
+
+            for slice in &mut self.slices {
+                let filtered = self.bus.filter_batch_for_slice(
+                    &wave,
+                    slice.subscriptions(),
+                    slice.contract_subscriptions(),
+                    slice.handled_contract_commands(),
+                );
+                if filtered.is_empty() {
+                    continue;
+                }
+                let world_view = SimWorldView {
+                    entities: &self.entities,
+                    voxels: &self.voxels,
+                    fallbacks: &self.fallbacks,
+                    reservations: &self.reservations,
+                    current_tick,
+                };
+                let mut scoped = self.store.scoped(slice.id());
+                let output = slice.on_tick(current_tick, &filtered, &world_view, &mut scoped);
+                if !output.commands.is_empty() {
+                    subpass_batches.push(CommandBatch {
+                        slice_id: slice.id().to_string(),
+                        commands: output.commands,
+                    });
+                }
+                for ev in output.events {
+                    if let Some(valid) = self.bus.validate_event(ev) {
+                        next_wave.push(valid);
+                    }
+                }
+            }
+
+            for batch in subpass_batches {
+                for cmd in batch.commands {
+                    self.apply_command(
+                        current_tick,
+                        &batch.slice_id,
+                        cmd,
+                        &mut delta,
+                        &mut next_wave,
+                    );
+                }
+            }
+
+            reactive_events = next_wave;
+        }
+
+        // Overflow events beyond MAX_REACTIVE_SUBPASS_DEPTH queue cleanly for Tick N + 1.
+        if !reactive_events.is_empty() {
+            self.bus.extend_next(reactive_events);
+        }
+
+        // =====================================================================
+        // Phase 3: Expression stack resolution, RenderDelta & TypedStore commit
+        // =====================================================================
+        for record in self.entities.iter_mut() {
+            if let Some(effective) = record.resolve_expression(current_tick) {
+                delta.expression_updates.push(ExpressionDelta {
+                    entity: record.id,
+                    expression: effective,
+                    atlas_index: effective.atlas_index(),
+                });
+                self.bus
+                    .enqueue_next(CoreEvent::ExpressionChanged(ExpressionChangedEvent {
+                        entity: record.id,
+                        expression: effective,
+                    }));
+            }
+        }
+
         self.last_contract_errors
             .extend(self.bus.take_rejected_contracts());
 
-        // 6. Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
+        // Commit staged TypedStore writes atomically at tick boundary.
+        self.store.commit_tick();
+
+        // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunk_snapshots();
         self.tick += 1;
 
         delta
+    }
+
+    fn expire_reservations(&mut self, current_tick: u64) {
+        self.reservations.retain(|&target, lease| {
+            lease.expires_at_tick > current_tick
+                && self.entities.is_alive(target)
+                && self.entities.is_alive(lease.claimant)
+        });
     }
 
     fn apply_staged_swap(&mut self, tick: u64, swap: StagedSliceSwap) -> AppliedSwapReport {
@@ -406,6 +649,7 @@ impl Simulation {
             .published_contracts()
             .iter()
             .chain(slice.contract_subscriptions().iter())
+            .chain(slice.handled_contract_commands().iter())
         {
             if let Err(err) = self.bus.register_contract(topic) {
                 for prev in registered {
@@ -423,6 +667,7 @@ impl Simulation {
             .published_contracts()
             .iter()
             .chain(slice.contract_subscriptions().iter())
+            .chain(slice.handled_contract_commands().iter())
         {
             self.bus.unregister_contract(topic);
         }
@@ -444,8 +689,6 @@ impl Simulation {
     }
 
     fn apply_mount_data_only(&mut self, slice_id: String, elements: Vec<ElementRegistration>) {
-        // If this slice ID was previously mounted as an executable slice, cleanly unload it,
-        // release its contracts and capability scope, and preserve its snapshot.
         let mut prev_blob = Vec::new();
         if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
             let mut old = self.slices.remove(pos);
@@ -467,8 +710,6 @@ impl Simulation {
     fn reconcile_entities_after_slice_update(&mut self, slice_id: &str, serialized_blob: &[u8]) {
         self.restore_tombstones_for_slice(slice_id);
 
-        // Any entity previously owned by `slice_id` whose element is no longer registered
-        // after a hot-reload (e.g. Wasm -> DataOnly transition) is non-destructively tombstoned.
         for entity in self.entities.iter_mut() {
             let original = entity
                 .tombstone
@@ -499,7 +740,6 @@ impl Simulation {
     fn apply_mount_slice(&mut self, mut slice: Box<dyn Slice>) -> Result<(), SliceError> {
         let slice_id = slice.id().to_string();
 
-        // Replace existing slice with the same ID if hot-reloading, keeping a rollback handle.
         let replaced = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
             let old = self.slices.remove(pos);
             let old_snap = old.save().ok();
@@ -517,7 +757,11 @@ impl Simulation {
             return Err(err);
         }
 
-        if let Err(err) = slice.on_load(&mut self.store) {
+        let load_res = {
+            let mut scoped = self.store.scoped(&slice_id);
+            slice.on_load(&mut scoped)
+        };
+        if let Err(err) = load_res {
             self.unregister_slice_contracts(slice.as_ref());
             if let Some((pos, old, _)) = replaced {
                 let _ = self.register_slice_contracts(old.as_ref());
@@ -543,8 +787,6 @@ impl Simulation {
             return Err(err);
         }
 
-        // Commit swap: unload replaced slice, clear any prior data-only registration,
-        // clear dormant snapshot, and register new elements.
         self.dormant_slice_snapshots.remove(&slice_id);
         self.data_only_elements.remove(&slice_id);
         let insert_pos = if let Some((pos, mut old, _)) = replaced {
@@ -563,7 +805,6 @@ impl Simulation {
             self.slices.push(slice);
         }
 
-        // Restore any tombstoned entities belonging to this slice (and tombstone dropped ones).
         self.reconcile_entities_after_slice_update(&slice_id, &[]);
 
         self.bus.enqueue_next(CoreEvent::SliceMounted(slice_id));
@@ -594,8 +835,10 @@ impl Simulation {
         self.active_scopes.remove(slice_id);
         let removed_elements = self.fallbacks.unregister_slice(slice_id);
 
-        // Non-destructively tombstone entities owned by the removed slice and project fallbacks.
         for entity in self.entities.iter_mut() {
+            // Drop any expression slots owned by the unmounted slice.
+            entity.expression_slots.remove(slice_id);
+
             let original = entity
                 .tombstone
                 .as_ref()
@@ -622,7 +865,6 @@ impl Simulation {
                     tomb.resolved_fallback = active_id;
                 }
             } else if entity.tombstone.is_some() {
-                // Re-resolve already tombstoned entities in case their fallback slice was removed.
                 let resolved = self.fallbacks.resolve(&original);
                 let active_id = resolved.active_id();
                 entity.active_element_id = active_id.clone();
@@ -636,7 +878,14 @@ impl Simulation {
             .enqueue_next(CoreEvent::SliceUnmounted(slice_id.to_string()));
     }
 
-    fn apply_command(&mut self, command: CoreCommand, delta: &mut RenderDelta) {
+    fn apply_command(
+        &mut self,
+        current_tick: u64,
+        source_slice_id: &str,
+        command: CoreCommand,
+        delta: &mut RenderDelta,
+        emitted_events: &mut Vec<CoreEvent>,
+    ) {
         match command {
             CoreCommand::SpawnEntity(cmd) => {
                 let resolved = self.fallbacks.resolve(&cmd.element_id);
@@ -656,29 +905,29 @@ impl Simulation {
                     transform: cmd.transform,
                     mesh: cmd.mesh,
                 });
-                self.bus
-                    .enqueue_next(CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                        entity,
-                        element_id: cmd.element_id,
-                        transform: cmd.transform,
-                        mesh: cmd.mesh,
-                    }));
+                emitted_events.push(CoreEvent::EntitySpawned(EntitySpawnedEvent {
+                    entity,
+                    element_id: cmd.element_id,
+                    transform: cmd.transform,
+                    mesh: cmd.mesh,
+                }));
             }
             CoreCommand::DespawnEntity(id) => {
                 if self.entities.despawn(id).is_some() {
+                    self.reservations
+                        .retain(|&target, lease| target != id && lease.claimant != id);
                     delta.despawned_entities.push(id);
-                    self.bus.enqueue_next(CoreEvent::EntityDespawned(id));
+                    emitted_events.push(CoreEvent::EntityDespawned(id));
                 }
             }
             CoreCommand::SetVoxel(cmd) => {
                 let (old_material, changed) = self.voxels.set(cmd.pos, cmd.material);
                 if changed {
-                    self.bus
-                        .enqueue_next(CoreEvent::VoxelChanged(VoxelChangedEvent {
-                            pos: cmd.pos,
-                            old_material,
-                            new_material: cmd.material,
-                        }));
+                    emitted_events.push(CoreEvent::VoxelChanged(VoxelChangedEvent {
+                        pos: cmd.pos,
+                        old_material,
+                        new_material: cmd.material,
+                    }));
                 }
             }
             CoreCommand::MoveEntity(cmd) => {
@@ -691,26 +940,11 @@ impl Simulation {
                         previous: from,
                         current: cmd.transform,
                     });
-                    self.bus
-                        .enqueue_next(CoreEvent::EntityMoved(EntityMovedEvent {
-                            entity: cmd.entity,
-                            from,
-                            to: cmd.transform,
-                        }));
-                }
-            }
-            CoreCommand::ModifyNeed(cmd) => {
-                if let Some(record) = self.entities.get_mut(cmd.entity) {
-                    let entry = record.needs.entry(cmd.need).or_insert(100.0);
-                    *entry = (*entry + cmd.delta).clamp(0.0, 100.0);
-                    let new_value = *entry;
-                    self.bus
-                        .enqueue_next(CoreEvent::NeedChanged(NeedChangedEvent {
-                            entity: cmd.entity,
-                            need: cmd.need,
-                            delta: cmd.delta,
-                            new_value,
-                        }));
+                    emitted_events.push(CoreEvent::EntityMoved(EntityMovedEvent {
+                        entity: cmd.entity,
+                        from,
+                        to: cmd.transform,
+                    }));
                 }
             }
             CoreCommand::DispenseItem(cmd) => {
@@ -719,13 +953,12 @@ impl Simulation {
                         .entities
                         .get(cmd.dispenser)
                         .map_or(Vec3::ZERO, |r| r.transform.position);
-                    self.bus
-                        .enqueue_next(CoreEvent::ItemDispensed(ItemDispensedEvent {
-                            dispenser: cmd.dispenser,
-                            recipient: cmd.recipient,
-                            item_element_id: cmd.item_element_id,
-                            position,
-                        }));
+                    emitted_events.push(CoreEvent::ItemDispensed(ItemDispensedEvent {
+                        dispenser: cmd.dispenser,
+                        recipient: cmd.recipient,
+                        item_element_id: cmd.item_element_id,
+                        position,
+                    }));
                 }
             }
             CoreCommand::EmitSpark(spark) => {
@@ -736,21 +969,77 @@ impl Simulation {
                     intensity: spark.intensity * 4.0,
                     radius: 3.5,
                 });
-                self.bus.enqueue_next(CoreEvent::SparkEffect(spark));
+                emitted_events.push(CoreEvent::SparkEffect(spark));
             }
             CoreCommand::SetExpression(expr) => {
                 if let Some(record) = self.entities.get_mut(expr.entity) {
-                    record.expression = expr.expression;
-                    delta.expression_updates.push(ExpressionDelta {
-                        entity: expr.entity,
-                        expression: expr.expression,
-                        atlas_index: expr.expression.atlas_index(),
-                    });
-                    self.bus
-                        .enqueue_next(CoreEvent::ExpressionChanged(ExpressionChangedEvent {
-                            entity: expr.entity,
-                            expression: expr.expression,
-                        }));
+                    // Slices always own their own slot; shell commands may specify an explicit source.
+                    let owner = if source_slice_id == "shell" && !expr.source_slice.is_empty() {
+                        expr.source_slice
+                    } else {
+                        source_slice_id.to_string()
+                    };
+                    record.set_expression_slot(
+                        owner,
+                        expr.expression,
+                        expr.priority,
+                        expr.ttl_ticks,
+                        current_tick,
+                    );
+                }
+            }
+            CoreCommand::TryReserve(cmd) => {
+                if cmd.ttl_ticks == 0
+                    || !self.entities.is_alive(cmd.target)
+                    || !self.entities.is_alive(cmd.claimant)
+                {
+                    return;
+                }
+                if let Some(existing) = self.reservations.get(&cmd.target)
+                    && existing.expires_at_tick > current_tick
+                    && self.entities.is_alive(existing.claimant)
+                    && existing.claimant != cmd.claimant
+                {
+                    emitted_events.push(CoreEvent::ReservationDenied(ReservationDeniedEvent {
+                        target: cmd.target,
+                        claimant: cmd.claimant,
+                        current_holder: existing.claimant,
+                    }));
+                    return;
+                }
+                let expires_at_tick = current_tick.saturating_add(u64::from(cmd.ttl_ticks));
+                self.reservations.insert(
+                    cmd.target,
+                    ReservationLease {
+                        claimant: cmd.claimant,
+                        expires_at_tick,
+                    },
+                );
+                emitted_events.push(CoreEvent::ReservationGranted(ReservationGrantedEvent {
+                    target: cmd.target,
+                    claimant: cmd.claimant,
+                    expires_at_tick,
+                }));
+            }
+            CoreCommand::ReleaseReservation(cmd) => {
+                if self
+                    .reservations
+                    .get(&cmd.target)
+                    .is_some_and(|lease| lease.claimant == cmd.claimant)
+                {
+                    self.reservations.remove(&cmd.target);
+                    emitted_events.push(CoreEvent::ReservationReleased(ReservationReleasedEvent {
+                        target: cmd.target,
+                        claimant: cmd.claimant,
+                    }));
+                }
+            }
+            CoreCommand::DispatchContract(envelope) => {
+                if let Some(valid) = self
+                    .bus
+                    .validate_event(CoreEvent::ContractCommand(envelope))
+                {
+                    emitted_events.push(valid);
                 }
             }
         }

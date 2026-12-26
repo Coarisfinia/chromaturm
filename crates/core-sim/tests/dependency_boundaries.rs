@@ -1,7 +1,8 @@
 //! Automated Zero-Exception Hard Dependency Boundary Enforcement Tests
 //! (`AGENTS.md` + Architecture Review Finding 3).
 //!
-//! Parses every `crates/*/Cargo.toml` in the workspace and enforces the strict
+//! Parses the root `[workspace.dependencies]` (resolving `package = "..."` aliases)
+//! and every `crates/*/Cargo.toml` in the workspace, enforcing the strict
 //! `lib-*` / `core-*` / `slice-*` / `app-*` layering rules:
 //! 1. `crates/lib-*` (`lib-slice-sdk`, `lib-render-desc`, `lib-crypto`):
 //!    May NEVER import `core-*`, `slice-*`, or `app-*` (only other `lib-*` if needed).
@@ -12,7 +13,8 @@
 //! 3. `crates/slice-*`:
 //!    May NEVER import `core-*`, `app-*`, or another `slice-*` in `[dependencies]` or
 //!    `[build-dependencies]`, MAY import `lib-*`. Dev-dep on `core-sim` (`chromaturm-core`)
-//!    is permitted for headless integration tests; `core-shell` and `app-*` remain forbidden.
+//!    is permitted for headless integration tests; `core-shell`, other `slice-*`, and `app-*`
+//!    remain forbidden in ALL sections.
 //! 4. `crates/app-*` (`app-chromaturm`):
 //!    Sole thin binary composition root wiring `core-sim` + `core-shell` + `lib-*` +
 //!    dev slice catalog, and hosting the single canonical E2E test.
@@ -67,8 +69,12 @@ impl DepKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeclaredDep {
-    /// Target Cargo package name (resolved via `package = "..."` if renamed, else key name).
+    /// Target Cargo package name (resolved via member `package = "..."` or workspace alias).
     package_name: String,
+    /// True if declared with `workspace = true` (or `alias.workspace = true`).
+    from_workspace: bool,
+    /// True if the member Cargo.toml explicitly overrode `package = "..."`.
+    has_explicit_package: bool,
     kind: DepKind,
 }
 
@@ -81,7 +87,6 @@ struct CrateManifestInfo {
 }
 
 fn workspace_root() -> PathBuf {
-    // crates/core-sim -> crates -> workspace root
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -137,17 +142,99 @@ fn unquote_toml_string(raw: &str) -> Option<String> {
     None
 }
 
-fn extract_inline_package_override(rhs: &str) -> Option<String> {
+fn extract_inline_field(rhs: &str, field: &str) -> Option<String> {
     let trimmed = rhs.trim();
     let inner = trimmed.strip_prefix('{')?.strip_suffix('}')?;
     for part in inner.split(',') {
         if let Some((k, v)) = part.split_once('=')
-            && k.trim() == "package"
+            && k.trim() == field
         {
-            return unquote_toml_string(v);
+            return Some(v.trim().to_string());
         }
     }
     None
+}
+
+fn extract_inline_package_override(rhs: &str) -> Option<String> {
+    extract_inline_field(rhs, "package").and_then(|v| unquote_toml_string(&v))
+}
+
+fn inline_has_workspace_true(rhs: &str) -> bool {
+    extract_inline_field(rhs, "workspace").is_some_and(|v| v == "true")
+}
+
+/// Parses `[workspace.dependencies]` from root `Cargo.toml`, returning a map of
+/// `dependency_alias -> real_package_name` (resolving `package = "..."` overrides).
+fn parse_workspace_dependency_aliases(raw: &str) -> BTreeMap<String, String> {
+    #[derive(PartialEq, Eq)]
+    enum WsSection {
+        Other,
+        Deps,
+        DepSub(String),
+    }
+
+    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+    let mut section = WsSection::Other;
+
+    for raw_line in raw.lines() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let h = header.trim();
+            if h == "workspace.dependencies" {
+                section = WsSection::Deps;
+            } else if let Some(alias) = h.strip_prefix("workspace.dependencies.") {
+                let alias_clean =
+                    unquote_toml_string(alias).unwrap_or_else(|| alias.trim().to_string());
+                aliases
+                    .entry(alias_clean.clone())
+                    .or_insert_with(|| alias_clean.clone());
+                section = WsSection::DepSub(alias_clean);
+            } else {
+                section = WsSection::Other;
+            }
+            continue;
+        }
+
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+
+        match &section {
+            WsSection::Deps => {
+                if let Some((alias, subkey)) = key.split_once('.') {
+                    let alias =
+                        unquote_toml_string(alias).unwrap_or_else(|| alias.trim().to_string());
+                    if subkey.trim() == "package"
+                        && let Some(real_pkg) = unquote_toml_string(val)
+                    {
+                        aliases.insert(alias, real_pkg);
+                    } else {
+                        aliases.entry(alias.clone()).or_insert(alias);
+                    }
+                } else {
+                    let alias = unquote_toml_string(key).unwrap_or_else(|| key.to_string());
+                    let real_pkg =
+                        extract_inline_package_override(val).unwrap_or_else(|| alias.clone());
+                    aliases.insert(alias, real_pkg);
+                }
+            }
+            WsSection::DepSub(alias) => {
+                if key == "package"
+                    && let Some(real_pkg) = unquote_toml_string(val)
+                {
+                    aliases.insert(alias.clone(), real_pkg);
+                }
+            }
+            WsSection::Other => {}
+        }
+    }
+
+    aliases
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,12 +297,15 @@ fn parse_cargo_toml(dir_name: &str, raw: &str) -> Result<CrateManifestInfo, Stri
     let mut package_name: Option<String> = None;
     let mut deps: Vec<DeclaredDep> = Vec::new();
     let mut section = ActiveSection::None;
-    let mut pending_subtable: Option<(DepKind, String)> = None;
+    let mut pending_subtable: Option<(DepKind, String, bool, bool)> = None;
 
-    let flush_subtable = |pending: &mut Option<(DepKind, String)>, deps: &mut Vec<DeclaredDep>| {
-        if let Some((kind, name)) = pending.take() {
+    let flush_subtable = |pending: &mut Option<(DepKind, String, bool, bool)>,
+                          deps: &mut Vec<DeclaredDep>| {
+        if let Some((kind, name, from_workspace, has_explicit_package)) = pending.take() {
             deps.push(DeclaredDep {
                 package_name: name,
+                from_workspace,
+                has_explicit_package,
                 kind,
             });
         }
@@ -236,7 +326,7 @@ fn parse_cargo_toml(dir_name: &str, raw: &str) -> Result<CrateManifestInfo, Stri
             flush_subtable(&mut pending_subtable, &mut deps);
             section = classify_header(header);
             if let ActiveSection::DepSubTable { kind, ref alias } = section {
-                pending_subtable = Some((kind, alias.clone()));
+                pending_subtable = Some((kind, alias.clone(), false, false));
             }
             continue;
         }
@@ -257,35 +347,52 @@ fn parse_cargo_toml(dir_name: &str, raw: &str) -> Result<CrateManifestInfo, Stri
                 if let Some((alias, subkey)) = key.split_once('.') {
                     let alias =
                         unquote_toml_string(alias).unwrap_or_else(|| alias.trim().to_string());
-                    let resolved = if subkey.trim() == "package" {
-                        unquote_toml_string(val).unwrap_or(alias)
+                    let sub = subkey.trim();
+                    let is_ws = sub == "workspace" && val == "true";
+                    let (resolved, has_pkg) = if sub == "package" {
+                        (unquote_toml_string(val).unwrap_or(alias), true)
                     } else {
-                        alias
+                        (alias, false)
                     };
-                    if !deps
-                        .iter()
-                        .any(|d| d.kind == *kind && d.package_name == resolved)
+                    if let Some(existing) = deps
+                        .iter_mut()
+                        .find(|d| d.kind == *kind && d.package_name == resolved)
                     {
+                        existing.from_workspace |= is_ws;
+                        existing.has_explicit_package |= has_pkg;
+                    } else {
                         deps.push(DeclaredDep {
                             package_name: resolved,
+                            from_workspace: is_ws,
+                            has_explicit_package: has_pkg,
                             kind: *kind,
                         });
                     }
                 } else {
                     let alias = unquote_toml_string(key).unwrap_or_else(|| key.to_string());
-                    let resolved = extract_inline_package_override(val).unwrap_or(alias);
+                    let override_pkg = extract_inline_package_override(val);
+                    let from_workspace = inline_has_workspace_true(val);
+                    let has_explicit_package = override_pkg.is_some();
+                    let resolved = override_pkg.unwrap_or(alias);
                     deps.push(DeclaredDep {
                         package_name: resolved,
+                        from_workspace,
+                        has_explicit_package,
                         kind: *kind,
                     });
                 }
             }
             ActiveSection::DepSubTable { .. } => {
-                if key == "package"
-                    && let Some(override_name) = unquote_toml_string(val)
-                    && let Some((_, ref mut name)) = pending_subtable
+                if let Some((_, ref mut name, ref mut from_ws, ref mut has_pkg)) = pending_subtable
                 {
-                    *name = override_name;
+                    if key == "package"
+                        && let Some(override_name) = unquote_toml_string(val)
+                    {
+                        *name = override_name;
+                        *has_pkg = true;
+                    } else if key == "workspace" && val == "true" {
+                        *from_ws = true;
+                    }
                 }
             }
             ActiveSection::None => {}
@@ -306,7 +413,10 @@ fn parse_cargo_toml(dir_name: &str, raw: &str) -> Result<CrateManifestInfo, Stri
     })
 }
 
-fn check_workspace_boundaries(crates: &[CrateManifestInfo]) -> Vec<String> {
+fn check_workspace_boundaries(
+    crates: &[CrateManifestInfo],
+    workspace_aliases: &BTreeMap<String, String>,
+) -> Vec<String> {
     let mut by_pkg_name: BTreeMap<&str, &CrateManifestInfo> = BTreeMap::new();
     for c in crates {
         by_pkg_name.insert(c.package_name.as_str(), c);
@@ -316,7 +426,15 @@ fn check_workspace_boundaries(crates: &[CrateManifestInfo]) -> Vec<String> {
 
     for crate_info in crates {
         for dep in &crate_info.deps {
-            let Some(target) = by_pkg_name.get(dep.package_name.as_str()) else {
+            let resolved_pkg: &str = if dep.from_workspace && !dep.has_explicit_package {
+                workspace_aliases
+                    .get(&dep.package_name)
+                    .map_or(dep.package_name.as_str(), String::as_str)
+            } else {
+                dep.package_name.as_str()
+            };
+
+            let Some(target) = by_pkg_name.get(resolved_pkg) else {
                 continue;
             };
 
@@ -353,7 +471,6 @@ fn check_workspace_boundaries(crates: &[CrateManifestInfo]) -> Vec<String> {
                     ),
                     CrateLayer::Core => {
                         if target.dir_name == "core-sim" && dep.kind == DepKind::Dev {
-                            // Headless integration tests in slices may dev-depend on core-sim.
                             None
                         } else if target.dir_name == "core-sim" {
                             Some(
@@ -417,9 +534,11 @@ fn discover_workspace_crates(root: &Path) -> Vec<CrateManifestInfo> {
 #[test]
 fn workspace_enforces_hard_layering_dependency_boundaries() {
     let root = workspace_root();
+    let root_manifest = fs::read_to_string(root.join("Cargo.toml"))
+        .expect("root Cargo.toml must exist at workspace root");
+    let workspace_aliases = parse_workspace_dependency_aliases(&root_manifest);
     let crates = discover_workspace_crates(&root);
 
-    // Confirm all expected architectural layers and core/lib/app crates are present.
     assert!(
         crates.iter().any(|c| c.dir_name == "lib-slice-sdk"),
         "expected `crates/lib-slice-sdk`"
@@ -449,7 +568,7 @@ fn workspace_enforces_hard_layering_dependency_boundaries() {
         "expected `crates/app-chromaturm` composition root"
     );
 
-    let violations = check_workspace_boundaries(&crates);
+    let violations = check_workspace_boundaries(&crates, &workspace_aliases);
     assert!(
         violations.is_empty(),
         "Hard dependency boundary violations detected:\n  - {}",
@@ -495,14 +614,38 @@ fn workspace_maintains_strictly_one_canonical_e2e_test_in_app_root() {
 }
 
 #[test]
-fn boundary_checker_rejects_every_forbidden_layer_edge() {
-    let lib_bad = parse_cargo_toml(
-        "lib-bad",
+fn boundary_checker_resolves_workspace_package_aliases_and_rejects_every_forbidden_layer_edge() {
+    let ws_toml = r#"
+[workspace.dependencies]
+sneaky_rain = { package = "slice-acid-rain", path = "crates/slice-acid-rain" }
+sneaky_app.package = "app-chromaturm"
+[workspace.dependencies.sneaky_shell]
+package = "chromaturm-shell"
+path = "crates/core-shell"
+"#;
+    let aliases = parse_workspace_dependency_aliases(ws_toml);
+    assert_eq!(
+        aliases.get("sneaky_rain").map(String::as_str),
+        Some("slice-acid-rain")
+    );
+    assert_eq!(
+        aliases.get("sneaky_app").map(String::as_str),
+        Some("app-chromaturm")
+    );
+    assert_eq!(
+        aliases.get("sneaky_shell").map(String::as_str),
+        Some("chromaturm-shell")
+    );
+
+    let lib_a = parse_cargo_toml(
+        "lib-a",
         r#"
 [package]
-name = "lib-bad"
+name = "lib-a"
 [dependencies]
 chromaturm-core.workspace = true
+sneaky_rain.workspace = true
+sneaky_app = { workspace = true }
 "#,
     )
     .unwrap();
@@ -511,36 +654,118 @@ chromaturm-core.workspace = true
         r#"
 [package]
 name = "chromaturm-core"
+[dependencies]
+sneaky_shell.workspace = true
+[dev-dependencies]
+sneaky_rain.workspace = true
+[build-dependencies]
+sneaky_app.workspace = true
 "#,
     )
     .unwrap();
-    let core_shell_bad = parse_cargo_toml(
+    let core_shell = parse_cargo_toml(
         "core-shell",
         r#"
 [package]
 name = "chromaturm-shell"
+[dependencies]
+chromaturm-core.workspace = true
+lib-a.workspace = true
 [dev-dependencies]
-sneaky = { package = "slice-acid-rain", path = "../slice-acid-rain" }
+sneaky_rain.workspace = true
+[build-dependencies]
+app-chromaturm = { path = "../app-chromaturm" }
 "#,
     )
     .unwrap();
-    let slice_bad = parse_cargo_toml(
+    let slice_a = parse_cargo_toml(
         "slice-acid-rain",
         r#"
 [package]
 name = "slice-acid-rain"
 [dependencies]
+lib-a.workspace = true
+chromaturm-core.workspace = true
+slice-needs.workspace = true
+[dev-dependencies]
+chromaturm-core.workspace = true
+sneaky_shell.workspace = true
+[build-dependencies]
+chromaturm-core.workspace = true
+sneaky_app.workspace = true
+"#,
+    )
+    .unwrap();
+    let slice_b = parse_cargo_toml(
+        "slice-needs",
+        r#"
+[package]
+name = "slice-needs"
+[dev-dependencies]
 chromaturm-core.workspace = true
 "#,
     )
     .unwrap();
+    let app = parse_cargo_toml(
+        "app-chromaturm",
+        r#"
+[package]
+name = "app-chromaturm"
+[dependencies]
+lib-a.workspace = true
+chromaturm-core.workspace = true
+chromaturm-shell.workspace = true
+slice-acid-rain.workspace = true
+"#,
+    )
+    .unwrap();
 
-    let violations = check_workspace_boundaries(&[lib_bad, core_sim, core_shell_bad, slice_bad]);
-    assert_eq!(violations.len(), 3, "got violations: {violations:?}");
+    let violations = check_workspace_boundaries(
+        &[lib_a, core_sim, core_shell, slice_a, slice_b, app],
+        &aliases,
+    );
+
+    // Expected 13 exact violations (valid edges like core-shell -> core-sim, slice -> core-sim [dev],
+    // app -> all, slice/core -> lib-a must NOT trigger violations):
+    // lib-a: core-sim, slice-acid-rain, app-chromaturm (3)
+    // core-sim: core-shell, slice-acid-rain [dev], app-chromaturm [build] (3)
+    // core-shell: slice-acid-rain [dev], app-chromaturm [build] (2)
+    // slice-acid-rain: core-sim [normal], slice-needs [normal], core-shell [dev], core-sim [build], app-chromaturm [build] (5)
+    assert_eq!(
+        violations.len(),
+        13,
+        "got violations:\n{}",
+        violations.join("\n")
+    );
     assert!(
         violations
             .iter()
-            .any(|v| v.contains("crates/lib-bad") && v.contains("chromaturm-core"))
+            .any(|v| v.contains("crates/lib-a") && v.contains("chromaturm-core"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/lib-a") && v.contains("slice-acid-rain"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/lib-a") && v.contains("app-chromaturm"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/core-sim") && v.contains("chromaturm-shell"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/core-sim") && v.contains("slice-acid-rain"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/core-sim") && v.contains("app-chromaturm"))
     );
     assert!(
         violations
@@ -550,6 +775,52 @@ chromaturm-core.workspace = true
     assert!(
         violations
             .iter()
-            .any(|v| v.contains("crates/slice-acid-rain") && v.contains("chromaturm-core"))
+            .any(|v| v.contains("crates/core-shell") && v.contains("app-chromaturm"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/slice-acid-rain")
+                && v.contains("[dependencies]")
+                && v.contains("chromaturm-core"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/slice-acid-rain")
+                && v.contains("[dependencies]")
+                && v.contains("slice-needs"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/slice-acid-rain")
+                && v.contains("[dev-dependencies]")
+                && v.contains("chromaturm-shell"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/slice-acid-rain")
+                && v.contains("[build-dependencies]")
+                && v.contains("chromaturm-core"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("crates/slice-acid-rain")
+                && v.contains("[build-dependencies]")
+                && v.contains("app-chromaturm"))
+    );
+    // Valid dev-dep slice-needs -> core-sim and app-chromaturm -> all must NOT appear as offending sources.
+    assert!(
+        !violations
+            .iter()
+            .any(|v| v.contains("in crates/slice-needs"))
+    );
+    assert!(
+        !violations
+            .iter()
+            .any(|v| v.contains("in crates/app-chromaturm"))
     );
 }

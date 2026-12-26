@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use chromaturm_core::{
-    Capability, RawTypedStore, Slice, SliceManifest, SpawnEntityCmd, StoreError, VoxelMaterialId,
+    Capability, CoreCommand, RawTypedStore, Slice, SliceManifest, SpawnEntityCmd, VoxelMaterialId,
     VoxelPos,
 };
 use lib_crypto::sha256_hex;
@@ -20,12 +20,10 @@ use crate::ui::HudTelemetry;
 /// Factory creating a fresh [`Slice`] instance when approved in the Slice Changes Modal.
 pub type SliceFactory = Box<dyn Fn() -> Box<dyn Slice> + Send + Sync>;
 
-/// Optional slice-defined build-designation hook translating a UI build click into Tier 3 `TypedStore`.
-pub type BuildVoxelHandler = Box<
-    dyn Fn(&mut dyn RawTypedStore, VoxelPos, VoxelMaterialId) -> Result<(), StoreError>
-        + Send
-        + Sync,
->;
+/// Optional slice-defined build-designation builder translating a UI build click
+/// into a typed [`CoreCommand`] (e.g., [`CoreCommand::DispatchContract`] for `DesignateBuild`).
+pub type BuildVoxelCommandBuilder =
+    Box<dyn Fn(VoxelPos, VoxelMaterialId) -> CoreCommand + Send + Sync>;
 
 /// Optional reader translating slice-owned weather state in `TypedStore` into [`WeatherVisualState`].
 pub type WeatherVisualReader =
@@ -118,7 +116,7 @@ pub struct SliceCatalog {
     pub materials: MaterialPalette,
     pub prefabs: VoxelPrefabRegistry,
     pub initial_spawns: Vec<SpawnEntityCmd>,
-    pub build_voxel_handler: Option<BuildVoxelHandler>,
+    pub build_voxel_command: Option<BuildVoxelCommandBuilder>,
     pub weather_reader: Option<WeatherVisualReader>,
     pub telemetry_reader: Option<TelemetryReader>,
 }
@@ -132,8 +130,8 @@ impl fmt::Debug for SliceCatalog {
             .field("prefab_tag_count", &self.prefabs.tag_count())
             .field("initial_spawns", &self.initial_spawns.len())
             .field(
-                "has_build_voxel_handler",
-                &self.build_voxel_handler.is_some(),
+                "has_build_voxel_command",
+                &self.build_voxel_command.is_some(),
             )
             .field("has_weather_reader", &self.weather_reader.is_some())
             .field("has_telemetry_reader", &self.telemetry_reader.is_some())

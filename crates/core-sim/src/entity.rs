@@ -1,12 +1,29 @@
-//! Generational [`EntityId`] allocator and Core entity table.
+//! Generational [`EntityId`] allocator, domain-agnostic Core entity table,
+//! and prioritized expression stack (Architecture Section 3, Tier 1).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use chromaturm_slice_sdk::{EntityId, ExpressionId, NeedKind, RenderMeshId, Transform};
+use chromaturm_slice_sdk::{EntityId, ExpressionId, RenderMeshId, Transform};
 
 use crate::fallback::EntityTombstone;
 
-/// Core-owned metadata for a live entity.
+/// One slice-owned expression entry on an entity's prioritized expression stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpressionSlot {
+    pub source_slice: String,
+    pub expression: ExpressionId,
+    pub priority: u8,
+    /// Tick at which this slot automatically expires (`None` = persistent until replaced).
+    pub expires_at_tick: Option<u64>,
+    /// Tick when this slot was last written (deterministic recency tie-breaker).
+    pub updated_tick: u64,
+}
+
+/// Core-owned domain-agnostic metadata for a live entity.
+///
+/// Gameplay-specific stats (such as colonist needs) are owned exclusively by
+/// their vertical slices (`slice-needs`) in Tier 2/3 rather than mirrored here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRecord {
     pub id: EntityId,
@@ -17,10 +34,74 @@ pub struct EntityRecord {
     pub transform: Transform,
     pub prev_transform: Transform,
     pub mesh: Option<RenderMeshId>,
+    /// Effective resolved expression projected to the renderer.
     pub expression: ExpressionId,
-    pub needs: BTreeMap<NeedKind, f32>,
+    /// Per-`source_slice` prioritized expression stack slots.
+    pub expression_slots: BTreeMap<String, ExpressionSlot>,
     /// Non-destructive tombstone preserved while the entity's owning slice is absent.
     pub tombstone: Option<EntityTombstone>,
+}
+
+impl EntityRecord {
+    /// Inserts or updates `source_slice`'s expression slot on this entity.
+    ///
+    /// - `ttl_ticks == 0` creates a persistent slot (`expires_at_tick = None`).
+    /// - `ttl_ticks > 0` sets `expires_at_tick = Some(current_tick + ttl_ticks)` so it
+    ///   remains active for `ttl_ticks` ticks (including `current_tick`) and expires on
+    ///   `current_tick + ttl_ticks`.
+    pub fn set_expression_slot(
+        &mut self,
+        source_slice: String,
+        expression: ExpressionId,
+        priority: u8,
+        ttl_ticks: u32,
+        current_tick: u64,
+    ) {
+        let expires_at_tick = if ttl_ticks == 0 {
+            None
+        } else {
+            Some(current_tick.saturating_add(u64::from(ttl_ticks)))
+        };
+        self.expression_slots.insert(
+            source_slice.clone(),
+            ExpressionSlot {
+                source_slice,
+                expression,
+                priority,
+                expires_at_tick,
+                updated_tick: current_tick,
+            },
+        );
+    }
+
+    /// Prunes expired expression slots (`expires_at_tick <= current_tick`) and resolves
+    /// the highest-priority remaining slot deterministically regardless of slice mount order.
+    ///
+    /// Returns `Some(new_expression)` if the effective expression changed, or `None` if unchanged.
+    pub fn resolve_expression(&mut self, current_tick: u64) -> Option<ExpressionId> {
+        self.expression_slots
+            .retain(|_, slot| slot.expires_at_tick.is_none_or(|exp| exp > current_tick));
+
+        let winner = self.expression_slots.values().max_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| a.updated_tick.cmp(&b.updated_tick))
+                // Deterministic tie-breaker: lexicographically earlier slice ID wins regardless of mount order.
+                .then_with(|| match a.source_slice.cmp(&b.source_slice) {
+                    Ordering::Less => Ordering::Greater,
+                    Ordering::Greater => Ordering::Less,
+                    Ordering::Equal => Ordering::Equal,
+                })
+        });
+
+        let effective = winner.map_or(ExpressionId::Neutral, |slot| slot.expression);
+        if effective != self.expression {
+            self.expression = effective;
+            Some(effective)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -74,7 +155,7 @@ impl EntityRegistry {
             prev_transform: transform,
             mesh,
             expression: ExpressionId::Neutral,
-            needs: BTreeMap::new(),
+            expression_slots: BTreeMap::new(),
             tombstone: None,
         };
         self.slots[index as usize].record = Some(record);
@@ -180,5 +261,39 @@ mod tests {
         assert_ne!(e2.generation, e1.generation);
         assert!(!reg.is_alive(e1));
         assert!(reg.is_alive(e2));
+    }
+
+    #[test]
+    fn prioritized_expression_stack_overrides_and_expires_cleanly() {
+        let mut reg = EntityRegistry::new();
+        let id = reg.spawn(
+            "slice_movement:runner_pawn",
+            "slice_movement:runner_pawn",
+            Transform::IDENTITY,
+            None,
+        );
+        let rec = reg.get_mut(id).unwrap();
+
+        // Persistent low-priority Happy baseline from slice-needs.
+        rec.set_expression_slot("slice-needs".into(), ExpressionId::Happy, 10, 0, 0);
+        assert_eq!(rec.resolve_expression(0), Some(ExpressionId::Happy));
+
+        // Short high-priority Annoyed burst from faulty-vending (TTL = 2 ticks: active ticks 1, 2).
+        rec.set_expression_slot(
+            "slice-faulty-vending".into(),
+            ExpressionId::Annoyed,
+            80,
+            2,
+            1,
+        );
+        // Even if slice-needs refreshes baseline Happy later in the same tick, Annoyed wins!
+        rec.set_expression_slot("slice-needs".into(), ExpressionId::Happy, 10, 0, 1);
+        assert_eq!(rec.resolve_expression(1), Some(ExpressionId::Annoyed));
+        assert_eq!(rec.resolve_expression(2), None);
+        assert_eq!(rec.expression, ExpressionId::Annoyed);
+
+        // Tick 3: TTL expired -> cleanly reverts back to baseline Happy!
+        assert_eq!(rec.resolve_expression(3), Some(ExpressionId::Happy));
+        assert_eq!(rec.expression, ExpressionId::Happy);
     }
 }

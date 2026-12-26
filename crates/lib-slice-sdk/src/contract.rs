@@ -38,8 +38,21 @@ impl ContractTopic {
         }
     }
 
+    /// Constructs the compile-time `ContractTopic` for a strongly typed [`SliceContractCommand`].
+    pub const fn of_command<C: SliceContractCommand>() -> Self {
+        Self {
+            interface_id: C::INTERFACE_ID,
+            schema_hash: C::SCHEMA_HASH,
+        }
+    }
+
     /// Returns `true` if `envelope` matches both `interface_id` and `schema_hash`.
     pub fn matches_envelope(&self, envelope: &ContractEventEnvelope) -> bool {
+        self.interface_id == envelope.interface_id && self.schema_hash == envelope.schema_hash
+    }
+
+    /// Returns `true` if command `envelope` matches both `interface_id` and `schema_hash`.
+    pub fn matches_command_envelope(&self, envelope: &ContractCommandEnvelope) -> bool {
         self.interface_id == envelope.interface_id && self.schema_hash == envelope.schema_hash
     }
 }
@@ -66,6 +79,32 @@ impl ContractEventEnvelope {
     /// Verifies `interface_id` and `schema_hash`, then decodes into `E`.
     pub fn decode<E: SliceContractEvent>(&self) -> Result<E, ContractError> {
         E::from_envelope(self)
+    }
+}
+
+/// Wire envelope routed by the Central Event Bus for Tier 4 typed slice commands
+/// dispatched via [`crate::CoreCommand::DispatchContract`].
+///
+/// Mirrors `record contract-command-envelope` in `wit/core-protocol.wit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContractCommandEnvelope {
+    pub interface_id: String,
+    pub schema_hash: u64,
+    pub payload: Vec<u8>,
+}
+
+impl ContractCommandEnvelope {
+    pub fn new(interface_id: impl Into<String>, schema_hash: u64, payload: Vec<u8>) -> Self {
+        Self {
+            interface_id: interface_id.into(),
+            schema_hash,
+            payload,
+        }
+    }
+
+    /// Verifies `interface_id` and `schema_hash`, then decodes into `C`.
+    pub fn decode<C: SliceContractCommand>(&self) -> Result<C, ContractError> {
+        C::from_envelope(self)
     }
 }
 
@@ -165,6 +204,59 @@ pub trait SliceContractEvent: Sized + fmt::Debug + Clone + PartialEq {
     }
 }
 
+/// Trait implemented by strongly typed Tier 4 slice command contracts
+/// (e.g., `DesignateBuild`, `SetMoveTarget`, `ModifyNeedCmd`).
+///
+/// Shell UI or peer slices dispatch commands via [`crate::CoreCommand::DispatchContract`],
+/// and target slices receive them via [`crate::Slice::handled_contract_commands`] with
+/// strict runtime `schema_hash` verification.
+pub trait SliceContractCommand: Sized + fmt::Debug + Clone + PartialEq {
+    /// Canonical WIT interface identifier (e.g. `"chromaturm:voxel-build/commands@0.1.0"`).
+    const INTERFACE_ID: &'static str;
+
+    /// Compile-time schema layout hash checked at runtime by the Central Event Bus.
+    const SCHEMA_HASH: u64 = fnv1a_64_str(Self::INTERFACE_ID);
+
+    /// Encodes this typed contract command into canonical wire bytes.
+    fn encode_contract(&self) -> Vec<u8>;
+
+    /// Decodes a typed contract command from canonical wire bytes.
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError>;
+
+    /// Returns the compile-time [`ContractTopic`] identifying this command contract.
+    fn contract_topic() -> ContractTopic {
+        ContractTopic::of_command::<Self>()
+    }
+
+    /// Wraps this command in a wire [`ContractCommandEnvelope`] tagged with
+    /// `INTERFACE_ID` and `SCHEMA_HASH`.
+    fn to_envelope(&self) -> ContractCommandEnvelope {
+        ContractCommandEnvelope {
+            interface_id: Self::INTERFACE_ID.to_string(),
+            schema_hash: Self::SCHEMA_HASH,
+            payload: self.encode_contract(),
+        }
+    }
+
+    /// Validates `interface_id` and `schema_hash`, then decodes the wire envelope.
+    fn from_envelope(envelope: &ContractCommandEnvelope) -> Result<Self, ContractError> {
+        if envelope.interface_id != Self::INTERFACE_ID {
+            return Err(ContractError::InterfaceMismatch {
+                expected: Self::INTERFACE_ID.to_string(),
+                found: envelope.interface_id.clone(),
+            });
+        }
+        if envelope.schema_hash != Self::SCHEMA_HASH {
+            return Err(ContractError::SchemaMismatch {
+                interface_id: Self::INTERFACE_ID.to_string(),
+                expected: Self::SCHEMA_HASH,
+                found: envelope.schema_hash,
+            });
+        }
+        Self::decode_contract(&envelope.payload).map_err(ContractError::Codec)
+    }
+}
+
 /// Extracts and decodes all Tier 4 contract events matching `E::INTERFACE_ID`
 /// from a tick's `CoreEvent` batch.
 pub fn decode_contract_events<E: SliceContractEvent>(
@@ -175,6 +267,22 @@ pub fn decode_contract_events<E: SliceContractEvent>(
         .filter_map(|event| match event {
             CoreEvent::Contract(envelope) if envelope.interface_id == E::INTERFACE_ID => {
                 Some(E::from_envelope(envelope))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Extracts and decodes all Tier 4 contract commands matching `C::INTERFACE_ID`
+/// from a tick's `CoreEvent` batch.
+pub fn decode_contract_commands<C: SliceContractCommand>(
+    events: &[CoreEvent],
+) -> Vec<Result<C, ContractError>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::ContractCommand(envelope) if envelope.interface_id == C::INTERFACE_ID => {
+                Some(C::from_envelope(envelope))
             }
             _ => None,
         })

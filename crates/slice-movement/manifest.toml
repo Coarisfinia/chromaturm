@@ -6,5 +6,5 @@ capabilities = ["fs:isolated"]
 
 [[elements]]
 id = "slice_movement:runner_pawn"
-tags = ["colonist_pawn", "humanoid"]
+tags = ["actor_pawn", "colonist_pawn", "humanoid"]
 fallbacks = ["tag:colonist_pawn", "core:actor_pawn"]

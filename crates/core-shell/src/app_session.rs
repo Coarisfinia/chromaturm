@@ -415,13 +415,12 @@ impl ShellAppSession {
         material: VoxelMaterialId,
     ) -> Result<ClickOutcome, SessionError> {
         self.require_screen("BuildVoxel", AppScreen::InGameHud)?;
-        if let Some(ref handler) = self.catalog.build_voxel_handler {
-            handler(self.sim.store_mut(), pos, material)
-                .map_err(|err| SessionError::Store(err.to_string()))?;
+        let cmd = if let Some(ref builder) = self.catalog.build_voxel_command {
+            builder(pos, material)
         } else {
-            self.sim
-                .enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd { pos, material }));
-        }
+            CoreCommand::SetVoxel(SetVoxelCmd { pos, material })
+        };
+        self.sim.enqueue_command(cmd);
         Ok(ClickOutcome::VoxelBuildQueued { pos, material })
     }
 

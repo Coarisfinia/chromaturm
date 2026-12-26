@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use crate::typed_key::CodecError;
+
 /// Generational entity identifier preventing stale-handle ABA reuse bugs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntityId {
@@ -200,6 +202,21 @@ impl ExpressionId {
     pub const fn atlas_index(self) -> u32 {
         self as u32
     }
+
+    /// Converts a serialized discriminant byte into an [`ExpressionId`].
+    pub const fn from_u8(raw: u8) -> Result<Self, CodecError> {
+        match raw {
+            0 => Ok(Self::Neutral),
+            1 => Ok(Self::Happy),
+            2 => Ok(Self::Annoyed),
+            3 => Ok(Self::Caffeinated),
+            4 => Ok(Self::Exhausted),
+            5 => Ok(Self::CyberpsychosisTwitch),
+            _ => Err(CodecError::InvalidValue(
+                "invalid ExpressionId discriminant",
+            )),
+        }
+    }
 }
 
 /// Granular personal needs tracked for colonists ("Tenants" / "Runners").
@@ -227,6 +244,21 @@ impl NeedKind {
         NeedKind::StreetCred,
         NeedKind::Mood,
     ];
+
+    /// Converts a serialized discriminant byte into a [`NeedKind`].
+    pub const fn from_u8(raw: u8) -> Result<Self, CodecError> {
+        match raw {
+            0 => Ok(Self::Hunger),
+            1 => Ok(Self::Sleep),
+            2 => Ok(Self::Entertainment),
+            3 => Ok(Self::Caffeine),
+            4 => Ok(Self::Bandwidth),
+            5 => Ok(Self::Social),
+            6 => Ok(Self::StreetCred),
+            7 => Ok(Self::Mood),
+            _ => Err(CodecError::InvalidValue("invalid NeedKind discriminant")),
+        }
+    }
 }
 
 /// Wire header for Tier 3 `TypedKey<V>` lookups across the WASM boundary.

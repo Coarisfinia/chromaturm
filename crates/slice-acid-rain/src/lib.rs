@@ -2,17 +2,15 @@
 //!
 //! Drives a deterministic cyberpunk weather cycle (`Clear` -> `NeonDrizzle` ->
 //! `AcidDownpour` -> `Clear`), publishes typed [`WeatherState`] to the Tier 3
-//! [`TypedStore`] via [`WEATHER_STATE_KEY`], and tracks overhead voxel columns
-//! `(x, z)` so exposed pawns and electronics react to `AcidDownpour` while
-//! entities sheltered under a solid voxel roof (`y' > entity_y`) stay protected.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! [`TypedStore`] via [`WEATHER_STATE_KEY`], and queries authoritative Core world
+//! state directly through [`WorldQuery`] (`column_top_y`, `entities_with_tag`,
+//! `entity_transform`) with zero shadowed voxel/entity mirrors and zero substring hacks.
 
 use chromaturm_slice_sdk::{
-    CodecError, CoreCommand, CoreEvent, CorePrimitive, ElementRegistration, EntityId, EventTopic,
-    ExpressionChangedEvent, ExpressionId, FallbackChain, ModifyNeedCmd, NeedKind, RawTypedStore,
-    SchemaTyped, Slice, SliceError, Snapshot, SparkEffectEvent, TickOutput, TypedKey, TypedStore,
-    Vec3,
+    CodecError, CoreCommand, CoreEvent, CorePrimitive, EXPRESSION_PRIORITY_WEATHER,
+    ElementRegistration, EventTopic, ExpressionId, FallbackChain, ModifyNeedCmd, NeedKind,
+    RawTypedStore, SchemaTyped, SetExpressionCmd, Slice, SliceError, Snapshot, SparkEffectEvent,
+    TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC, TickOutput, TypedKey, TypedStore, Vec3, WorldQuery,
 };
 use lib_render_desc::{
     MaterialDef, MaterialId, SurfacePattern, WeatherVisualPhase, WeatherVisualState,
@@ -63,8 +61,10 @@ pub const ELEMENT_ACID_PUDDLE: &str = "slice_acid_rain:acid_puddle";
 /// Tier 3 strictly typed key publishing the live [`WeatherState`] for cross-slice queries & saves.
 pub const WEATHER_STATE_KEY: TypedKey<WeatherState> = TypedKey::new("slice_acid_rain", 1);
 
-const SNAPSHOT_VERSION: u32 = 1;
+const SNAPSHOT_VERSION: u32 = 2;
 const WEATHER_STATE_ENCODED_LEN: usize = 21;
+const SNAPSHOT_ENCODED_LEN: usize = 8 + WEATHER_STATE_ENCODED_LEN;
+const ACID_EXPRESSION_TTL_TICKS: u32 = 2;
 
 /// Discrete phase in Chromaturm's deterministic cyberpunk weather loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -179,46 +179,13 @@ impl SchemaTyped for WeatherState {
     }
 }
 
-/// Exposure category tracked by [`AcidRainSlice`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum EntityExposureKind {
-    Pawn = 0,
-    Electronic = 1,
-}
-
-impl EntityExposureKind {
-    const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Pawn),
-            1 => Some(Self::Electronic),
-            _ => None,
-        }
-    }
-}
-
-/// Classifies an entity's canonical `element_id` into an acid-rain exposure category.
-pub fn classify_element(element_id: &str) -> Option<EntityExposureKind> {
-    let lower = element_id.to_ascii_lowercase();
-    if lower.contains("pawn")
-        || lower.contains("runner")
-        || lower.contains("colonist")
-        || lower.contains("tenant")
-    {
-        return Some(EntityExposureKind::Pawn);
-    }
-    if lower.contains("vender")
-        || lower.contains("vending")
-        || lower.contains("electronic")
-        || lower.contains("dispenser")
-        || lower.contains("outdoor_gear")
-        || lower.contains("terminal")
-        || lower.contains("server")
-        || lower.contains("neon_tv")
-    {
-        return Some(EntityExposureKind::Electronic);
-    }
-    None
+/// Returns `true` if at least one solid voxel exists directly above `position` (`y' > entity_y`)
+/// according to the authoritative Core [`WorldQuery`].
+pub fn is_sheltered(query: &dyn WorldQuery, position: Vec3) -> bool {
+    let vx = position.x.floor() as i32;
+    let vy = position.y.floor() as i32;
+    let vz = position.z.floor() as i32;
+    query.column_top_y(vx, vz).is_some_and(|top_y| top_y > vy)
 }
 
 /// Configuration for [`AcidRainSlice`]'s deterministic weather cycle and exposure reactions.
@@ -254,22 +221,16 @@ impl Default for AcidRainConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct TrackedEntity {
-    kind: EntityExposureKind,
-    position: Vec3,
-}
-
 /// Uniform vertical slice implementing Chromaturm's cyberpunk acid-rain weather system.
+///
+/// Holds zero shadowed voxel or entity mirrors — all shelter and exposure checks
+/// query the authoritative Core [`WorldQuery`] directly, so mid-game hot-mounting
+/// immediately sees pre-existing roofs, pawns, and powered electronics.
 #[derive(Debug)]
 pub struct AcidRainSlice {
     config: AcidRainConfig,
     rng_state: u64,
     weather: WeatherState,
-    /// Tracked pawns and outdoor/electronic entities indexed deterministically by [`EntityId`].
-    tracked_entities: BTreeMap<EntityId, TrackedEntity>,
-    /// Per `(x, z)` column, sorted set of `y` coordinates occupied by solid (`material != 0`) voxels.
-    solid_columns: BTreeMap<(i32, i32), BTreeSet<i32>>,
 }
 
 impl Default for AcidRainSlice {
@@ -297,8 +258,6 @@ impl AcidRainSlice {
                 cycle_count: 0,
                 intensity: 0.0,
             },
-            tracked_entities: BTreeMap::new(),
-            solid_columns: BTreeMap::new(),
         };
         let initial_duration = slice.roll_phase_duration(WeatherPhase::Clear);
         slice.weather.phase_duration = initial_duration;
@@ -310,28 +269,7 @@ impl AcidRainSlice {
         self.weather
     }
 
-    /// Returns the number of tracked pawns & electronics currently monitored for rain exposure.
-    pub fn tracked_entity_count(&self) -> usize {
-        self.tracked_entities.len()
-    }
-
-    /// Returns the highest solid voxel `y` coordinate in column `(x, z)`, if any.
-    pub fn highest_solid_y(&self, x: i32, z: i32) -> Option<i32> {
-        self.solid_columns
-            .get(&(x, z))
-            .and_then(|ys| ys.last().copied())
-    }
-
-    /// Returns `true` if at least one solid voxel exists directly above `position` (`y' > entity_y`).
-    pub fn is_sheltered(&self, position: Vec3) -> bool {
-        let vx = position.x.floor() as i32;
-        let vy = position.y.floor() as i32;
-        let vz = position.z.floor() as i32;
-        self.highest_solid_y(vx, vz).is_some_and(|top_y| top_y > vy)
-    }
-
     fn next_u64(&mut self) -> u64 {
-        // Deterministic xorshift64* generator.
         let mut x = self.rng_state;
         x ^= x >> 12;
         x ^= x << 25;
@@ -341,7 +279,6 @@ impl AcidRainSlice {
     }
 
     fn next_unit_f32(&mut self) -> f32 {
-        // Upper 24 bits mapped deterministically to [0.0, 1.0].
         let bits = (self.next_u64() >> 40) as u32;
         (bits as f32) / ((1u32 << 24) - 1) as f32
     }
@@ -385,45 +322,6 @@ impl AcidRainSlice {
             self.weather.intensity = self.roll_phase_intensity(next_phase);
         }
     }
-
-    fn apply_world_event(&mut self, event: &CoreEvent) {
-        match event {
-            CoreEvent::EntitySpawned(spawned) => {
-                if let Some(kind) = classify_element(&spawned.element_id) {
-                    self.tracked_entities.insert(
-                        spawned.entity,
-                        TrackedEntity {
-                            kind,
-                            position: spawned.transform.position,
-                        },
-                    );
-                }
-            }
-            CoreEvent::EntityDespawned(id) => {
-                self.tracked_entities.remove(id);
-            }
-            CoreEvent::EntityMoved(moved) => {
-                if let Some(tracked) = self.tracked_entities.get_mut(&moved.entity) {
-                    tracked.position = moved.to.position;
-                }
-            }
-            CoreEvent::VoxelChanged(changed) => {
-                let col = (changed.pos.x, changed.pos.z);
-                if changed.new_material != 0 {
-                    self.solid_columns
-                        .entry(col)
-                        .or_default()
-                        .insert(changed.pos.y);
-                } else if let Some(ys) = self.solid_columns.get_mut(&col) {
-                    ys.remove(&changed.pos.y);
-                    if ys.is_empty() {
-                        self.solid_columns.remove(&col);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 impl Slice for AcidRainSlice {
@@ -432,12 +330,7 @@ impl Slice for AcidRainSlice {
     }
 
     fn subscriptions(&self) -> &[EventTopic] {
-        &[
-            EventTopic::TickStarted,
-            EventTopic::EntityLifecycle,
-            EventTopic::EntityMoved,
-            EventTopic::VoxelChanged,
-        ]
+        &[EventTopic::TickStarted]
     }
 
     fn registered_elements(&self) -> Vec<ElementRegistration> {
@@ -478,24 +371,17 @@ impl Slice for AcidRainSlice {
         &mut self,
         _tick: u64,
         events: &[CoreEvent],
+        query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
-        let mut saw_tick_started = false;
-
-        for event in events {
-            if matches!(event, CoreEvent::TickStarted(_)) {
-                saw_tick_started = true;
-            } else {
-                self.apply_world_event(event);
-            }
-        }
-
-        if !saw_tick_started {
+        if !events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::TickStarted(_)))
+        {
             return out;
         }
 
-        // Transition phase when the prior phase's duration has elapsed.
         self.advance_phase_if_due();
 
         let phase_tick_index = self.weather.ticks_in_phase;
@@ -505,38 +391,40 @@ impl Slice for AcidRainSlice {
                 phase_tick_index.is_multiple_of(self.config.spark_interval_ticks);
             let mood_delta = -self.config.exposed_mood_penalty;
 
-            // Collect exposed entities first so PRNG calls don't borrow `self` mutably while iterating.
-            let mut exposed_pawns = Vec::new();
-            let mut exposed_electronics = Vec::new();
-            for (&entity, &tracked) in &self.tracked_entities {
-                if self.is_sheltered(tracked.position) {
+            for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+                let Some(tf) = query.entity_transform(entity) else {
+                    continue;
+                };
+                if is_sheltered(query, tf.position) {
                     continue;
                 }
-                match tracked.kind {
-                    EntityExposureKind::Pawn => exposed_pawns.push(entity),
-                    EntityExposureKind::Electronic => exposed_electronics.push(tracked.position),
-                }
-            }
-
-            for entity in exposed_pawns {
                 if mood_delta < 0.0 {
-                    out.push_command(CoreCommand::ModifyNeed(ModifyNeedCmd {
+                    out.push_contract_command(&ModifyNeedCmd {
                         entity,
                         need: NeedKind::Mood,
                         delta: mood_delta,
-                    }));
+                    });
                 }
-                out.push_command(CoreCommand::SetExpression(ExpressionChangedEvent {
+                out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
                     entity,
-                    expression: ExpressionId::Annoyed,
-                }));
+                    ExpressionId::Annoyed,
+                    EXPRESSION_PRIORITY_WEATHER,
+                    ACID_EXPRESSION_TTL_TICKS,
+                    self.id(),
+                )));
             }
 
             if emit_sparks_this_tick {
-                for position in exposed_electronics {
+                for entity in query.entities_with_tag(TAG_POWERED_ELECTRONIC) {
+                    let Some(tf) = query.entity_transform(entity) else {
+                        continue;
+                    };
+                    if is_sheltered(query, tf.position) {
+                        continue;
+                    }
                     let spark_intensity = 0.65 + self.next_unit_f32() * 0.35;
                     out.push_command(CoreCommand::EmitSpark(SparkEffectEvent {
-                        position,
+                        position: tf.position,
                         intensity: spark_intensity,
                     }));
                 }
@@ -550,35 +438,9 @@ impl Slice for AcidRainSlice {
     }
 
     fn save(&self) -> Result<Snapshot, SliceError> {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(SNAPSHOT_ENCODED_LEN);
         bytes.extend_from_slice(&self.rng_state.to_le_bytes());
         bytes.extend_from_slice(&self.weather.encode());
-
-        let entity_count = u32::try_from(self.tracked_entities.len())
-            .map_err(|_| SliceError::new("too many tracked entities for snapshot"))?;
-        bytes.extend_from_slice(&entity_count.to_le_bytes());
-        for (&id, tracked) in &self.tracked_entities {
-            bytes.extend_from_slice(&id.to_u64().to_le_bytes());
-            bytes.push(tracked.kind as u8);
-            bytes.extend_from_slice(&tracked.position.x.to_le_bytes());
-            bytes.extend_from_slice(&tracked.position.y.to_le_bytes());
-            bytes.extend_from_slice(&tracked.position.z.to_le_bytes());
-        }
-
-        let column_count = u32::try_from(self.solid_columns.len())
-            .map_err(|_| SliceError::new("too many voxel columns for snapshot"))?;
-        bytes.extend_from_slice(&column_count.to_le_bytes());
-        for (&(x, z), ys) in &self.solid_columns {
-            bytes.extend_from_slice(&x.to_le_bytes());
-            bytes.extend_from_slice(&z.to_le_bytes());
-            let y_count = u32::try_from(ys.len())
-                .map_err(|_| SliceError::new("too many voxel heights in column for snapshot"))?;
-            bytes.extend_from_slice(&y_count.to_le_bytes());
-            for &y in ys {
-                bytes.extend_from_slice(&y.to_le_bytes());
-            }
-        }
-
         Ok(Snapshot::new(SNAPSHOT_VERSION, bytes))
     }
 
@@ -589,92 +451,31 @@ impl Slice for AcidRainSlice {
                 snapshot.schema_version
             )));
         }
-
-        let buf = snapshot.payload.as_slice();
-        let mut cursor = 0usize;
-
-        let read_slice = |cursor: &mut usize, len: usize| -> Result<&[u8], SliceError> {
-            let end = cursor
-                .checked_add(len)
-                .ok_or_else(|| SliceError::new("snapshot cursor overflow"))?;
-            if end > buf.len() {
-                return Err(SliceError::new(
-                    "truncated slice-acid-rain snapshot payload",
-                ));
-            }
-            let slice = &buf[*cursor..end];
-            *cursor = end;
-            Ok(slice)
-        };
-
-        let rng_bytes = read_slice(&mut cursor, 8)?;
-        let rng_state = u64::from_le_bytes(rng_bytes.try_into().expect("8 bytes")).max(1);
-
-        let weather_bytes = read_slice(&mut cursor, WEATHER_STATE_ENCODED_LEN)?;
-        let weather = WeatherState::decode(weather_bytes)
-            .map_err(|err| SliceError::new(format!("corrupt weather state in snapshot: {err}")))?;
-
-        let entity_count =
-            u32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes")) as usize;
-        let mut tracked_entities = BTreeMap::new();
-        for _ in 0..entity_count {
-            let raw_id =
-                u64::from_le_bytes(read_slice(&mut cursor, 8)?.try_into().expect("8 bytes"));
-            let kind_byte = read_slice(&mut cursor, 1)?[0];
-            let kind = EntityExposureKind::from_u8(kind_byte)
-                .ok_or_else(|| SliceError::new("invalid entity exposure kind in snapshot"))?;
-            let x = f32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-            let y = f32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-            let z = f32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-            tracked_entities.insert(
-                EntityId::from_u64(raw_id),
-                TrackedEntity {
-                    kind,
-                    position: Vec3::new(x, y, z),
-                },
-            );
-        }
-
-        let column_count =
-            u32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes")) as usize;
-        let mut solid_columns = BTreeMap::new();
-        for _ in 0..column_count {
-            let x = i32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-            let z = i32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-            let y_count =
-                u32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"))
-                    as usize;
-            let mut ys = BTreeSet::new();
-            for _ in 0..y_count {
-                let y =
-                    i32::from_le_bytes(read_slice(&mut cursor, 4)?.try_into().expect("4 bytes"));
-                ys.insert(y);
-            }
-            if !ys.is_empty() {
-                solid_columns.insert((x, z), ys);
-            }
-        }
-
-        if cursor != buf.len() {
+        if snapshot.payload.len() != SNAPSHOT_ENCODED_LEN {
             return Err(SliceError::new(
-                "unexpected trailing bytes in slice-acid-rain snapshot payload",
+                "corrupt slice-acid-rain snapshot payload length",
             ));
         }
 
+        let rng_state =
+            u64::from_le_bytes(snapshot.payload[0..8].try_into().expect("8 bytes")).max(1);
+        let weather = WeatherState::decode(&snapshot.payload[8..SNAPSHOT_ENCODED_LEN])
+            .map_err(|err| SliceError::new(format!("corrupt weather state in snapshot: {err}")))?;
+
         self.rng_state = rng_state;
         self.weather = weather;
-        self.tracked_entities = tracked_entities;
-        self.solid_columns = solid_columns;
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use chromaturm_slice_sdk::{
-        EntityMovedEvent, EntitySpawnedEvent, StoreError, Transform, TypedKeyHeader,
-        VoxelChangedEvent, VoxelPos,
+        EmptyWorldQuery, EntityId, SliceContractCommand, StoreError, Transform, TypedKeyHeader,
+        VoxelMaterialId, VoxelPos,
     };
 
     #[derive(Default)]
@@ -714,6 +515,68 @@ mod tests {
                 .remove(&(key.namespace.clone(), key.id))
                 .is_some())
         }
+
+        fn get_raw_any_schema(
+            &self,
+            namespace: &str,
+            id: u64,
+        ) -> Result<Option<(u64, Vec<u8>)>, StoreError> {
+            Ok(self.entries.get(&(namespace.to_string(), id)).cloned())
+        }
+
+        fn remove_any_schema(&mut self, namespace: &str, id: u64) -> Result<bool, StoreError> {
+            Ok(self.entries.remove(&(namespace.to_string(), id)).is_some())
+        }
+    }
+
+    #[derive(Default)]
+    struct MockWorld {
+        voxels: BTreeMap<VoxelPos, VoxelMaterialId>,
+        entities: BTreeMap<EntityId, (Transform, Vec<String>)>,
+    }
+
+    impl WorldQuery for MockWorld {
+        fn get_voxel(&self, pos: VoxelPos) -> VoxelMaterialId {
+            self.voxels.get(&pos).copied().unwrap_or(0)
+        }
+
+        fn column_top_y(&self, x: i32, z: i32) -> Option<i32> {
+            self.voxels
+                .iter()
+                .filter(|&(pos, &mat)| mat != 0 && pos.x == x && pos.z == z)
+                .map(|(pos, _)| pos.y)
+                .max()
+        }
+
+        fn entity_transform(&self, entity: EntityId) -> Option<Transform> {
+            self.entities.get(&entity).map(|(tf, _)| *tf)
+        }
+
+        fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
+            self.entities
+                .get(&entity)
+                .is_some_and(|(_, tags)| tags.iter().any(|t| t == tag))
+        }
+
+        fn entities_with_tag(&self, tag: &str) -> Vec<EntityId> {
+            self.entities
+                .iter()
+                .filter(|(_, (_, tags))| tags.iter().any(|t| t == tag))
+                .map(|(&id, _)| id)
+                .collect()
+        }
+
+        fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId> {
+            self.entities
+                .iter()
+                .filter(|(_, (tf, _))| tf.position.distance(center) <= radius)
+                .map(|(&id, _)| id)
+                .collect()
+        }
+
+        fn is_reserved(&self, _target: EntityId) -> Option<EntityId> {
+            None
+        }
     }
 
     #[test]
@@ -729,7 +592,6 @@ mod tests {
         assert_eq!(encoded.len(), WEATHER_STATE_ENCODED_LEN);
         assert_eq!(WeatherState::decode(&encoded).unwrap(), state);
 
-        // Truncated and trailing payloads fail deterministically.
         assert_eq!(
             WeatherState::decode(&encoded[..10]),
             Err(CodecError::UnexpectedEof)
@@ -741,7 +603,6 @@ mod tests {
             Err(CodecError::TrailingBytes)
         );
 
-        // Invalid phase discriminant rejected.
         let mut bad_phase = encoded.clone();
         bad_phase[0] = 9;
         assert!(matches!(
@@ -749,7 +610,6 @@ mod tests {
             Err(CodecError::InvalidValue(_))
         ));
 
-        // Out-of-range intensity rejected.
         let mut bad_intensity = encoded;
         bad_intensity[17..21].copy_from_slice(&1.5_f32.to_le_bytes());
         assert!(matches!(
@@ -773,6 +633,7 @@ mod tests {
         let mut slice_b = AcidRainSlice::new(cfg);
         let mut store_a = LocalStore::default();
         let mut store_b = LocalStore::default();
+        let world = EmptyWorldQuery;
 
         let expected_phases = [
             WeatherPhase::Clear,
@@ -789,11 +650,13 @@ mod tests {
             slice_a.on_tick(
                 tick as u64,
                 &[CoreEvent::TickStarted(tick as u64)],
+                &world,
                 &mut store_a,
             );
             slice_b.on_tick(
                 tick as u64,
                 &[CoreEvent::TickStarted(tick as u64)],
+                &world,
                 &mut store_b,
             );
 
@@ -807,89 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn shelter_tracking_handles_roof_placement_removal_and_movement() {
-        let mut slice = AcidRainSlice::default();
-        let mut store = LocalStore::default();
-        let pawn = EntityId::new(0, 1);
-
-        slice.on_tick(
-            0,
-            &[
-                CoreEvent::TickStarted(0),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: pawn,
-                    element_id: "slice_movement:runner_pawn".into(),
-                    transform: Transform::from_xyz(3.2, 0.0, -2.7),
-                    mesh: None,
-                }),
-                // Floor at y = 0 does NOT shelter an entity at y = 0.
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(3, 0, -3),
-                    old_material: 0,
-                    new_material: 1,
-                }),
-            ],
-            &mut store,
-        );
-        assert!(!slice.is_sheltered(Vec3::new(3.2, 0.0, -2.7)));
-
-        // Place solid roof overhead at y = 3 -> sheltered.
-        slice.on_tick(
-            1,
-            &[
-                CoreEvent::TickStarted(1),
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(3, 3, -3),
-                    old_material: 0,
-                    new_material: 1,
-                }),
-            ],
-            &mut store,
-        );
-        assert!(slice.is_sheltered(Vec3::new(3.2, 0.0, -2.7)));
-        assert_eq!(slice.highest_solid_y(3, -3), Some(3));
-
-        // Remove roof at y = 3 -> floor at y = 0 remains, so entity is exposed again.
-        slice.on_tick(
-            2,
-            &[
-                CoreEvent::TickStarted(2),
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(3, 3, -3),
-                    old_material: 1,
-                    new_material: 0,
-                }),
-            ],
-            &mut store,
-        );
-        assert!(!slice.is_sheltered(Vec3::new(3.2, 0.0, -2.7)));
-        assert_eq!(slice.highest_solid_y(3, -3), Some(0));
-
-        // Move pawn and despawn.
-        slice.on_tick(
-            3,
-            &[
-                CoreEvent::TickStarted(3),
-                CoreEvent::EntityMoved(EntityMovedEvent {
-                    entity: pawn,
-                    from: Transform::from_xyz(3.2, 0.0, -2.7),
-                    to: Transform::from_xyz(10.0, 0.0, 10.0),
-                }),
-            ],
-            &mut store,
-        );
-        assert_eq!(slice.tracked_entity_count(), 1);
-
-        slice.on_tick(
-            4,
-            &[CoreEvent::TickStarted(4), CoreEvent::EntityDespawned(pawn)],
-            &mut store,
-        );
-        assert_eq!(slice.tracked_entity_count(), 0);
-    }
-
-    #[test]
-    fn acid_downpour_affects_exposed_entities_and_protects_sheltered_ones() {
+    fn acid_downpour_queries_world_directly_for_tags_and_roofs() {
         let cfg = AcidRainConfig {
             seed: 42,
             clear_ticks: 1,
@@ -901,79 +682,83 @@ mod tests {
         };
         let mut slice = AcidRainSlice::new(cfg);
         let mut store = LocalStore::default();
+        let mut world = MockWorld::default();
 
         let exposed_pawn = EntityId::new(1, 1);
         let sheltered_pawn = EntityId::new(2, 1);
         let exposed_vender = EntityId::new(3, 1);
         let sheltered_terminal = EntityId::new(4, 1);
 
-        // Tick 0 (Clear): spawn entities and build overhead roofs for the two sheltered entities.
-        let out0 = slice.on_tick(
-            0,
-            &[
-                CoreEvent::TickStarted(0),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: exposed_pawn,
-                    element_id: "slice_movement:runner_pawn".into(),
-                    transform: Transform::from_xyz(1.0, 0.0, 1.0),
-                    mesh: None,
-                }),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: sheltered_pawn,
-                    element_id: "slice_movement:runner_pawn".into(),
-                    transform: Transform::from_xyz(5.0, 0.0, 5.0),
-                    mesh: None,
-                }),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: exposed_vender,
-                    element_id: "slice_faulty_vending:synth_noodle_vender".into(),
-                    transform: Transform::from_xyz(2.0, 0.0, 1.0),
-                    mesh: None,
-                }),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: sheltered_terminal,
-                    element_id: "slice_cyber:electronic_terminal".into(),
-                    transform: Transform::from_xyz(6.0, 0.0, 5.0),
-                    mesh: None,
-                }),
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(5, 3, 5),
-                    old_material: 0,
-                    new_material: 1,
-                }),
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(6, 3, 5),
-                    old_material: 0,
-                    new_material: 1,
-                }),
-            ],
-            &mut store,
+        world.entities.insert(
+            exposed_pawn,
+            (
+                Transform::from_xyz(1.0, 0.0, 1.0),
+                vec![TAG_ACTOR_PAWN.into()],
+            ),
         );
-        assert!(out0.commands.is_empty());
+        world.entities.insert(
+            sheltered_pawn,
+            (
+                Transform::from_xyz(5.0, 0.0, 5.0),
+                vec![TAG_ACTOR_PAWN.into()],
+            ),
+        );
+        world.entities.insert(
+            exposed_vender,
+            (
+                Transform::from_xyz(2.0, 0.0, 1.0),
+                vec![TAG_POWERED_ELECTRONIC.into()],
+            ),
+        );
+        world.entities.insert(
+            sheltered_terminal,
+            (
+                Transform::from_xyz(6.0, 0.0, 5.0),
+                vec![TAG_POWERED_ELECTRONIC.into()],
+            ),
+        );
+        world.voxels.insert(VoxelPos::new(5, 3, 5), 1);
+        world.voxels.insert(VoxelPos::new(6, 3, 5), 1);
 
-        // Tick 1 (NeonDrizzle): no acid penalties yet.
-        let out1 = slice.on_tick(1, &[CoreEvent::TickStarted(1)], &mut store);
-        assert_eq!(slice.weather().phase, WeatherPhase::NeonDrizzle);
-        assert!(out1.commands.is_empty());
+        assert!(!is_sheltered(&world, Vec3::new(1.0, 0.0, 1.0)));
+        assert!(is_sheltered(&world, Vec3::new(5.0, 0.0, 5.0)));
 
-        // Tick 2 (AcidDownpour tick 0): exposed pawn gets Mood -5 + Annoyed; exposed vender sparks.
-        let out2 = slice.on_tick(2, &[CoreEvent::TickStarted(2)], &mut store);
+        // Tick 0 (Clear) & Tick 1 (NeonDrizzle): no acid penalties.
+        assert!(
+            slice
+                .on_tick(0, &[CoreEvent::TickStarted(0)], &world, &mut store)
+                .commands
+                .is_empty()
+        );
+        assert!(
+            slice
+                .on_tick(1, &[CoreEvent::TickStarted(1)], &world, &mut store)
+                .commands
+                .is_empty()
+        );
+
+        // Tick 2 (AcidDownpour tick 0): exposed pawn gets ModifyNeed contract + Annoyed; exposed vender sparks.
+        let out2 = slice.on_tick(2, &[CoreEvent::TickStarted(2)], &world, &mut store);
         assert_eq!(slice.weather().phase, WeatherPhase::AcidDownpour);
         assert_eq!(out2.commands.len(), 3);
+        match &out2.commands[0] {
+            CoreCommand::DispatchContract(env) => {
+                let cmd = ModifyNeedCmd::from_envelope(env).unwrap();
+                assert_eq!(cmd.entity, exposed_pawn);
+                assert_eq!(cmd.need, NeedKind::Mood);
+                assert!((cmd.delta - (-5.0)).abs() < f32::EPSILON);
+            }
+            other => panic!("expected DispatchContract(ModifyNeedCmd), got {other:?}"),
+        }
         assert!(matches!(
-            out2.commands[0],
-            CoreCommand::ModifyNeed(ModifyNeedCmd {
-                entity,
-                need: NeedKind::Mood,
-                delta,
-            }) if entity == exposed_pawn && (delta - (-5.0)).abs() < f32::EPSILON
-        ));
-        assert!(matches!(
-            out2.commands[1],
-            CoreCommand::SetExpression(ExpressionChangedEvent {
+            &out2.commands[1],
+            CoreCommand::SetExpression(SetExpressionCmd {
                 entity,
                 expression: ExpressionId::Annoyed,
-            }) if entity == exposed_pawn
+                priority,
+                ttl_ticks,
+                ..
+            }) if *entity == exposed_pawn && *priority == EXPRESSION_PRIORITY_WEATHER && *ttl_ticks == ACID_EXPRESSION_TTL_TICKS
         ));
         assert!(matches!(
             out2.commands[2],
@@ -981,8 +766,8 @@ mod tests {
                 if position == Vec3::new(2.0, 0.0, 1.0) && (0.65..=1.0).contains(&intensity)
         ));
 
-        // Tick 3 (AcidDownpour tick 1): spark interval is 2, so pawn reacts but vender rests.
-        let out3 = slice.on_tick(3, &[CoreEvent::TickStarted(3)], &mut store);
+        // Tick 3 (AcidDownpour tick 1): spark cadence = 2 -> no spark.
+        let out3 = slice.on_tick(3, &[CoreEvent::TickStarted(3)], &world, &mut store);
         assert_eq!(out3.commands.len(), 2);
         assert!(
             out3.commands
@@ -991,7 +776,7 @@ mod tests {
         );
 
         // Tick 4 (AcidDownpour tick 2): spark cadence triggers again.
-        let out4 = slice.on_tick(4, &[CoreEvent::TickStarted(4)], &mut store);
+        let out4 = slice.on_tick(4, &[CoreEvent::TickStarted(4)], &world, &mut store);
         assert_eq!(out4.commands.len(), 3);
         assert!(matches!(out4.commands[2], CoreCommand::EmitSpark(_)));
     }
@@ -1009,27 +794,10 @@ mod tests {
         };
         let mut original = AcidRainSlice::new(cfg);
         let mut store = LocalStore::default();
+        let world = EmptyWorldQuery;
 
-        original.on_tick(
-            0,
-            &[
-                CoreEvent::TickStarted(0),
-                CoreEvent::EntitySpawned(EntitySpawnedEvent {
-                    entity: EntityId::new(7, 2),
-                    element_id: "slice_movement:runner_pawn".into(),
-                    transform: Transform::from_xyz(4.0, 1.0, 8.0),
-                    mesh: None,
-                }),
-                CoreEvent::VoxelChanged(VoxelChangedEvent {
-                    pos: VoxelPos::new(4, 5, 8),
-                    old_material: 0,
-                    new_material: 2,
-                }),
-            ],
-            &mut store,
-        );
-        for tick in 1..5 {
-            original.on_tick(tick, &[CoreEvent::TickStarted(tick)], &mut store);
+        for tick in 0..5 {
+            original.on_tick(tick, &[CoreEvent::TickStarted(tick)], &world, &mut store);
         }
 
         let snap = original.save().expect("save succeeds");
@@ -1037,30 +805,18 @@ mod tests {
 
         let mut restored = AcidRainSlice::new(cfg);
         restored.load(snap.clone()).expect("load succeeds");
-
         assert_eq!(restored.weather(), original.weather());
-        assert_eq!(
-            restored.tracked_entity_count(),
-            original.tracked_entity_count()
-        );
-        assert_eq!(
-            restored.highest_solid_y(4, 8),
-            original.highest_solid_y(4, 8)
-        );
-        assert!(restored.is_sheltered(Vec3::new(4.0, 1.0, 8.0)));
 
-        // Stepping both slices forward produces identical outputs.
         let mut store_orig = LocalStore::default();
         let mut store_rest = LocalStore::default();
         for tick in 5..12 {
             let ev = [CoreEvent::TickStarted(tick)];
-            let a = original.on_tick(tick, &ev, &mut store_orig);
-            let b = restored.on_tick(tick, &ev, &mut store_rest);
+            let a = original.on_tick(tick, &ev, &world, &mut store_orig);
+            let b = restored.on_tick(tick, &ev, &world, &mut store_rest);
             assert_eq!(a, b);
             assert_eq!(original.weather(), restored.weather());
         }
 
-        // Unsupported version and truncated payloads fail cleanly.
         assert!(restored.load(Snapshot::new(99, vec![])).is_err());
         assert!(
             restored

@@ -96,6 +96,8 @@ impl VoxelChunk {
 pub struct VoxelGrid {
     chunks: BTreeMap<ChunkCoord, Arc<VoxelChunk>>,
     dirty_chunks: BTreeSet<ChunkCoord>,
+    /// Incremental cache of the highest solid (`material != 0`) voxel `y` per `(x, z)` column.
+    column_tops: BTreeMap<(i32, i32), i32>,
 }
 
 impl VoxelGrid {
@@ -108,6 +110,11 @@ impl VoxelGrid {
         self.chunks
             .get(&chunk_coord)
             .map_or(0, |chunk| chunk.get(lx, ly, lz))
+    }
+
+    /// Returns the highest solid (`material != 0`) voxel `y` coordinate in column `(x, z)`, if any.
+    pub fn column_top_y(&self, x: i32, z: i32) -> Option<i32> {
+        self.column_tops.get(&(x, z)).copied()
     }
 
     /// Sets the voxel at `pos`, returning `(old_material, changed)`.
@@ -141,8 +148,57 @@ impl VoxelGrid {
             self.chunks.remove(&chunk_coord);
         }
 
+        self.update_column_top(pos, material);
         self.mark_dirty_with_neighbors(chunk_coord, lx, ly, lz);
         (old, true)
+    }
+
+    fn update_column_top(&mut self, pos: VoxelPos, material: VoxelMaterialId) {
+        let col = (pos.x, pos.z);
+        if material != 0 {
+            self.column_tops
+                .entry(col)
+                .and_modify(|top| *top = (*top).max(pos.y))
+                .or_insert(pos.y);
+            return;
+        }
+
+        if self.column_tops.get(&col) != Some(&pos.y) {
+            return;
+        }
+
+        // Top voxel of this column was cleared: recompute from remaining populated chunks at (cx, *, cz).
+        let size = CHUNK_SIZE as i32;
+        let cx = pos.x.div_euclid(size);
+        let cz = pos.z.div_euclid(size);
+        let lx = pos.x.rem_euclid(size) as usize;
+        let lz = pos.z.rem_euclid(size) as usize;
+
+        let mut matching_cys: Vec<i32> = self
+            .chunks
+            .keys()
+            .filter(|c| c.x == cx && c.z == cz)
+            .map(|c| c.y)
+            .collect();
+        matching_cys.sort_unstable_by(|a, b| b.cmp(a));
+
+        let mut new_top = None;
+        'outer: for cy in matching_cys {
+            if let Some(chunk) = self.chunks.get(&ChunkCoord::new(cx, cy, cz)) {
+                for ly in (0..CHUNK_SIZE).rev() {
+                    if chunk.get(lx, ly, lz) != 0 {
+                        new_top = Some(cy * size + ly as i32);
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        if let Some(top) = new_top {
+            self.column_tops.insert(col, top);
+        } else {
+            self.column_tops.remove(&col);
+        }
     }
 
     fn mark_dirty_with_neighbors(&mut self, coord: ChunkCoord, lx: usize, ly: usize, lz: usize) {
@@ -281,5 +337,32 @@ mod tests {
         assert_eq!(snap_removed.len(), 1);
         assert_eq!(snap_removed[0].coord, ChunkCoord::new(0, 0, 0));
         assert!(snap_removed[0].chunk.is_none());
+    }
+
+    #[test]
+    fn column_top_y_tracks_multi_chunk_insertions_and_removals() {
+        let mut grid = VoxelGrid::new();
+        assert_eq!(grid.column_top_y(-3, 5), None);
+
+        grid.set(VoxelPos::new(-3, -10, 5), 1);
+        assert_eq!(grid.column_top_y(-3, 5), Some(-10));
+
+        grid.set(VoxelPos::new(-3, 4, 5), 2);
+        assert_eq!(grid.column_top_y(-3, 5), Some(4));
+
+        grid.set(VoxelPos::new(-3, 40, 5), 3);
+        assert_eq!(grid.column_top_y(-3, 5), Some(40));
+
+        // Removing a lower voxel does not change top.
+        grid.set(VoxelPos::new(-3, 4, 5), 0);
+        assert_eq!(grid.column_top_y(-3, 5), Some(40));
+
+        // Removing the highest voxel falls back to -10 across chunk boundary.
+        grid.set(VoxelPos::new(-3, 40, 5), 0);
+        assert_eq!(grid.column_top_y(-3, 5), Some(-10));
+
+        // Clearing the final voxel clears the column.
+        grid.set(VoxelPos::new(-3, -10, 5), 0);
+        assert_eq!(grid.column_top_y(-3, 5), None);
     }
 }

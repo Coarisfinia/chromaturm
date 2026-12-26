@@ -17,18 +17,23 @@ pub mod wasm_host;
 
 pub use chromaturm_slice_sdk as sdk;
 pub use chromaturm_slice_sdk::{
-    ChunkCoord, CodecError, ContractError, ContractEventEnvelope, ContractTopic, CoreCommand,
-    CoreEvent, CorePrimitive, DispenseItemCmd, ElementRegistration, EntityId, EntityMovedEvent,
-    EntitySpawnedEvent, EventTopic, ExpressionChangedEvent, ExpressionId, FallbackChain,
-    FallbackChainBuilder, FallbackEntry, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd,
-    NeedChangedEvent, NeedKind, Quat, RawTypedStore, RenderMeshId, SchemaTyped, SetVoxelCmd, Slice,
-    SliceContractEvent, SliceError, Snapshot, SparkEffectEvent, SpawnEntityCmd, StoreError,
-    TickOutput, Transform, TypedKey, TypedKeyHeader, TypedStore, Vec3, VoxelChangedEvent,
-    VoxelMaterialId, VoxelPos, decode_contract_events,
+    ChunkCoord, CodecError, ContractCommandEnvelope, ContractError, ContractEventEnvelope,
+    ContractTopic, CoreCommand, CoreEvent, CorePrimitive, DispenseItemCmd,
+    EXPRESSION_PRIORITY_ACUTE, EXPRESSION_PRIORITY_BASELINE, EXPRESSION_PRIORITY_WEATHER,
+    ElementRegistration, EmptyWorldQuery, EntityId, EntityMovedEvent, EntitySpawnedEvent,
+    EventTopic, ExpressionChangedEvent, ExpressionId, FallbackChain, FallbackChainBuilder,
+    FallbackEntry, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd, NeedChangedEvent, NeedKind,
+    Quat, RawTypedStore, ReleaseReservationCmd, RenderMeshId, ReservationDeniedEvent,
+    ReservationGrantedEvent, ReservationReleasedEvent, SchemaTyped, SetExpressionCmd, SetVoxelCmd,
+    Slice, SliceContractCommand, SliceContractEvent, SliceError, Snapshot, SparkEffectEvent,
+    SpawnEntityCmd, StoreError, TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC, TickOutput, Transform,
+    TryReserveCmd, TypedKey, TypedKeyHeader, TypedStore, Vec3, VoxelChangedEvent, VoxelMaterialId,
+    VoxelPos, WorldQuery, canonical_slice_namespace, decode_contract_commands,
+    decode_contract_events,
 };
 
 pub use bus::{CommandBatch, EventBus};
-pub use entity::{EntityRecord, EntityRegistry};
+pub use entity::{EntityRecord, EntityRegistry, ExpressionSlot};
 pub use fallback::{EntityTombstone, FallbackRegistry, RemovalWarning, ResolvedElement};
 pub use hot_reload::{
     AppliedSwapReport, HotReloadError, SliceStageQueue, StagedSliceOp, StagedSliceSwap,
@@ -42,13 +47,13 @@ pub use permissions::{
 pub use render_delta::{
     DirtyChunkSnapshot, ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
-pub use simulation::{Simulation, SimulationConfig};
+pub use simulation::{MAX_REACTIVE_SUBPASS_DEPTH, ReservationLease, Simulation, SimulationConfig};
 pub use slice_loader::{
     DiscoveredSlice, Sha256, SliceChangeAssessment, SliceKind, SliceLoadError, SliceScanDiff,
     diff_slices_against_lock, discover_slices, load_slices_lock, save_slices_lock,
     scan_and_diff_slices, sha256_bytes, sha256_file, sha256_hex,
 };
-pub use typed_store::InMemoryTypedStore;
+pub use typed_store::{InMemoryTypedStore, ScopedTypedStore};
 pub use voxel::{CHUNK_SIZE, CHUNK_VOLUME, VoxelChunk, VoxelGrid, world_to_chunk_and_local};
 pub use wasm_host::{
     CapabilityDeniedError, CompiledSliceArtifact, HostError, InProcessSliceHost, SliceRuntimeHost,

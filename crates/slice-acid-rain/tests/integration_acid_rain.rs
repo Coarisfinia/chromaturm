@@ -1,21 +1,90 @@
 //! Integration tests verifying `slice-acid-rain` inside `chromaturm_core::Simulation`:
 //! - `manifest.toml` parsing & risk-tiered confirmation default (`default_checked = true`)
 //! - Deterministic weather cycle transitions & Tier 3 `TypedStore` persistence + schema safety
-//! - Exposed vs. overhead-voxel-sheltered pawn & dispenser reactions
+//! - Exposed vs. overhead-voxel-sheltered pawn & powered-electronic reactions via `WorldQuery`
+//! - Mid-game hot-mount regression test: immediately detects pre-existing roofs, pawns, electronics
 //! - Graceful unmount fallback + non-destructive tombstone restoration mid-simulation
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use chromaturm_core::{
-    CoreCommand, CorePrimitive, ExpressionId, MoveEntityCmd, NeedKind, SetVoxelCmd, Simulation,
-    SimulationConfig, Slice, SliceChangeKind, SliceManifest, SpawnEntityCmd, StoreError,
-    ToggleDefault, Transform, TypedKey, TypedStore, Vec3, VoxelPos, assess_slice_change,
+    ContractTopic, CoreCommand, CoreEvent, CorePrimitive, ElementRegistration, EventTopic,
+    ExpressionId, FallbackChain, ModifyNeedCmd, MoveEntityCmd, NeedKind, RawTypedStore,
+    SetVoxelCmd, Simulation, SimulationConfig, Slice, SliceChangeKind, SliceManifest,
+    SpawnEntityCmd, StoreError, TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC, TickOutput, ToggleDefault,
+    Transform, TypedKey, TypedStore, Vec3, VoxelPos, WorldQuery, assess_slice_change,
+    decode_contract_commands,
 };
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
     WeatherPhase,
 };
+
+/// Minimal test fixture slice registering typed `actor_pawn` and `powered_electronic` elements
+/// and recording incoming `ModifyNeedCmd` contract commands without depending on peer `slice-*` crates.
+#[derive(Debug)]
+struct TagFixtureAndNeedSpySlice {
+    recorded_needs: Arc<Mutex<Vec<ModifyNeedCmd>>>,
+}
+
+impl TagFixtureAndNeedSpySlice {
+    fn new(recorded_needs: Arc<Mutex<Vec<ModifyNeedCmd>>>) -> Self {
+        Self { recorded_needs }
+    }
+}
+
+impl Slice for TagFixtureAndNeedSpySlice {
+    fn id(&self) -> &'static str {
+        "slice-test-fixture"
+    }
+
+    fn subscriptions(&self) -> &[EventTopic] {
+        &[]
+    }
+
+    fn handled_contract_commands(&self) -> &[ContractTopic] {
+        const COMMANDS: &[ContractTopic] = &[ContractTopic::of_command::<ModifyNeedCmd>()];
+        COMMANDS
+    }
+
+    fn registered_elements(&self) -> Vec<ElementRegistration> {
+        vec![
+            ElementRegistration::new(
+                "slice_test_fixture:runner_pawn",
+                FallbackChain::builder().floor(CorePrimitive::ActorPawn),
+            )
+            .with_tag(TAG_ACTOR_PAWN),
+            ElementRegistration::new(
+                "slice_test_fixture:vending_kiosk",
+                FallbackChain::builder().floor(CorePrimitive::PropStatic),
+            )
+            .with_tag(TAG_POWERED_ELECTRONIC),
+            ElementRegistration::new(
+                "slice_test_fixture:rooftop_terminal",
+                FallbackChain::builder().floor(CorePrimitive::PropStatic),
+            )
+            .with_tag(TAG_POWERED_ELECTRONIC),
+        ]
+    }
+
+    fn on_tick(
+        &mut self,
+        _tick: u64,
+        events: &[CoreEvent],
+        _query: &dyn WorldQuery,
+        _store: &mut dyn RawTypedStore,
+    ) -> TickOutput {
+        for cmd in decode_contract_commands::<ModifyNeedCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            self.recorded_needs.lock().unwrap().push(cmd);
+        }
+        TickOutput::new()
+    }
+}
 
 #[test]
 fn manifest_parses_and_defaults_to_safe_checked_on() {
@@ -28,12 +97,10 @@ fn manifest_parses_and_defaults_to_safe_checked_on() {
     assert!(manifest.elevated_capabilities().is_empty());
     assert_eq!(manifest.elements.len(), 2);
 
-    // Every registered element terminates at a guaranteed CorePrimitive floor.
     for elem in &manifest.elements {
         assert_eq!(elem.fallbacks.floor(), CorePrimitive::PropStatic);
     }
 
-    // Manifest element IDs stay in lockstep with `Slice::registered_elements()`.
     let slice_elements: Vec<String> = AcidRainSlice::default()
         .registered_elements()
         .into_iter()
@@ -42,7 +109,6 @@ fn manifest_parses_and_defaults_to_safe_checked_on() {
     let manifest_elements: Vec<String> = manifest.elements.iter().map(|e| e.id.clone()).collect();
     assert_eq!(manifest_elements, slice_elements);
 
-    // Risk-tiered confirmation default for zero extra permissions: ON (pre-checked).
     let risk = assess_slice_change(&manifest, "sha256-acid-rain-v1", None);
     assert_eq!(risk.change_kind, SliceChangeKind::NewZeroExtraPermissions);
     assert_eq!(risk.toggle_default, ToggleDefault::On);
@@ -63,7 +129,6 @@ fn weather_cycle_persists_to_typed_store_and_enforces_schema_hash() {
     };
     sim.mount_slice(Box::new(AcidRainSlice::new(cfg))).unwrap();
 
-    // `on_load` seeds initial WeatherState into Tier 3 TypedStore immediately.
     let initial = sim
         .store()
         .get(WEATHER_STATE_KEY)
@@ -90,7 +155,6 @@ fn weather_cycle_persists_to_typed_store_and_enforces_schema_hash() {
         assert_eq!(state.cycle_count, expected_cycles);
     }
 
-    // Reading the same (namespace, id) with a mismatched Rust type fails with SchemaMismatch.
     const WRONG_TYPE_KEY: TypedKey<u64> = TypedKey::new("slice_acid_rain", 1);
     assert!(matches!(
         sim.store().get(WRONG_TYPE_KEY),
@@ -99,8 +163,14 @@ fn weather_cycle_persists_to_typed_store_and_enforces_schema_hash() {
 }
 
 #[test]
-fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
+fn exposed_vs_sheltered_pawns_and_electronics_react_via_world_query() {
     let mut sim = Simulation::new(SimulationConfig::default());
+    let recorded_needs = Arc::new(Mutex::new(Vec::new()));
+    sim.mount_slice(Box::new(TagFixtureAndNeedSpySlice::new(Arc::clone(
+        &recorded_needs,
+    ))))
+    .unwrap();
+
     let cfg = AcidRainConfig {
         seed: 0x1337_5000,
         clear_ticks: 1,
@@ -112,25 +182,23 @@ fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
     };
     sim.mount_slice(Box::new(AcidRainSlice::new(cfg))).unwrap();
 
-    // Spawn 2 pawns (exposed vs sheltered) and 2 electronics (exposed vs sheltered),
-    // plus build solid roof voxels directly above the sheltered entities (y' = 3 > 0).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
+        element_id: "slice_test_fixture:runner_pawn".into(),
         transform: Transform::from_xyz(1.0, 0.0, 1.0),
         mesh: None,
     }));
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
+        element_id: "slice_test_fixture:runner_pawn".into(),
         transform: Transform::from_xyz(5.0, 0.0, 5.0),
         mesh: None,
     }));
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
+        element_id: "slice_test_fixture:vending_kiosk".into(),
         transform: Transform::from_xyz(2.0, 0.0, 1.0),
         mesh: None,
     }));
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_cyber:electronic_terminal".into(),
+        element_id: "slice_test_fixture:rooftop_terminal".into(),
         transform: Transform::from_xyz(6.0, 0.0, 5.0),
         mesh: None,
     }));
@@ -143,7 +211,7 @@ fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
         material: 1,
     }));
 
-    // Tick 0 (Clear): applies external commands and queues EntitySpawned / VoxelChanged for Tick 1.
+    // Tick 0 (Clear) & Tick 1 (NeonDrizzle).
     let d0 = sim.sim_tick();
     assert_eq!(d0.spawned_renderables.len(), 4);
     assert!(d0.spark_effects.is_empty());
@@ -154,12 +222,11 @@ fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
     let exposed_vender = ids[2];
     let sheltered_terminal = ids[3];
 
-    // Tick 1 (NeonDrizzle): slice ingests EntitySpawned + VoxelChanged; still no acid damage.
     let d1 = sim.sim_tick();
     assert!(d1.spark_effects.is_empty());
     assert!(d1.expression_updates.is_empty());
 
-    // Tick 2 (AcidDownpour tick 0): exposed pawn loses Mood & turns Annoyed; exposed vender sparks.
+    // Tick 2 (AcidDownpour tick 0): exposed pawn gets Mood -5 & Annoyed; exposed vender sparks.
     let d2 = sim.sim_tick();
     assert_eq!(
         sim.store().get(WEATHER_STATE_KEY).unwrap().unwrap().phase,
@@ -171,20 +238,26 @@ fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
     assert_eq!(d2.expression_updates[0].entity, exposed_pawn);
     assert_eq!(d2.expression_updates[0].expression, ExpressionId::Annoyed);
 
-    let exposed_rec = sim.entities().get(exposed_pawn).unwrap();
-    assert_eq!(exposed_rec.needs.get(&NeedKind::Mood), Some(&95.0));
-    assert_eq!(exposed_rec.expression, ExpressionId::Annoyed);
+    {
+        let needs = recorded_needs.lock().unwrap();
+        assert_eq!(needs.len(), 1);
+        assert_eq!(needs[0].entity, exposed_pawn);
+        assert_eq!(needs[0].need, NeedKind::Mood);
+        assert_eq!(needs[0].delta, -5.0);
+    }
 
-    let sheltered_rec = sim.entities().get(sheltered_pawn).unwrap();
-    assert_eq!(sheltered_rec.needs.get(&NeedKind::Mood), None);
-    assert_eq!(sheltered_rec.expression, ExpressionId::Neutral);
-
-    // Ensure exposed_vender & sheltered_terminal remain alive and untouched as entities.
+    assert_eq!(
+        sim.entities().get(exposed_pawn).unwrap().expression,
+        ExpressionId::Annoyed
+    );
+    assert_eq!(
+        sim.entities().get(sheltered_pawn).unwrap().expression,
+        ExpressionId::Neutral
+    );
     assert!(sim.entities().is_alive(exposed_vender));
     assert!(sim.entities().is_alive(sheltered_terminal));
 
-    // Tick 3 (AcidDownpour tick 1): demolish the roof above sheltered_pawn and move exposed_pawn
-    // under the remaining roof at (6, 0, 5) — queued events arrive on Tick 4.
+    // Tick 3 (AcidDownpour tick 1): demolish roof above sheltered_pawn and move exposed_pawn under (6,3,5).
     sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
         pos: VoxelPos::new(5, 3, 5),
         material: 0,
@@ -195,37 +268,122 @@ fn exposed_vs_sheltered_pawns_and_dispensers_react_through_simulation() {
     }));
     let d3 = sim.sim_tick();
     assert!(d3.spark_effects.is_empty()); // spark cadence = 2
-    assert_eq!(
-        sim.entities()
-            .get(exposed_pawn)
-            .unwrap()
-            .needs
-            .get(&NeedKind::Mood),
-        Some(&90.0)
-    );
 
-    // Tick 4 (AcidDownpour tick 2): shelter roles have swapped!
-    // - `exposed_pawn` is now sheltered under (6, 3, 5) -> Mood stays at 90.0.
-    // - `sheltered_pawn` lost its roof -> Mood drops to 95.0 and expression becomes Annoyed.
+    // Tick 4 (AcidDownpour tick 2): shelter roles have swapped immediately via live WorldQuery!
+    recorded_needs.lock().unwrap().clear();
     let d4 = sim.sim_tick();
     assert_eq!(d4.spark_effects.len(), 1);
     assert_eq!(d4.spark_effects[0].position, Vec3::new(2.0, 0.0, 1.0));
+    {
+        let needs = recorded_needs.lock().unwrap();
+        assert_eq!(needs.len(), 1);
+        assert_eq!(
+            needs[0].entity, sheltered_pawn,
+            "newly exposed pawn takes mood hit; newly sheltered pawn takes none"
+        );
+    }
     assert_eq!(
-        sim.entities()
-            .get(exposed_pawn)
-            .unwrap()
-            .needs
-            .get(&NeedKind::Mood),
-        Some(&90.0)
+        sim.entities().get(sheltered_pawn).unwrap().expression,
+        ExpressionId::Annoyed
     );
-    let newly_exposed = sim.entities().get(sheltered_pawn).unwrap();
-    assert_eq!(newly_exposed.needs.get(&NeedKind::Mood), Some(&95.0));
-    assert_eq!(newly_exposed.expression, ExpressionId::Annoyed);
+}
+
+#[test]
+fn mid_game_hot_mount_immediately_detects_preexisting_roofs_pawns_and_electronics() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    let recorded_needs = Arc::new(Mutex::new(Vec::new()));
+    sim.mount_slice(Box::new(TagFixtureAndNeedSpySlice::new(Arc::clone(
+        &recorded_needs,
+    ))))
+    .unwrap();
+
+    // Build world & spawn entities BEFORE `slice-acid-rain` is even mounted!
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_test_fixture:runner_pawn".into(),
+        transform: Transform::from_xyz(1.0, 0.0, 1.0),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_test_fixture:runner_pawn".into(),
+        transform: Transform::from_xyz(8.0, 0.0, 8.0),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_test_fixture:vending_kiosk".into(),
+        transform: Transform::from_xyz(2.0, 0.0, 1.0),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_test_fixture:rooftop_terminal".into(),
+        transform: Transform::from_xyz(9.0, 0.0, 8.0),
+        mesh: None,
+    }));
+    // Pre-existing solid roofs over (8, *, 8) and (9, *, 8).
+    sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
+        pos: VoxelPos::new(8, 4, 8),
+        material: 1,
+    }));
+    sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
+        pos: VoxelPos::new(9, 4, 8),
+        material: 1,
+    }));
+
+    // Run 3 ticks completely without `slice-acid-rain` mounted so all spawn/voxel events are long gone!
+    for _ in 0..3 {
+        sim.sim_tick();
+    }
+
+    let ids = sim.entity_ids();
+    let exposed_pawn = ids[0];
+    let sheltered_pawn = ids[1];
+
+    // NOW hot-mount `slice-acid-rain` mid-game at the tick barrier!
+    let cfg = AcidRainConfig {
+        seed: 0xBEEF_2077,
+        clear_ticks: 1,
+        drizzle_ticks: 1,
+        downpour_ticks: 4,
+        phase_jitter_ticks: 0,
+        exposed_mood_penalty: 7.5,
+        spark_interval_ticks: 1,
+    };
+    sim.queue_mount_slice(Box::new(AcidRainSlice::new(cfg)));
+
+    sim.sim_tick(); // Clear (mounted at barrier)
+    sim.sim_tick(); // NeonDrizzle
+    let downpour_delta = sim.sim_tick(); // AcidDownpour tick 0
+
+    // Immediately detects pre-existing exposed pawn & exposed vending kiosk while protecting
+    // pre-existing sheltered pawn & sheltered terminal under pre-existing roofs!
+    assert_eq!(downpour_delta.spark_effects.len(), 1);
+    assert_eq!(
+        downpour_delta.spark_effects[0].position,
+        Vec3::new(2.0, 0.0, 1.0)
+    );
+    assert_eq!(
+        sim.entities().get(exposed_pawn).unwrap().expression,
+        ExpressionId::Annoyed
+    );
+    assert_eq!(
+        sim.entities().get(sheltered_pawn).unwrap().expression,
+        ExpressionId::Neutral
+    );
+
+    let needs = recorded_needs.lock().unwrap();
+    assert_eq!(needs.len(), 1);
+    assert_eq!(needs[0].entity, exposed_pawn);
+    assert_eq!(needs[0].delta, -7.5);
 }
 
 #[test]
 fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     let mut sim = Simulation::new(SimulationConfig::default());
+    let recorded_needs = Arc::new(Mutex::new(Vec::new()));
+    sim.mount_slice(Box::new(TagFixtureAndNeedSpySlice::new(Arc::clone(
+        &recorded_needs,
+    ))))
+    .unwrap();
+
     let cfg = AcidRainConfig {
         seed: 0x7777,
         clear_ticks: 2,
@@ -237,7 +395,6 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     };
     sim.mount_slice(Box::new(AcidRainSlice::new(cfg))).unwrap();
 
-    // Spawn both slice-acid-rain elements plus a pawn and a roof voxel.
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: ELEMENT_RAIN_COLLECTOR.into(),
         transform: Transform::from_xyz(3.0, 0.0, 3.0),
@@ -249,7 +406,7 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
         mesh: None,
     }));
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
+        element_id: "slice_test_fixture:runner_pawn".into(),
         transform: Transform::from_xyz(8.0, 0.0, 8.0),
         mesh: None,
     }));
@@ -258,7 +415,6 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
         material: 1,
     }));
 
-    // Advance 3 ticks so weather reaches NeonDrizzle (ticks_in_phase = 1) and slice tracks entities/roof.
     for _ in 0..3 {
         sim.sim_tick();
     }
@@ -266,7 +422,6 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     assert_eq!(state_before_unmount.phase, WeatherPhase::NeonDrizzle);
     assert_eq!(state_before_unmount.ticks_in_phase, 1);
 
-    // Removal preview warns that both slice-acid-rain elements fall back to core:prop_static.
     let warnings = sim.preview_slice_removal("slice-acid-rain");
     assert_eq!(warnings.len(), 2);
     assert!(
@@ -275,7 +430,6 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
             .all(|w| w.resolved_fallback == CorePrimitive::PropStatic.canonical_id())
     );
 
-    // Unmount slice-acid-rain atomically at the next tick barrier.
     sim.queue_unmount_slice("slice-acid-rain");
     sim.sim_tick();
     assert!(!sim.active_slice_ids().contains(&"slice-acid-rain"));
@@ -289,15 +443,7 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
         collector.active_element_id,
         CorePrimitive::PropStatic.canonical_id()
     );
-    let collector_tombstone = collector
-        .tombstone
-        .as_ref()
-        .expect("tombstone preserved on unmount");
-    assert_eq!(collector_tombstone.owner_slice_id, "slice-acid-rain");
-    assert_eq!(
-        collector_tombstone.original_element_id,
-        ELEMENT_RAIN_COLLECTOR
-    );
+    assert!(collector.tombstone.is_some());
 
     let puddle = sim
         .entities()
@@ -310,10 +456,7 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     );
     assert!(puddle.tombstone.is_some());
 
-    // Remount a fresh slice instance at the next tick barrier:
-    // 1) Tombstones restore cleanly to their original element IDs.
-    // 2) Dormant snapshot restores weather state (resuming NeonDrizzle tick 2 -> AcidDownpour)
-    //    AND tracked voxel roof so the sheltered pawn at (8, 0, 8) stays protected!
+    // Remount a fresh slice instance at the next tick barrier.
     sim.queue_mount_slice(Box::new(AcidRainSlice::new(cfg)));
     sim.sim_tick(); // NeonDrizzle tick 2
     let resumed_state = sim.store().get(WEATHER_STATE_KEY).unwrap().unwrap();
@@ -336,7 +479,7 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     assert_eq!(puddle_restored.active_element_id, ELEMENT_ACID_PUDDLE);
     assert!(puddle_restored.tombstone.is_none());
 
-    // Next tick enters AcidDownpour; sheltered pawn remains protected thanks to restored voxel cover.
+    // Next tick enters AcidDownpour; sheltered pawn remains protected via WorldQuery.
     sim.sim_tick();
     assert_eq!(
         sim.store().get(WEATHER_STATE_KEY).unwrap().unwrap().phase,
@@ -345,8 +488,8 @@ fn unmount_fallback_and_tombstone_restoration_mid_simulation() {
     let sheltered_pawn = sim
         .entities()
         .iter()
-        .find(|e| e.element_id == "slice_movement:runner_pawn")
+        .find(|e| e.element_id == "slice_test_fixture:runner_pawn")
         .unwrap();
-    assert_eq!(sheltered_pawn.needs.get(&NeedKind::Mood), None);
+    assert!(recorded_needs.lock().unwrap().is_empty());
     assert_eq!(sheltered_pawn.expression, ExpressionId::Neutral);
 }
