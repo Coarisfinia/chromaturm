@@ -6,7 +6,9 @@
 
 use std::ops::Add;
 
-use chromaturm_core::{ExpressionId, SparkEffectEvent, VoxelGrid, VoxelMaterialId, VoxelPos};
+use chromaturm_core::{
+    CHUNK_SIZE, ExpressionId, SparkEffectEvent, VoxelGrid, VoxelMaterialId, VoxelPos,
+};
 use slice_acid_rain::{WeatherPhase, WeatherState};
 use slice_voxel_build::{
     MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN, MAT_NEON_MAGENTA,
@@ -453,7 +455,11 @@ fn append_acid_rain_streaks(
     let intensity = weather.intensity.clamp(0.2, 1.0);
     let is_downpour = weather.phase == WeatherPhase::AcidDownpour;
     let streak_layers = if is_downpour { 2 } else { 1 };
-    let max_scan_y = cutaway_y.clamp(0, 12);
+    // Always scan real world roof height (not capped by `cutaway_y`) so a hidden upper roof
+    // still shelters interior rooms beneath it during cutaway inspection.
+    let roof_scan_max_y = CHUNK_SIZE as i32 - 1;
+    let cutaway_ceiling = cutaway_y as f32 + 1.0;
+    let splash_cutaway_limit = cutaway_y as f32 + 0.05;
 
     // Deterministic grid across the rooftop footprint + immediate outer air perimeter.
     for gx in -1_i32..=11 {
@@ -469,7 +475,7 @@ fn append_acid_rain_streaks(
                 continue;
             }
 
-            let top_solid_y = highest_solid_y_in_column(grid, gx, gz, max_scan_y);
+            let top_solid_y = highest_solid_y_in_column(grid, gx, gz, roof_scan_max_y);
             let floor_surface_y = top_solid_y.map_or(0.0, |y| (y + 1) as f32);
 
             let jitter_x = rain_hash(gx * 13 + 7, gz * 17 + 3, 1) * 0.72 + 0.14;
@@ -477,8 +483,13 @@ fn append_acid_rain_streaks(
             let rx = gx as f32 + jitter_x;
             let rz = gz as f32 + jitter_z;
 
-            // Place a tiny glowing acid-green voxel splash pip where rain hits exposed roof/plaza.
-            if top_solid_y.is_some() && h > 0.74 {
+            // Place a tiny glowing acid-green voxel splash pip only when the exposed surface
+            // itself is at or below the active cutaway plane.
+            if top_solid_y.is_some()
+                && h > 0.74
+                && floor_surface_y <= splash_cutaway_limit
+                && floor_surface_y + 0.07 <= cutaway_ceiling
+            {
                 push_voxel_box(
                     mesh,
                     Vec3f::new(rx - 0.055, floor_surface_y, rz - 0.055),
@@ -495,7 +506,8 @@ fn append_acid_rain_streaks(
                 );
                 let length = 0.58 + h_y * 0.58 * intensity;
                 let base_y = floor_surface_y + 0.45 + (layer as f32) * 2.8 + h_y * 2.5;
-                if base_y + length > 11.2 {
+                let top_y = (base_y + length).min(cutaway_ceiling).min(11.2);
+                if top_y - base_y < 0.12 {
                     continue;
                 }
                 let half_w = if is_downpour { 0.025 } else { 0.020 };
@@ -508,7 +520,7 @@ fn append_acid_rain_streaks(
                 push_voxel_box(
                     mesh,
                     Vec3f::new(rx - half_w, base_y, rz - half_w),
-                    Vec3f::new(rx + half_w, base_y + length, rz + half_w),
+                    Vec3f::new(rx + half_w, top_y, rz + half_w),
                     mat,
                 );
                 mesh.rain_streak_count += 1;
@@ -761,5 +773,61 @@ mod tests {
         let cut = build_dynamic_voxel_mesh(&consumer, 0.5, 4);
         assert_eq!(cut.entity_count, 2);
         assert_eq!(cut.spark_count, 1);
+    }
+
+    #[test]
+    fn acid_rain_respects_real_roof_shelter_and_cutaway_ceiling() {
+        let mut grid = VoxelGrid::new();
+        // Ground slab across x in 0..10, z in 0..10, plus a real solid roof at y = 5 over 1..6 x 1..6.
+        for x in 0..10 {
+            for z in 0..10 {
+                grid.set(VoxelPos::new(x, 0, z), MAT_NEON_CONCRETE);
+            }
+        }
+        for x in 1..6 {
+            for z in 1..6 {
+                grid.set(VoxelPos::new(x, 5, z), MAT_NEON_CONCRETE);
+            }
+        }
+
+        let consumer = RenderDeltaConsumer::new(4);
+        let weather = WeatherState {
+            phase: WeatherPhase::AcidDownpour,
+            ticks_in_phase: 2,
+            phase_duration: 20,
+            cycle_count: 0,
+            intensity: 0.95,
+        };
+
+        let mesh = build_dynamic_voxel_mesh_with_weather(
+            &consumer,
+            0.5,
+            4,
+            Some(&grid),
+            Some(weather),
+        );
+        assert!(
+            mesh.rain_streak_count > 0,
+            "exposed outer columns should still receive falling rain streaks under cutaway"
+        );
+
+        let cutaway_ceiling = 5.0_f32; // cutaway_y (4) + 1.0
+        for v in &mesh.vertices {
+            assert!(
+                v.position.y <= cutaway_ceiling + 1e-4,
+                "rain vertex at {:?} exceeded cutaway ceiling {}",
+                v.position,
+                cutaway_ceiling
+            );
+            let inside_sheltered_footprint = v.position.x >= 1.0
+                && v.position.x <= 6.0
+                && v.position.z >= 1.0
+                && v.position.z <= 6.0;
+            assert!(
+                !inside_sheltered_footprint,
+                "rain/splash vertex {:?} leaked into sheltered interior beneath real y=5 roof",
+                v.position
+            );
+        }
     }
 }

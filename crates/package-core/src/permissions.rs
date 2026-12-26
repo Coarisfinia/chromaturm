@@ -4,7 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use chromaturm_slice_sdk::FallbackChain;
+use chromaturm_slice_sdk::{ElementRegistration, FallbackChain};
+
+/// Validates that a slice identifier is non-empty ASCII `[a-zA-Z0-9_-]`.
+///
+/// Prevents empty IDs, `.`/`..` traversal, or path separators (`/`, `\`) from
+/// escaping sandbox or staging directories when joined onto a base path.
+pub fn is_valid_slice_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// Host capability declared in `manifest.toml` and brokered by the Thin Core.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,6 +107,17 @@ pub struct ManifestElement {
     pub id: String,
     pub tags: Vec<String>,
     pub fallbacks: FallbackChain,
+}
+
+impl ManifestElement {
+    /// Converts a parsed manifest element into an SDK [`ElementRegistration`].
+    pub fn to_element_registration(&self) -> ElementRegistration {
+        let mut reg = ElementRegistration::new(self.id.clone(), self.fallbacks.clone());
+        for tag in &self.tags {
+            reg = reg.with_tag(tag.clone());
+        }
+        reg
+    }
 }
 
 /// Parsed `manifest.toml` describing a uniform Chromaturm slice.
@@ -215,6 +237,11 @@ impl SliceManifest {
         finalize_element(section, &mut elements)?;
 
         let id = id.ok_or("manifest.toml missing required field 'id'")?;
+        if !is_valid_slice_id(&id) {
+            return Err(format!(
+                "manifest.toml has invalid slice id '{id}': must be non-empty ASCII [a-zA-Z0-9_-]"
+            ));
+        }
         let version = version.ok_or("manifest.toml missing required field 'version'")?;
 
         Ok(Self {
@@ -375,6 +402,7 @@ pub enum SliceChangeKind {
     UpdatedIdenticalPermissions,
     NewWithElevatedCapabilities,
     UpdatedWithElevatedCapabilities,
+    Removed,
 }
 
 /// Diff between previously approved elevated capabilities and currently requested ones.
@@ -482,6 +510,27 @@ pub fn assess_slice_change(
                 }
             }
         }
+    }
+}
+
+/// Evaluates a slice present in `slices_lock.toml` that was removed from `/slices/`.
+pub fn assess_removed_slice(prior: &LockedSliceEntry) -> RiskAssessment {
+    let removed: BTreeSet<Capability> = prior
+        .approved_capabilities
+        .iter()
+        .filter(|c| c.is_elevated())
+        .cloned()
+        .collect();
+    RiskAssessment {
+        slice_id: prior.id.clone(),
+        change_kind: SliceChangeKind::Removed,
+        toggle_default: ToggleDefault::Off,
+        badge: Some("Removed (tombstones preserve entities)"),
+        permission_diff: PermissionDiff {
+            added: BTreeSet::new(),
+            removed,
+            unchanged: BTreeSet::new(),
+        },
     }
 }
 
@@ -650,5 +699,20 @@ mod tests {
         let encoded = lock.to_toml_string();
         let decoded = SlicesLock::parse_toml(&encoded).expect("valid slices_lock.toml");
         assert_eq!(decoded, lock);
+    }
+
+    #[test]
+    fn manifest_rejects_unsafe_or_path_traversal_slice_ids() {
+        for bad_id in ["", "/", ".", "..", "../escape", "a/b", r"a\b", "bad id"] {
+            let toml = format!("id = \"{bad_id}\"\nversion = \"0.1.0\"\n");
+            let err = SliceManifest::parse_toml(&toml).unwrap_err();
+            assert!(
+                err.contains("invalid slice id"),
+                "expected invalid slice id error for '{bad_id}', got: {err}"
+            );
+        }
+
+        let valid = SliceManifest::parse_toml("id = \"slice_ok-01\"\nversion = \"0.1.0\"\n");
+        assert!(valid.is_ok());
     }
 }
