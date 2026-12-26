@@ -1,0 +1,23 @@
+[package]
+name = "app-chromaturm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin binary composition root wiring core-sim, core-shell, lib-*, and the native dev-mode slice catalog"
+
+[[bin]]
+name = "chromaturm"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-core.workspace = true
+chromaturm-shell.workspace = true
+lib-render-desc.workspace = true
+slice-voxel-build.workspace = true
+slice-movement.workspace = true
+slice-needs.workspace = true
+slice-faulty-vending.workspace = true
+slice-acid-rain.workspace = true
+
+[lints]
+workspace = true

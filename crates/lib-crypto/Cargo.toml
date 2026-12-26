@@ -1,0 +1,9 @@
+[package]
+name = "lib-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure, zero-dependency, unsafe-free FIPS 180-4 SHA-256 hashing library shared across Chromaturm core crates"
+
+[lints]
+workspace = true

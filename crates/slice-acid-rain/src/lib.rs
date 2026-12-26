@@ -14,6 +14,45 @@ use chromaturm_slice_sdk::{
     SchemaTyped, Slice, SliceError, Snapshot, SparkEffectEvent, TickOutput, TypedKey, TypedStore,
     Vec3,
 };
+use lib_render_desc::{
+    MaterialDef, MaterialId, SurfacePattern, WeatherVisualPhase, WeatherVisualState,
+};
+
+/// Material palette IDs owned by `slice-acid-rain`.
+pub const MAT_ACID_GREEN: MaterialId = 9;
+pub const MAT_ACID_RAIN_STREAK: MaterialId = 10;
+
+/// Returns data-driven [`MaterialDef`] descriptors owned by `slice-acid-rain`.
+pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
+    vec![
+        (
+            MAT_ACID_GREEN,
+            MaterialDef {
+                albedo: [0.06, 0.95, 0.22],
+                emissive_rgb: [0.08, 0.98, 0.24],
+                emissive_strength: 1.95,
+                roughness: 0.15,
+                specular: 0.85,
+                shininess: 72.0,
+                pattern: SurfacePattern::AcidLiquid,
+                neon_white_mix: 0.0,
+            },
+        ),
+        (
+            MAT_ACID_RAIN_STREAK,
+            MaterialDef {
+                albedo: [0.12, 1.0, 0.42],
+                emissive_rgb: [0.12, 0.98, 0.36],
+                emissive_strength: 1.85,
+                roughness: 0.40,
+                specular: 0.5,
+                shininess: 48.0,
+                pattern: SurfacePattern::AcidRainStreak,
+                neon_white_mix: 0.0,
+            },
+        ),
+    ]
+}
 
 /// Canonical element ID for the rooftop rainwater collector utility prop.
 pub const ELEMENT_RAIN_COLLECTOR: &str = "slice_acid_rain:rain_collector";
@@ -44,7 +83,9 @@ impl WeatherPhase {
             0 => Ok(Self::Clear),
             1 => Ok(Self::NeonDrizzle),
             2 => Ok(Self::AcidDownpour),
-            _ => Err(CodecError::InvalidValue("invalid WeatherPhase discriminant")),
+            _ => Err(CodecError::InvalidValue(
+                "invalid WeatherPhase discriminant",
+            )),
         }
     }
 
@@ -59,6 +100,16 @@ impl WeatherPhase {
     }
 }
 
+impl From<WeatherPhase> for WeatherVisualPhase {
+    fn from(phase: WeatherPhase) -> Self {
+        match phase {
+            WeatherPhase::Clear => Self::Clear,
+            WeatherPhase::NeonDrizzle => Self::Drizzle,
+            WeatherPhase::AcidDownpour => Self::AcidDownpour,
+        }
+    }
+}
+
 /// Typed weather snapshot published to the Tier 3 [`TypedStore`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeatherState {
@@ -68,6 +119,18 @@ pub struct WeatherState {
     pub cycle_count: u64,
     /// Normalized precipitation intensity in `[0.0, 1.0]`.
     pub intensity: f32,
+}
+
+impl From<WeatherState> for WeatherVisualState {
+    fn from(state: WeatherState) -> Self {
+        Self {
+            phase: state.phase.into(),
+            intensity: state.intensity,
+            phase_tick: state.ticks_in_phase,
+            phase_duration: state.phase_duration,
+            cycle_count: state.cycle_count,
+        }
+    }
 }
 
 impl SchemaTyped for WeatherState {
@@ -535,7 +598,9 @@ impl Slice for AcidRainSlice {
                 .checked_add(len)
                 .ok_or_else(|| SliceError::new("snapshot cursor overflow"))?;
             if end > buf.len() {
-                return Err(SliceError::new("truncated slice-acid-rain snapshot payload"));
+                return Err(SliceError::new(
+                    "truncated slice-acid-rain snapshot payload",
+                ));
             }
             let slice = &buf[*cursor..end];
             *cursor = end;
@@ -721,8 +786,16 @@ mod tests {
         ];
 
         for (tick, &expected) in expected_phases.iter().enumerate() {
-            slice_a.on_tick(tick as u64, &[CoreEvent::TickStarted(tick as u64)], &mut store_a);
-            slice_b.on_tick(tick as u64, &[CoreEvent::TickStarted(tick as u64)], &mut store_b);
+            slice_a.on_tick(
+                tick as u64,
+                &[CoreEvent::TickStarted(tick as u64)],
+                &mut store_a,
+            );
+            slice_b.on_tick(
+                tick as u64,
+                &[CoreEvent::TickStarted(tick as u64)],
+                &mut store_b,
+            );
 
             let state_a = store_a.get(WEATHER_STATE_KEY).unwrap().unwrap();
             let state_b = store_b.get(WEATHER_STATE_KEY).unwrap().unwrap();
@@ -911,7 +984,11 @@ mod tests {
         // Tick 3 (AcidDownpour tick 1): spark interval is 2, so pawn reacts but vender rests.
         let out3 = slice.on_tick(3, &[CoreEvent::TickStarted(3)], &mut store);
         assert_eq!(out3.commands.len(), 2);
-        assert!(out3.commands.iter().all(|cmd| !matches!(cmd, CoreCommand::EmitSpark(_))));
+        assert!(
+            out3.commands
+                .iter()
+                .all(|cmd| !matches!(cmd, CoreCommand::EmitSpark(_)))
+        );
 
         // Tick 4 (AcidDownpour tick 2): spark cadence triggers again.
         let out4 = slice.on_tick(4, &[CoreEvent::TickStarted(4)], &mut store);

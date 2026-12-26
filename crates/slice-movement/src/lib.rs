@@ -170,12 +170,28 @@ impl Slice for MovementSlice {
         self.movers.clear();
         for i in 0..count {
             let offset = 4 + i * 24;
-            let raw_id = u64::from_le_bytes(snapshot.payload[offset..offset + 8].try_into().unwrap());
-            let x = f32::from_le_bytes(snapshot.payload[offset + 8..offset + 12].try_into().unwrap());
-            let y = f32::from_le_bytes(snapshot.payload[offset + 12..offset + 16].try_into().unwrap());
-            let z = f32::from_le_bytes(snapshot.payload[offset + 16..offset + 20].try_into().unwrap());
-            let speed =
-                f32::from_le_bytes(snapshot.payload[offset + 20..offset + 24].try_into().unwrap());
+            let raw_id =
+                u64::from_le_bytes(snapshot.payload[offset..offset + 8].try_into().unwrap());
+            let x = f32::from_le_bytes(
+                snapshot.payload[offset + 8..offset + 12]
+                    .try_into()
+                    .unwrap(),
+            );
+            let y = f32::from_le_bytes(
+                snapshot.payload[offset + 12..offset + 16]
+                    .try_into()
+                    .unwrap(),
+            );
+            let z = f32::from_le_bytes(
+                snapshot.payload[offset + 16..offset + 20]
+                    .try_into()
+                    .unwrap(),
+            );
+            let speed = f32::from_le_bytes(
+                snapshot.payload[offset + 20..offset + 24]
+                    .try_into()
+                    .unwrap(),
+            );
             self.movers.insert(
                 EntityId::from_u64(raw_id),
                 MoverState {

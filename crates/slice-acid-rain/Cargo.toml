@@ -7,6 +7,7 @@ description = "Uniform vertical slice for cyberpunk acid-rain weather cycles and
 
 [dependencies]
 chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
 
 [dev-dependencies]
 chromaturm-core.workspace = true

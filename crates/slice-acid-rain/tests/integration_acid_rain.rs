@@ -13,8 +13,8 @@ use chromaturm_core::{
     ToggleDefault, Transform, TypedKey, TypedStore, Vec3, VoxelPos, assess_slice_change,
 };
 use slice_acid_rain::{
-    AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR,
-    WEATHER_STATE_KEY, WeatherPhase,
+    AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
+    WeatherPhase,
 };
 
 #[test]

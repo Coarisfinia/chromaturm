@@ -216,16 +216,20 @@ chromaturm/
 ├── README.md
 ├── docs/
 │   └── architecture.md
-└── crates/                           # All workspace packages & uniform slices
-    ├── package-core/                 # Thin Core: tick loop, typed bus, entity/voxel tables, Wasmtime host
-    ├── package-shell/                # Thin Wrapper: winit + wgpu Hybrid PBR/Voxel renderer + Asset Baker + egui
-    ├── package-slice-sdk/            # Ergonomic Rust macros, TypedKey helpers & WIT protocol
+└── crates/                           # All workspace crates with zero-exception hard layering boundaries
+    ├── app-chromaturm/               # Thin binary composition root (`chromaturm`) + single canonical E2E test
+    ├── core-sim/                     # Thin Core: tick loop, typed bus, entity/voxel tables, Wasmtime host
+    ├── core-shell/                   # Thin Wrapper: RenderDelta consumer, renderer, UI controller (zero slice-* deps)
+    ├── lib-slice-sdk/                # Ergonomic Rust macros, TypedKey helpers & WIT protocol
     │   └── wit/
     │       └── core-protocol.wit     # Single source of truth for Core types & bus
+    ├── lib-render-desc/              # Pure shared visual descriptors (MaterialPalette, VoxelPrefab, WeatherVisualState)
+    ├── lib-crypto/                   # Pure zero-dependency FIPS 180-4 SHA-256 shared by core-sim & core-shell
     ├── slice-movement/               # Uniform slice (built to wasm32-wasip3)
     ├── slice-needs/                  # Uniform slice (built to wasm32-wasip3)
     ├── slice-voxel-build/            # Uniform slice (built to wasm32-wasip3)
-    └── slice-faulty-vending/         # Uniform slice (built to wasm32-wasip3)
+    ├── slice-faulty-vending/         # Uniform slice (built to wasm32-wasip3)
+    └── slice-acid-rain/              # Uniform slice (built to wasm32-wasip3)
 
 # Runtime Distribution (Win / Linux / Mac)
 chromaturm-app/
@@ -257,9 +261,9 @@ We will build the smallest possible runnable executable first, then benchmark re
 ### Step 1: The Contract & Headless Thin Core
 * **Goal:** A compiling, headless Rust simulation that loads and ticks `wasm32-wasip3` slices.
 * **Deliverables:**
-  * Draft `crates/package-slice-sdk/wit/core-protocol.wit` (Core events, commands, `EntityId`, `VoxelPos`, `Transform`, `TypedKey`, Core Primitive Floor).
-  * Implement `crates/package-core`: fixed-timestep tick loop, entity registry, chunked `32×32×32` voxel grid, tick-batched event bus, Wasmtime 46+ WASI 0.3 host with capability broker, and `slices_lock.toml` persistence.
-  * Implement `crates/package-slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
+  * Draft `crates/lib-slice-sdk/wit/core-protocol.wit` (Core events, commands, `EntityId`, `VoxelPos`, `Transform`, `TypedKey`, Core Primitive Floor).
+  * Implement `crates/core-sim`: fixed-timestep tick loop, entity registry, chunked `32×32×32` voxel grid, tick-batched event bus, Wasmtime 46+ WASI 0.3 host with capability broker, and `slices_lock.toml` persistence.
+  * Implement `crates/lib-slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
   * Verify with a headless CLI test that loads two dummy `.wasm` slices and exchanges typed events across ticks.
 
 ### Step 2: The Thin Wrapper (`wgpu` + `winit` + `egui` — Cohesive Voxel v1)

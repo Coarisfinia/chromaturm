@@ -7,6 +7,7 @@ description = "Uniform vertical slice for tactile voxel construction and modular
 
 [dependencies]
 chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
 
 [lints]
 workspace = true

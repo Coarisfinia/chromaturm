@@ -1,0 +1,14 @@
+[package]
+name = "chromaturm-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Decoupled Thin Wrapper shell consuming RenderDelta streams and lib-render-desc descriptors (zero slice-* dependencies)"
+
+[dependencies]
+chromaturm-core.workspace = true
+lib-crypto.workspace = true
+lib-render-desc.workspace = true
+
+[lints]
+workspace = true

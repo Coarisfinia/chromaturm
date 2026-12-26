@@ -1,9 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/package-slice-sdk",
-    "crates/package-core",
-    "crates/package-shell",
+    "crates/lib-crypto",
+    "crates/lib-render-desc",
+    "crates/lib-slice-sdk",
+    "crates/core-sim",
+    "crates/core-shell",
+    "crates/app-chromaturm",
     "crates/slice-voxel-build",
     "crates/slice-movement",
     "crates/slice-needs",
@@ -17,8 +20,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-chromaturm-slice-sdk = { path = "crates/package-slice-sdk" }
-chromaturm-core = { path = "crates/package-core" }
+lib-crypto = { path = "crates/lib-crypto" }
+lib-render-desc = { path = "crates/lib-render-desc" }
+chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
+chromaturm-core = { path = "crates/core-sim" }
+chromaturm-shell = { path = "crates/core-shell" }
 slice-voxel-build = { path = "crates/slice-voxel-build" }
 slice-movement = { path = "crates/slice-movement" }
 slice-needs = { path = "crates/slice-needs" }
