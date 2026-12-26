@@ -51,25 +51,26 @@
 
 To avoid untyped blackboards (`HashMap<String, Vec<u8>>` or `serde_json::Value`) while keeping slices completely modular and hackable, state and messaging are split into four strictly typed tiers:
 
-### Tier 1: Core Schema (WIT-Defined)
-The `core` crate defines its foundational types in **WIT (WebAssembly Interface Types)**, which compiles down to 100% strongly typed Rust structs and enums.
-* **Core Tables:** Owned by the Core (e.g., `EntityId`, `VoxelPos`, `Transform`, `RenderMeshId`).
+### Tier 1: Core Schema & Read-Only World Queries (WIT-Defined)
+The `lib-slice-sdk` crate defines foundational types in **WIT (WebAssembly Interface Types)**, compiling down to 100% strongly typed Rust structs and enums:
+* **Core Tables (Domain-Agnostic):** Owned by `core-sim` (`EntityId`, `VoxelPos`, `Transform`, `RenderMeshId`, typed element tags, atomic resource reservations, and prioritized expression slots with `(priority, ttl_ticks, source_slice)`). Gameplay-specific stats like needs belong to `slice-needs` (Tier 2/3) rather than duplicating state in Core.
+* **Read-Only `world-query` Host Interface:** Slices query authoritative Core state directly (`get_voxel`, `column_top_y`, `entity_transform`, `entity_has_tag`, `entities_with_tag`, `entities_in_radius`) plus host-accelerated spatial/pathfinding services (`find_path`) and atomic exclusive resource leases (`try_reserve(target, claimant, ttl_ticks) -> bool`). Slices never shadow Core's voxel grid or use substring hacks on element IDs, so mid-game hot-mounted slices immediately see the live world.
 * **Core Events & Commands:** Strict Rust `enum`s (WIT `variant`s). No stringly-typed event names.
 
 ### Tier 2: Slice-Owned Internal State
-Each slice owns its own strongly typed Rust data structures internally (e.g., `slice_needs` owns `HashMap<EntityId, NeedsProfile>`).
+Each slice owns its own strongly typed Rust data structures internally (e.g., `slice-needs` is the sole owner of `HashMap<EntityId, NeedsProfile>`).
 * The Core never needs to know the internal schema of a slice.
-* Slices implement `save() -> Snapshot` and `load(Snapshot)` using strictly typed, versioned structs (e.g., via `postcard` or `bincode` with schema version headers).
+* Slices implement `save() -> Snapshot` and `load(Snapshot)` using strictly typed, versioned structs (`serde` + `postcard` with explicit versioned enum envelopes once online), preserving full slice state (queues, targets, expressions) losslessly across reloads.
 
-### Tier 3: Strictly Typed KV-Store (For Shared Persistence & Queries)
-Where a centralized KV-store is useful (such as unified save files, undo/redo history, or cross-slice read-only state), it is exposed via **Typed Keys** rather than raw strings:
+### Tier 3: Strictly Typed, Namespace-Isolated KV-Store
+Where a centralized KV-store is useful (unified save files, cross-slice read-only state), it is exposed via **Typed Keys** with **per-namespace write isolation** and **double-buffered per-tick reads**:
 
 ```rust
 // A key carries its exact Value type at compile time
 pub struct TypedKey<V> {
     pub namespace: &'static str,
     pub id: u64,
-    pub schema_hash: u64, // Compile-time hash of V's layout
+    pub schema_hash: u64, // Compile-time layout hash of V (via #[derive(SchemaTyped)])
     _marker: PhantomData<V>,
 }
 
@@ -79,29 +80,27 @@ pub trait TypedStore {
     fn set<V: SchemaTyped>(&mut self, key: TypedKey<V>, value: V);
 }
 ```
-At runtime across the WASM boundary, the `schema_hash` guarantees that even if two slices accidentally pick the same ID, the core rejects any type mismatch immediately instead of silently corrupting data.
+* **Write Isolation:** Slice `X` may only write or delete keys in namespace `X`; writes to foreign namespaces return `StoreError::PermissionDenied`. Reads see a consistent snapshot of the tick so load order never causes split-brain reads.
+* **Schema Evolution & Migrations:** At runtime, `schema_hash` rejects accidental type mismatches. Namespace owners also have an explicit migration path (reading/removing old-version entries or storing versioned enum payloads) so upgrading a struct in v2 never bricks existing saves.
 
-### Tier 4: Slice-to-Slice Typed Contracts
-If `slice_acid_rain` wants to react to events from `slice_cyberware` (e.g., `ImplantShortCircuited`), it does **not** listen to an untyped string topic. Instead:
-1. `slice_cyberware` publishes a tiny, dependency-free **`cyberware-api.wit`** containing its public event/data types.
-2. `slice_acid_rain` imports `cyberware-api.wit` at compile time.
-3. The Central Event Bus routes `cyberware::Event` batches directly to any slice that declared a typed subscription to that interface.
+### Tier 4: Slice-to-Slice Typed Event & Command Contracts (Pub/Sub Envelopes)
+Rather than hard static WIT imports (which break optional/hot-swappable slices when a peer isn't mounted), cross-slice communication uses **typed pub/sub envelopes** backed by shared `lib-*` contract types:
+1. A slice publishes a typed contract event (`ContractEventEnvelope` carrying `(interface_id, schema_hash, payload)`) or accepts a typed slice command (`CoreCommand::DispatchContract(ContractCommandEnvelope)` — e.g., `DesignateBuild`, `SetMoveTarget`).
+2. Other slices (or Shell UI) optionally subscribe to or dispatch that exact `(interface_id, schema_hash)` contract without coupling to each other at link time.
+3. The Central Event Bus verifies `schema_hash` at registration, enqueue, and delivery, cleanly rejecting mismatches.
 
 ---
 
-## 4. The Central Event Bus & Tick Batching
+## 4. The Central Event Bus & Bounded Intra-Tick Sub-Passes
 
-To keep the WASM boundary fast without chatty FFI overhead, the event bus uses **Tick Batching**:
+To keep the WASM boundary fast without chatty FFI overhead while keeping causal chains crisp at 20–30 Hz:
 
-1. **Collect:** Core gathers all typed events emitted during Tick $N$.
-2. **Route & Batch:** Core filters events by each slice's typed subscriptions and passes a single contiguous buffer per tick:
-   ```rust
-   fn on_tick(&mut self, tick: u64, events: &[CoreEvent]) -> Vec<CoreCommand>;
-   ```
-3. **Process:** Each slice processes its entire batch internally at near-native speed and returns a batch of typed `CoreCommand`s and new events.
-4. **Apply Deterministically:** Core applies commands in deterministic load order and queues new events for Tick $N+1$.
+1. **Tick-Start Snapshot & Stage Swap:** Apply any queued tick-barrier slice mounts/unmounts atomically, freeze `TypedStore` reads for the tick, and deliver `TickStarted` plus any cross-tick events.
+2. **Phase 1 — Commands & Reservations:** Active slices process the tick batch (`on_tick`) and emit typed `CoreCommand`s, atomic `try_reserve` leases, and Tier 4 `DispatchContract` commands. Core applies them in deterministic load order.
+3. **Phase 2 — Bounded Intra-Tick Reactions (depth ≤ 3):** Newly emitted reactive events (e.g., `ItemDispensed` → `FaultyVending` → `NeedChanged` → `NeedsSlice`) route through subscribed slices within the same tick up to a fixed safety depth cap (remaining overflow queues cleanly for Tick $N+1$).
+4. **Phase 3 — Presentation & `RenderDelta`:** Resolve prioritized `(priority, ttl_ticks)` expressions, emit a single typed `RenderDelta` carrying COW dirty chunk snapshots (`Option<Arc<VoxelChunk>>`), and commit staged `TypedStore` writes.
 
-**Result:** Instead of 10,000 boundary crossings per tick, you pay for **1 crossing per active slice per tick**.
+**Result:** Multi-hop gameplay chains (`DispenseItem → Malfunction → Mood Drop → Annoyed Face`) resolve in **1 tick** with zero reservation races and deterministic ordering.
 
 ---
 
