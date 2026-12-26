@@ -158,13 +158,14 @@ Because Rust lacks a stable native ABI, shipping `.dll`/`.so`/`.dylib` plugins f
 
 Because every slice is a sandboxed WASI 0.3 component, the Thin Core acts as a strict **Capability Broker**—enforcing permissions at the host boundary with zero trust in guest binaries.
 
-### A. WASI 0.3 Capability Model
-Each slice declares its requested capabilities in `manifest.toml`. Wasmtime constructs a scoped `WasiCtx` per slice granting only approved capabilities:
+### A. WASI 0.3 Capability Model & Resource Guardrails
+Each slice declares its requested capabilities in `manifest.toml`. Wasmtime constructs a scoped `WasiCtx` (backed by real `cap-std` / `preopened_dir` descriptors) per slice granting only approved capabilities:
 * **`fs:isolated` (Implicit / Auto-granted):** Every slice receives its own sandboxed directory for local config/cache. No user prompt required.
 * **`network:domains([...])`:** Host-side allowlist permitting outbound connections only to specific domains/ports.
 * **`network:full`:** Unrestricted outbound sockets.
 * **`fs:read(path)` / `fs:write(path)`:** Explicit host directory access (e.g., exporting screenshots or reading custom audio).
 * **`host:privileged_events`:** Access to sensitive lifecycle hooks (e.g., raw input streams, save-file inspection, or cross-slice telemetry).
+* **CPU & Memory Isolation (Implicit / Always Enforced):** Every slice runs under per-tick **Wasmtime fuel / epoch interruption budgets** (trapping and auto-disabling runaway infinite loops without stalling the sim loop) and a **linear memory cap** via `ResourceLimiter` (e.g., 64 MB default per slice) so a buggy or hostile slice cannot freeze or OOM the host.
 
 ### B. Live Detection & Risk-Tiered Confirmation UI
 A background file watcher (`notify`) monitors `/slices` even mid-game. When new, modified, or removed slices are detected, the UI displays a **Slice Changes Modal** showing all permissions and diffs. To prevent "muscle-memory OK" security leaks, toggles follow **Risk-Tiered Defaults**:
