@@ -117,6 +117,10 @@ impl fmt::Display for WindowRunError {
 
 impl Error for WindowRunError {}
 
+/// Upper bound on consecutive recoverable swapchain acquire retries so an
+/// unattended `--windowed --auto-close-frames` run can never livelock.
+const MAX_CONSECUTIVE_SURFACE_RETRIES: u32 = 16;
+
 struct ActiveWindowState {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -130,6 +134,7 @@ struct WindowedApp<'a> {
     target_frames: Option<u32>,
     state: Option<ActiveWindowState>,
     frames_rendered: u32,
+    consecutive_surface_retries: u32,
     last_stats: FrameStats,
     adapter_summary: String,
     screenshot_bytes: Option<usize>,
@@ -188,7 +193,17 @@ impl<'a> WindowedApp<'a> {
             .iter()
             .copied()
             .find(wgpu::TextureFormat::is_srgb)
-            .unwrap_or(caps.formats[0]);
+            .or_else(|| caps.formats.first().copied())
+            .ok_or_else(|| {
+                WindowRunError::SurfaceCreation(
+                    "wgpu surface reported zero supported texture formats".to_string(),
+                )
+            })?;
+        let alpha_mode = caps.alpha_modes.first().copied().ok_or_else(|| {
+            WindowRunError::SurfaceCreation(
+                "wgpu surface reported zero supported alpha modes".to_string(),
+            )
+        })?;
 
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -197,7 +212,7 @@ impl<'a> WindowedApp<'a> {
             height,
             present_mode: wgpu::PresentMode::AutoVsync,
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode,
             view_formats: Vec::new(),
         };
         surface.configure(&device, &surface_config);
@@ -238,15 +253,34 @@ impl<'a> WindowedApp<'a> {
         };
 
         let output = match state.surface.get_current_texture() {
-            Ok(tex) => tex,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+            Ok(tex) => {
+                self.consecutive_surface_retries = 0;
+                tex
+            }
+            Err(err @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated)) => {
+                self.consecutive_surface_retries += 1;
+                if self.consecutive_surface_retries > MAX_CONSECUTIVE_SURFACE_RETRIES {
+                    self.fatal_error = Some(WindowRunError::SurfaceCreation(format!(
+                        "exceeded {MAX_CONSECUTIVE_SURFACE_RETRIES} consecutive surface retries: {err}"
+                    )));
+                    event_loop.exit();
+                    return;
+                }
                 state
                     .surface
                     .configure(state.backend.device(), &state.surface_config);
                 state.window.request_redraw();
                 return;
             }
-            Err(wgpu::SurfaceError::Timeout) => {
+            Err(err @ wgpu::SurfaceError::Timeout) => {
+                self.consecutive_surface_retries += 1;
+                if self.consecutive_surface_retries > MAX_CONSECUTIVE_SURFACE_RETRIES {
+                    self.fatal_error = Some(WindowRunError::SurfaceCreation(format!(
+                        "exceeded {MAX_CONSECUTIVE_SURFACE_RETRIES} consecutive surface timeouts: {err}"
+                    )));
+                    event_loop.exit();
+                    return;
+                }
                 state.window.request_redraw();
                 return;
             }
@@ -367,6 +401,7 @@ pub fn run_windowed_wgpu(
         target_frames,
         state: None,
         frames_rendered: 0,
+        consecutive_surface_retries: 0,
         last_stats: FrameStats::default(),
         adapter_summary: String::new(),
         screenshot_bytes: None,

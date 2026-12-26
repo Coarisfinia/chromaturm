@@ -156,12 +156,7 @@ fn vs_voxel(in: VoxelVertexIn) -> VoxelVertexOut {
     return out;
 }
 
-@fragment
-fn fs_voxel(in: VoxelVertexOut) -> @location(0) vec4<f32> {
-    if (in.world_pos.y > frame.viewport_cutaway.z) {
-        discard;
-    }
-
+fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
     let mat_count = max(frame.light_meta.y, 1u);
     let slot = min(in.material_slot, mat_count - 1u);
     let def = materials[slot];
@@ -329,4 +324,17 @@ fn fs_voxel(in: VoxelVertexOut) -> @location(0) vec4<f32> {
     color = color + rim_col * (fresnel * spec_strength * (0.35 + 0.45 * storm_intensity) * ao);
 
     return vec4<f32>(color + emissive, 1.0);
+}
+
+@fragment
+fn fs_voxel(in: VoxelVertexOut) -> @location(0) vec4<f32> {
+    if (in.world_pos.y > frame.viewport_cutaway.z) {
+        discard;
+    }
+    return shade_voxel_fragment(in);
+}
+
+@fragment
+fn fs_voxel_dynamic(in: VoxelVertexOut) -> @location(0) vec4<f32> {
+    return shade_voxel_fragment(in);
 }

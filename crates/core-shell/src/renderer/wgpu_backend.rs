@@ -133,6 +133,7 @@ pub struct WgpuBackend {
     linear_sampler: wgpu::Sampler,
     backdrop_pipeline: wgpu::RenderPipeline,
     voxel_pipeline: wgpu::RenderPipeline,
+    dynamic_voxel_pipeline: wgpu::RenderPipeline,
     bloom_downsample_pipeline: wgpu::RenderPipeline,
     bloom_blur_pipeline: wgpu::RenderPipeline,
     composite_offscreen_pipeline: wgpu::RenderPipeline,
@@ -400,49 +401,55 @@ impl WgpuBackend {
             },
         ];
 
-        let voxel_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("voxel-pipeline"),
-            layout: Some(&scene_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &voxel_shader,
-                entry_point: Some("vs_voxel"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: VOXEL_VERTEX_STRIDE_BYTES,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &VOXEL_ATTRS,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &voxel_shader,
-                entry_point: Some("fs_voxel"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let create_voxel_pipeline = |label: &str, fs_entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&scene_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &voxel_shader,
+                    entry_point: Some("vs_voxel"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: VOXEL_VERTEX_STRIDE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &VOXEL_ATTRS,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &voxel_shader,
+                    entry_point: Some(fs_entry),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+
+        let voxel_pipeline = create_voxel_pipeline("voxel-pipeline", "fs_voxel");
+        let dynamic_voxel_pipeline =
+            create_voxel_pipeline("dynamic-voxel-pipeline", "fs_voxel_dynamic");
 
         let bloom_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -532,6 +539,7 @@ impl WgpuBackend {
             linear_sampler,
             backdrop_pipeline,
             voxel_pipeline,
+            dynamic_voxel_pipeline,
             bloom_downsample_pipeline,
             bloom_blur_pipeline,
             composite_offscreen_pipeline,
@@ -963,6 +971,10 @@ impl WgpuBackend {
             if dynamic_index_count > 0
                 && let Some(dyn_gpu) = &self.dynamic_gpu
             {
+                // Dynamic entities are filtered by base height in `build_dynamic_voxel_mesh`
+                // and must not be sliced mid-body by the chunk cutaway fragment plane.
+                pass.set_pipeline(&self.dynamic_voxel_pipeline);
+                pass.set_bind_group(0, &self.scene_bg, &[]);
                 pass.set_vertex_buffer(0, dyn_gpu.vertex_buffer.slice(..));
                 pass.set_index_buffer(dyn_gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..dynamic_index_count, 0, 0..1);
@@ -1694,5 +1706,77 @@ mod tests {
         });
         assert_eq!(resized_stats.width, 128);
         assert_eq!(resized_stats.height, 72);
+    }
+
+    #[test]
+    fn dynamic_voxel_mesh_is_not_clipped_above_chunk_cutaway_plane() {
+        use super::super::entities::{DynamicVoxelMesh, push_voxel_box};
+
+        let mut palette = MaterialPalette::new();
+        palette.register(
+            9,
+            MaterialDef {
+                albedo: [1.0, 0.08, 0.06],
+                emissive_rgb: [1.0, 0.08, 0.06],
+                emissive_strength: 3.5,
+                roughness: 0.2,
+                specular: 0.5,
+                shininess: 32.0,
+                pattern: SurfacePattern::SparkCore,
+                neon_white_mix: 0.0,
+            },
+        );
+
+        let mut backend = match WgpuBackend::with_palette(128, 96, palette) {
+            Ok(b) => b,
+            Err(WgpuInitError::NoAdapterFound) => return,
+            Err(err) => panic!("unexpected wgpu device init error: {err}"),
+        };
+
+        // Camera aimed straight at y = 3.5 — strictly above `cutaway_y = 1` (limit 2.0001).
+        let camera = Camera {
+            position: Vec3f::new(0.0, 3.5, 4.0),
+            target: Vec3f::new(0.0, 3.5, 0.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 45.0,
+            near: 0.2,
+            far: 50.0,
+        };
+
+        // Baseline frame without dynamic mesh (just dark cyberpunk backdrop).
+        backend.render_frame(&RenderFrameInput {
+            camera: &camera,
+            lights: &[],
+            cutaway_y: 1,
+            dynamic_mesh: None,
+            weather: None,
+        });
+        let center_without = backend.framebuffer().unwrap().get_pixel(64, 48);
+
+        // Dynamic entity box at y = 3.0..4.0 (e.g., pawn alert pip / tall kiosk top above cutaway_y=1).
+        let mut dynamic = DynamicVoxelMesh {
+            entity_count: 1,
+            ..DynamicVoxelMesh::default()
+        };
+        push_voxel_box(
+            &mut dynamic,
+            Vec3f::new(-0.5, 3.0, -0.5),
+            Vec3f::new(0.5, 4.0, 0.5),
+            9,
+        );
+
+        backend.render_frame(&RenderFrameInput {
+            camera: &camera,
+            lights: &[],
+            cutaway_y: 1,
+            dynamic_mesh: Some(&dynamic),
+            weather: None,
+        });
+        let center_with = backend.framebuffer().unwrap().get_pixel(64, 48);
+
+        assert!(
+            center_with[0] > 180 && center_with[0] > center_without[0].saturating_add(100),
+            "dynamic mesh above cutaway_y=1 must not be clipped by chunk cutaway discard (without={center_without:?}, with={center_with:?})"
+        );
     }
 }
