@@ -23,3 +23,8 @@
 - **Zero rendering/GPU/windowing dependencies in `package-core`:** Keep the Thin Core completely headless and deterministic.
 - **One way for all:** Every gameplay feature is a uniform slice under `crates/slice-*` with its own `manifest.toml`.
 - **Simple voxel shapes only for agent-authored geometry:** Agents must **not** model anything more complicated than simple voxel shapes (blocky primitives / voxel assemblies). Any geometry or asset more complex than simple voxel shapes (e.g., stylized rigged colonists, beveled `.glb` furniture/props, detailed decals, VFX meshes) must be recorded as a TODO item in [docs/asset-todos.md](docs/asset-todos.md) rather than hand-modeled in code.
+
+## Testing Strategy
+
+- **Headless simulation tests by default:** Test core systems, event bus routing, slices, fallbacks, persistence, and balance deterministically and headlessly via `cargo test --workspace` against `chromaturm-core`.
+- **Exactly one E2E click-through user flow (no more):** Maintain **one single** end-to-end test (`crates/package-shell/tests/e2e_user_journey.rs`) that exercises the full player click-through journey from start to finish (launch → Slice Changes Modal confirmation → interactive build/dispense/weather/cutaway clicks → rendered output → clean exit). Do **not** add additional E2E test suites; extend or keep that single canonical user journey up to date as major user-facing milestones land.
