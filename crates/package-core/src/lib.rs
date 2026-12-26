@@ -6,33 +6,50 @@
 pub mod bus;
 pub mod entity;
 pub mod fallback;
+pub mod hot_reload;
 pub mod permissions;
 pub mod render_delta;
 pub mod simulation;
+pub mod slice_loader;
 pub mod typed_store;
 pub mod voxel;
 pub mod wasm_host;
 
 pub use chromaturm_slice_sdk as sdk;
 pub use chromaturm_slice_sdk::{
-    ChunkCoord, CodecError, CoreCommand, CoreEvent, CorePrimitive, DispenseItemCmd,
-    ElementRegistration, EntityId, EntityMovedEvent, EntitySpawnedEvent, EventTopic,
-    ExpressionChangedEvent, ExpressionId, FallbackChain, FallbackChainBuilder, FallbackEntry,
-    ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd, NeedChangedEvent, NeedKind, Quat,
-    RawTypedStore, RenderMeshId, SchemaTyped, SetVoxelCmd, Slice, SliceError, Snapshot,
-    SparkEffectEvent, SpawnEntityCmd, StoreError, TickOutput, Transform, TypedKey, TypedKeyHeader,
-    TypedStore, Vec3, VoxelChangedEvent, VoxelMaterialId, VoxelPos,
+    ChunkCoord, CodecError, ContractError, ContractEventEnvelope, ContractTopic, CoreCommand,
+    CoreEvent, CorePrimitive, DispenseItemCmd, ElementRegistration, EntityId, EntityMovedEvent,
+    EntitySpawnedEvent, EventTopic, ExpressionChangedEvent, ExpressionId, FallbackChain,
+    FallbackChainBuilder, FallbackEntry, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd,
+    NeedChangedEvent, NeedKind, Quat, RawTypedStore, RenderMeshId, SchemaTyped, SetVoxelCmd,
+    Slice, SliceContractEvent, SliceError, Snapshot, SparkEffectEvent, SpawnEntityCmd, StoreError,
+    TickOutput, Transform, TypedKey, TypedKeyHeader, TypedStore, Vec3, VoxelChangedEvent,
+    VoxelMaterialId, VoxelPos, decode_contract_events,
 };
 
 pub use bus::{CommandBatch, EventBus};
 pub use entity::{EntityRecord, EntityRegistry};
 pub use fallback::{EntityTombstone, FallbackRegistry, RemovalWarning, ResolvedElement};
+pub use hot_reload::{
+    AppliedSwapReport, HotReloadError, SliceStageQueue, StagedSliceOp, StagedSliceSwap,
+    prepare_discovered_slice_op, validate_slice_for_staging,
+};
 pub use permissions::{
-    Capability, LockedSliceEntry, PermissionDiff, RiskAssessment, SliceChangeKind, SliceManifest,
-    SlicesLock, ToggleDefault, assess_slice_change,
+    Capability, LockedSliceEntry, ManifestElement, PermissionDiff, RiskAssessment, SliceChangeKind,
+    SliceManifest, SlicesLock, ToggleDefault, assess_removed_slice, assess_slice_change,
+    is_valid_slice_id,
 };
 pub use render_delta::{ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta};
 pub use simulation::{Simulation, SimulationConfig};
+pub use slice_loader::{
+    DiscoveredSlice, Sha256, SliceChangeAssessment, SliceKind, SliceLoadError, SliceScanDiff,
+    diff_slices_against_lock, discover_slices, load_slices_lock, save_slices_lock,
+    scan_and_diff_slices, sha256_bytes, sha256_file, sha256_hex,
+};
 pub use typed_store::InMemoryTypedStore;
 pub use voxel::{CHUNK_SIZE, CHUNK_VOLUME, VoxelChunk, VoxelGrid};
-pub use wasm_host::{WasiCapabilityScope, WasmHostPlaceholder};
+pub use wasm_host::{
+    CapabilityDeniedError, CompiledSliceArtifact, HostError, InProcessSliceHost, SliceRuntimeHost,
+    WASM_MAGIC, WasiCapabilityScope, WasmHostPlaceholder, WasmtimeHostScaffold,
+    validate_wasm_header,
+};

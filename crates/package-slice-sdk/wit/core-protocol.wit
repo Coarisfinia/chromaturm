@@ -144,6 +144,20 @@ interface bus {
         spark-effect,
         expression-changed,
         slice-lifecycle,
+        contract,
+    }
+
+    /// Compile-time typed subscription descriptor for Tier 4 slice-to-slice contracts.
+    record contract-topic {
+        interface-id: string,
+        schema-hash: u64,
+    }
+
+    /// Wire envelope carrying a Tier 4 strongly typed cross-slice event batch entry.
+    record contract-event-envelope {
+        interface-id: string,
+        schema-hash: u64,
+        payload: list<u8>,
     }
 
     record entity-spawned-event {
@@ -202,6 +216,7 @@ interface bus {
         expression-changed(expression-changed-event),
         slice-mounted(string),
         slice-unmounted(string),
+        contract(contract-event-envelope),
     }
 
     record spawn-entity-cmd {
@@ -274,10 +289,17 @@ interface typed-store {
 /// Slice lifecycle hooks invoked at atomic tick barriers.
 interface slice-lifecycle {
     use types.{snapshot};
-    use bus.{event-topic};
+    use bus.{contract-topic, event-topic};
+
+    /// Declared Tier 1 and Tier 4 subscriptions returned on mount.
+    record subscription-manifest {
+        core-topics: list<event-topic>,
+        published-contracts: list<contract-topic>,
+        contract-subscriptions: list<contract-topic>,
+    }
 
     /// Called once when mounted at a tick barrier. Returns the slice's typed event subscriptions.
-    on-load: func(slice-id: string) -> result<list<event-topic>, string>;
+    on-load: func(slice-id: string) -> result<subscription-manifest, string>;
 
     /// Called before unmounting at a tick barrier.
     on-unload: func();

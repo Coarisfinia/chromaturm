@@ -3,6 +3,7 @@
 use core::fmt;
 
 use crate::bus::{CoreEvent, EventTopic, TickOutput};
+use crate::contract::ContractTopic;
 use crate::fallback::ElementRegistration;
 use crate::typed_key::RawTypedStore;
 use crate::types::Snapshot;
@@ -37,6 +38,22 @@ pub trait Slice: Send + fmt::Debug {
     /// Typed event topics this slice subscribes to.
     /// The Thin Core filters each tick's events to only these topics before invoking `on_tick`.
     fn subscriptions(&self) -> &[EventTopic];
+
+    /// Tier 4 slice-to-slice typed contract interfaces published by this slice.
+    ///
+    /// Declaring published contracts lets the Thin Core register and enforce each
+    /// interface's canonical `schema_hash` at mount time.
+    fn published_contracts(&self) -> &[ContractTopic] {
+        &[]
+    }
+
+    /// Tier 4 slice-to-slice typed contract interfaces this slice subscribes to.
+    ///
+    /// The Thin Core routes matching `CoreEvent::Contract` envelopes only when both
+    /// `interface_id` and `schema_hash` match exactly.
+    fn contract_subscriptions(&self) -> &[ContractTopic] {
+        &[]
+    }
 
     /// Content elements and fallback chains declared by this slice.
     fn registered_elements(&self) -> Vec<ElementRegistration> {
