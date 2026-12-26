@@ -699,6 +699,9 @@ impl Simulation {
             }
             old.on_unload();
             self.active_scopes.remove(&slice_id);
+            for entity in self.entities.iter_mut() {
+                entity.expression_slots.remove(&slice_id);
+            }
         }
 
         self.fallbacks.register_slice(&slice_id, elements.clone());

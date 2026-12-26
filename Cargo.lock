@@ -72,6 +72,7 @@ dependencies = [
 name = "slice-needs"
 version = "0.1.0"
 dependencies = [
+ "chromaturm-core",
  "chromaturm-slice-sdk",
 ]
 

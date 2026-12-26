@@ -345,7 +345,7 @@ impl Slice for HotSwappableCyberSlice {
         &mut self,
         _tick: u64,
         _events: &[CoreEvent],
-        _query: &dyn WorldQuery,
+        query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         self.ticks_seen += 1;
@@ -353,7 +353,17 @@ impl Slice for HotSwappableCyberSlice {
         let ticks_key = TypedKey::<u32>::new("slice_chrome_clinic", 2);
         store.set(version_key, &u32::from(self.version)).unwrap();
         store.set(ticks_key, &self.ticks_seen).unwrap();
-        TickOutput::new()
+        let mut out = TickOutput::new();
+        for entity in query.entities_with_tag("medical_seat") {
+            out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
+                entity,
+                ExpressionId::Happy,
+                EXPRESSION_PRIORITY_ACUTE,
+                0,
+                self.id(),
+            )));
+        }
+        out
     }
 
     fn save(&self) -> Result<Snapshot, SliceError> {
@@ -778,15 +788,19 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
             .unwrap(),
         Some(1)
     );
+    assert_eq!(
+        sim.entities().iter().next().unwrap().expression,
+        ExpressionId::Happy
+    );
 
     // 4. Hot-reload same slice ID from Wasm -> DataOnly: unmounts executable slice, drops scope,
-    // stops ticking, and keeps matching element live (or tombstones dropped ones).
+    // clears persistent expression slots, stops ticking, and keeps matching element live.
     queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
         slice_id: "slice-chrome-clinic".into(),
         sha256: "data-v2".into(),
         elements: vec![data_elem],
     }]);
-    sim.sim_tick();
+    let data_only_delta = sim.sim_tick();
     assert!(sim.active_slice_ids().is_empty());
     assert_eq!(
         sim.active_data_only_slice_ids(),
@@ -803,4 +817,12 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
     let chair = sim.entities().iter().next().unwrap();
     assert_eq!(chair.active_element_id, "slice_chrome_clinic:ripper_chair");
     assert!(chair.tombstone.is_none());
+    assert!(chair.expression_slots.is_empty());
+    assert_eq!(chair.expression, ExpressionId::Neutral);
+    assert!(
+        data_only_delta
+            .expression_updates
+            .iter()
+            .any(|u| { u.entity == chair.id && u.expression == ExpressionId::Neutral })
+    );
 }

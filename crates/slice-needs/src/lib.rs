@@ -121,6 +121,9 @@ pub struct NeedsSlice {
     profiles: BTreeMap<EntityId, NeedsProfile>,
     hunger_decay_per_tick: f32,
     sleep_decay_per_tick: f32,
+    /// Set on `load()` / `SliceMounted` so restored baseline expressions are re-pushed
+    /// to Core's expression stack after an unmount/remount or save reload.
+    expression_resync_pending: bool,
 }
 
 impl Default for NeedsSlice {
@@ -135,6 +138,7 @@ impl NeedsSlice {
             profiles: BTreeMap::new(),
             hunger_decay_per_tick,
             sleep_decay_per_tick,
+            expression_resync_pending: false,
         }
     }
 
@@ -149,7 +153,11 @@ impl Slice for NeedsSlice {
     }
 
     fn subscriptions(&self) -> &[EventTopic] {
-        &[EventTopic::TickStarted, EventTopic::EntityLifecycle]
+        &[
+            EventTopic::TickStarted,
+            EventTopic::EntityLifecycle,
+            EventTopic::SliceLifecycle,
+        ]
     }
 
     fn handled_contract_commands(&self) -> &[ContractTopic] {
@@ -192,6 +200,9 @@ impl Slice for NeedsSlice {
                 }
                 CoreEvent::EntityDespawned(id) if self.profiles.remove(id).is_some() => {
                     let _ = store.remove(entity_needs_key(*id));
+                }
+                CoreEvent::SliceMounted(mounted_id) if mounted_id == self.id() => {
+                    self.expression_resync_pending = true;
                 }
                 _ => {}
             }
@@ -264,9 +275,10 @@ impl Slice for NeedsSlice {
 
         // Project baseline expression slots (persistent low priority) & publish read-only Tier 3 state.
         let slice_id = self.id();
+        let force_resync = self.expression_resync_pending && saw_tick_started;
         for (&entity, profile) in &mut self.profiles {
             let next_expr = profile.derived_expression();
-            if next_expr != profile.last_expression {
+            if force_resync || next_expr != profile.last_expression {
                 profile.last_expression = next_expr;
                 out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
                     entity,
@@ -277,6 +289,9 @@ impl Slice for NeedsSlice {
                 )));
             }
             let _ = store.set(entity_needs_key(entity), profile);
+        }
+        if force_resync {
+            self.expression_resync_pending = false;
         }
 
         if !self.profiles.is_empty() {
@@ -331,6 +346,8 @@ impl Slice for NeedsSlice {
                 .map_err(|err| SliceError::new(format!("corrupt NeedsProfile: {err}")))?;
             self.profiles.insert(id, profile);
         }
+        // Core clears a slice's expression slots on unmount, so re-sync restored baselines next tick.
+        self.expression_resync_pending = true;
         Ok(())
     }
 }
@@ -338,8 +355,9 @@ impl Slice for NeedsSlice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chromaturm_core::{Simulation, SimulationConfig, SpawnEntityCmd};
     use chromaturm_slice_sdk::{
-        EmptyWorldQuery, StoreError, Transform, TypedKeyHeader, Vec3, VoxelMaterialId, VoxelPos,
+        StoreError, Transform, TypedKeyHeader, Vec3, VoxelMaterialId, VoxelPos,
     };
 
     #[derive(Default)]
@@ -449,18 +467,79 @@ mod tests {
         restored.load(snap).expect("load succeeds");
         assert_eq!(restored.profile(pawn), Some(&expected));
 
-        // On next tick, restored slice does NOT spuriously re-emit SetExpression(Annoyed)
-        // because `last_expression` was preserved losslessly.
-        let out = restored.on_tick(
-            1,
-            &[CoreEvent::TickStarted(1)],
-            &EmptyWorldQuery,
-            &mut store,
-        );
+        // Tick 1 after load() with live `&world`: pawn survives pruning and re-syncs its
+        // restored baseline expression (`Annoyed`) to Core's expression stack exactly once.
+        let out1 = restored.on_tick(1, &[CoreEvent::TickStarted(1)], &world, &mut store);
         assert!(
-            out.commands
+            restored.profile(pawn).is_some(),
+            "live pawn must not be pruned after snapshot load"
+        );
+        assert!(out1.commands.iter().any(|c| matches!(
+            c,
+            CoreCommand::SetExpression(SetExpressionCmd {
+                entity,
+                expression: ExpressionId::Annoyed,
+                ..
+            }) if *entity == pawn
+        )));
+
+        // Tick 2 steady state: with `last_expression` synced and no threshold crossing,
+        // restored slice does NOT spuriously re-emit SetExpression.
+        let out2 = restored.on_tick(2, &[CoreEvent::TickStarted(2)], &world, &mut store);
+        assert!(restored.profile(pawn).is_some());
+        assert!(
+            out2.commands
                 .iter()
                 .all(|c| !matches!(c, CoreCommand::SetExpression(_)))
+        );
+    }
+
+    #[test]
+    fn unmount_and_remount_resyncs_colonist_baseline_expression_in_simulation() {
+        let mut sim = Simulation::new(SimulationConfig::default());
+        sim.mount_slice(Box::new(NeedsSlice::new(0.25, 0.15)))
+            .unwrap();
+
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "core:actor_pawn".into(),
+            transform: Transform::from_xyz(1.0, 0.0, 1.0),
+            mesh: None,
+        }));
+
+        // Tick 0: spawn pawn -> NeedsSlice tracks pawn and sets persistent Happy baseline.
+        sim.sim_tick();
+        let pawn = sim.entity_ids()[0];
+        assert_eq!(
+            sim.entities().get(pawn).unwrap().expression,
+            ExpressionId::Happy
+        );
+
+        // Unmount slice-needs -> Core removes its expression slots and reverts pawn to Neutral.
+        sim.queue_unmount_slice("slice-needs");
+        let unmount_delta = sim.sim_tick();
+        assert_eq!(
+            sim.entities().get(pawn).unwrap().expression,
+            ExpressionId::Neutral
+        );
+        assert!(
+            unmount_delta
+                .expression_updates
+                .iter()
+                .any(|u| { u.entity == pawn && u.expression == ExpressionId::Neutral })
+        );
+
+        // Remount fresh slice-needs -> dormant snapshot restores profile AND re-syncs Happy baseline!
+        sim.queue_mount_slice(Box::new(NeedsSlice::new(0.25, 0.15)));
+        let remount_delta = sim.sim_tick();
+        assert_eq!(
+            sim.entities().get(pawn).unwrap().expression,
+            ExpressionId::Happy
+        );
+        assert!(
+            remount_delta
+                .expression_updates
+                .iter()
+                .any(|u| { u.entity == pawn && u.expression == ExpressionId::Happy })
         );
     }
 }
