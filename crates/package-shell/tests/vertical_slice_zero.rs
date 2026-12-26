@@ -122,30 +122,74 @@ fn vertical_slice_zero_headless_end_to_end() {
 }
 
 #[test]
-fn milestone1_rooftop_scene_renders_valid_png_via_renderer_backend() {
+fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
+    use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
     use chromaturm_shell::renderer::software::SoftwareRenderer;
-    use chromaturm_shell::renderer::{RenderFrameInput, RendererBackend};
+    use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
     use chromaturm_shell::scene::build_rooftop_demo_scene;
 
-    let scene = build_rooftop_demo_scene(16);
-    assert!(scene.sim.voxels().solid_voxel_count() > 100);
-    assert!(!scene.dirty_chunks_remeshed.is_empty());
+    // 1. Full 2-level tactical scene with all 4 slices live.
+    let full_scene = build_rooftop_demo_scene(16, CameraPreset::Tactical);
+    assert!(full_scene.sim.voxels().solid_voxel_count() > 200);
+    assert!(!full_scene.dirty_chunks_remeshed.is_empty());
+    assert_eq!(full_scene.consumer.renderable_count(), 4);
+    assert_eq!(full_scene.consumer.recent_sparks().len(), 1);
+    assert_eq!(full_scene.consumer.active_lights().len(), 1);
+    assert_eq!(
+        full_scene
+            .consumer
+            .renderable(full_scene.runner_vending)
+            .unwrap()
+            .expression,
+        ExpressionId::Annoyed
+    );
 
     let mut renderer = SoftwareRenderer::new(320, 180);
-    renderer.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
-
-    let stats = renderer.render_frame(&RenderFrameInput {
-        camera: &scene.camera,
-        lights: &scene.accent_lights,
-        cutaway_y: scene.consumer.cutaway_y(),
+    renderer.set_cutaway_y(16);
+    renderer.sync_dirty_chunks(full_scene.sim.voxels(), &full_scene.dirty_chunks_remeshed);
+    let full_dynamic = build_dynamic_voxel_mesh(
+        &full_scene.consumer,
+        full_scene.interpolation_alpha,
+        full_scene.consumer.cutaway_y(),
+    );
+    let full_stats = renderer.render_frame(&RenderFrameInput {
+        camera: &full_scene.camera,
+        lights: &full_scene.accent_lights,
+        cutaway_y: 16,
+        dynamic_mesh: Some(&full_dynamic),
     });
-    assert_eq!(stats.solid_voxels, scene.sim.voxels().solid_voxel_count());
-    assert!(stats.culled_faces > 0);
-    assert!(stats.visible_faces > 0);
-    assert!(stats.triangles_rasterized > 100);
-    assert!(stats.pixels_shaded > 5_000);
+    assert_eq!(
+        full_stats.solid_voxels,
+        full_scene.sim.voxels().solid_voxel_count()
+    );
+    assert_eq!(full_stats.dynamic_entities, 4);
+    assert_eq!(full_stats.spark_bursts, 1);
+    assert!(full_stats.culled_faces > 0);
+    assert!(full_stats.triangles_rasterized > 200);
 
-    let png = renderer.framebuffer().unwrap().encode_png();
-    assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
-    assert!(png.len() > 320 * 180 * 4);
+    let full_png = renderer.framebuffer().unwrap().encode_png();
+    assert_eq!(&full_png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    // 2. Cutaway close-up slices off upper roof/walls & upper-floor runner cleanly.
+    let cut_scene = build_rooftop_demo_scene(4, CameraPreset::Closeup);
+    renderer.set_cutaway_y(4);
+    renderer.sync_dirty_chunks(cut_scene.sim.voxels(), &cut_scene.dirty_chunks_remeshed);
+    let cut_dynamic = build_dynamic_voxel_mesh(
+        &cut_scene.consumer,
+        cut_scene.interpolation_alpha,
+        cut_scene.consumer.cutaway_y(),
+    );
+    let cut_stats = renderer.render_frame(&RenderFrameInput {
+        camera: &cut_scene.camera,
+        lights: &cut_scene.accent_lights,
+        cutaway_y: 4,
+        dynamic_mesh: Some(&cut_dynamic),
+    });
+    assert!(cut_stats.solid_voxels < full_stats.solid_voxels);
+    assert_eq!(cut_stats.dynamic_entities, 3); // Upper-floor runner hidden above y=4!
+    assert_eq!(cut_stats.spark_bursts, 1);
+
+    let cut_png = renderer.framebuffer().unwrap().encode_png();
+    assert_eq!(&cut_png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    assert_ne!(full_png, cut_png);
 }

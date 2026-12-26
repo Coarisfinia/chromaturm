@@ -65,6 +65,10 @@ impl RenderDeltaConsumer {
         self.renderables.get(&entity)
     }
 
+    pub fn renderables(&self) -> &BTreeMap<EntityId, InterpolatedRenderable> {
+        &self.renderables
+    }
+
     pub fn recent_sparks(&self) -> &[SparkEffectEvent] {
         &self.recent_sparks
     }

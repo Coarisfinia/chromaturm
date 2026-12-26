@@ -4,9 +4,9 @@
 //! 1. Parses and validates slice `manifest.toml` files and risk-tiered confirmation defaults.
 //! 2. Mounts all four uniform slices (`slice-voxel-build`, `slice-movement`,
 //!    `slice-needs`, `slice-faulty-vending`).
-//! 3. Seeds the stepped cyberpunk rooftop voxel corner via `slice-voxel-build`, ticks the
-//!    simulation, drains dirty chunks from `RenderDeltaConsumer`, and renders through
-//!    [`chromaturm_shell::renderer::RendererBackend`].
+//! 3. Seeds the 2-level cyberpunk rooftop apartment scene, ticks the simulation, drains
+//!    dirty chunks and live entity/spark deltas from `RenderDeltaConsumer`, and renders
+//!    through [`chromaturm_shell::renderer::RendererBackend`].
 //!
 //! CLI flags:
 //!   --screenshot <path>         Render the scene and write a PNG to <path>, then exit 0
@@ -14,15 +14,18 @@
 //!   --height <u32>              Render height in pixels (default: 720)
 //!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
 //!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
+//!   --camera <tactical|closeup> Camera framing preset (default: tactical)
 
 use std::env;
 use std::fs;
+use std::ops::Sub;
 use std::path::{Path, PathBuf};
 use std::process;
 
 use chromaturm_core::{SliceManifest, assess_slice_change};
+use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
-use chromaturm_shell::renderer::{RenderFrameInput, RendererBackend};
+use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
 use chromaturm_shell::scene::build_rooftop_demo_scene;
 use chromaturm_shell::ui::SliceModalRow;
 use chromaturm_shell::window::ShellWindowConfig;
@@ -31,6 +34,7 @@ use chromaturm_shell::window::ShellWindowConfig;
 struct CliOptions {
     window: ShellWindowConfig,
     cutaway_y: i32,
+    camera_preset: CameraPreset,
 }
 
 impl Default for CliOptions {
@@ -38,6 +42,7 @@ impl Default for CliOptions {
         Self {
             window: ShellWindowConfig::default(),
             cutaway_y: 16,
+            camera_preset: CameraPreset::Tactical,
         }
     }
 }
@@ -91,9 +96,15 @@ fn parse_cli_args() -> Result<CliOptions, String> {
                     .parse::<i32>()
                     .map_err(|e| format!("invalid --cutaway-y '{value}': {e}"))?;
             }
+            "--camera" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --camera <tactical|closeup>".to_string())?;
+                opts.camera_preset = CameraPreset::parse(&value)?;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>]"
+                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>]"
                 );
                 process::exit(0);
             }
@@ -112,22 +123,32 @@ fn main() {
         Err(err) => {
             eprintln!("error: {err}");
             eprintln!(
-                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>]"
+                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>]"
             );
             process::exit(2);
         }
     };
 
-    println!("=== Chromaturm Thin Wrapper (Milestone 1 Renderer) ===");
+    println!("=== Chromaturm Thin Wrapper (Milestone 2 4-Slice Renderer) ===");
 
     inspect_workspace_slice_manifests();
 
-    let scene = build_rooftop_demo_scene(opts.cutaway_y);
+    let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset);
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
     let mut backend: Box<dyn RendererBackend> =
         Box::new(SoftwareRenderer::new(opts.window.width, opts.window.height));
+    backend.set_cutaway_y(scene.consumer.cutaway_y());
     backend.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
+
+    let dynamic_mesh = build_dynamic_voxel_mesh(
+        &scene.consumer,
+        scene.interpolation_alpha,
+        scene.consumer.cutaway_y(),
+    );
+
+    let camera_dist = scene.camera.position.sub(scene.camera.target).length();
+    let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
 
     let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
     let mut last_stats = Default::default();
@@ -136,33 +157,51 @@ fn main() {
             camera: &scene.camera,
             lights: &scene.accent_lights,
             cutaway_y: scene.consumer.cutaway_y(),
+            dynamic_mesh: Some(&dynamic_mesh),
         });
     }
 
-    let runner_state = scene
+    let runner_vending_state = scene
         .consumer
-        .renderable(scene.runner)
-        .expect("runner renderable");
+        .renderable(scene.runner_vending)
+        .expect("vending runner renderable");
+    let runner_rooftop_state = scene
+        .consumer
+        .renderable(scene.runner_rooftop)
+        .expect("rooftop runner renderable");
+
     println!(
-        "Backend: {} | viewport: {}x{} | frames: {} | ticks: {}",
+        "Backend: {} | viewport: {}x{} | camera: {} ({:?}, dist={:.1}) | cutaway_y: {} | frames: {} | ticks: {}",
         backend.name(),
         last_stats.width,
         last_stats.height,
+        scene.camera_preset.as_str(),
+        visual_scale,
+        camera_dist,
+        scene.consumer.cutaway_y(),
         frame_count,
         scene.sim.tick(),
     );
     println!(
-        "Scene: solid_voxels={} | chunks={} | visible_faces={} | culled_faces={} | triangles_submitted={} | triangles_rasterized={} | active_lights={} | renderables={} | runner_face={:?} (atlas #{})",
+        "Scene: world_solid_voxels={} | visible_voxels={} | chunks={} | visible_faces={} | culled_faces={} | entities_drawn={}/{} | sparks={} | triangles_submitted={} | triangles_rasterized={} | active_lights={}",
+        scene.sim.voxels().solid_voxel_count(),
         last_stats.solid_voxels,
         last_stats.active_chunks,
         last_stats.visible_faces,
         last_stats.culled_faces,
+        last_stats.dynamic_entities,
+        scene.consumer.renderable_count(),
+        last_stats.spark_bursts,
         last_stats.triangles_submitted,
         last_stats.triangles_rasterized,
         last_stats.active_lights,
-        scene.consumer.renderable_count(),
-        runner_state.expression,
-        runner_state.expression_atlas_index,
+    );
+    println!(
+        "Runners: vending_runner={:?} (atlas #{}) | rooftop_runner={:?} (atlas #{})",
+        runner_vending_state.expression,
+        runner_vending_state.expression_atlas_index,
+        runner_rooftop_state.expression,
+        runner_rooftop_state.expression_atlas_index,
     );
 
     if let Some(ref screenshot_path) = opts.window.screenshot_path {

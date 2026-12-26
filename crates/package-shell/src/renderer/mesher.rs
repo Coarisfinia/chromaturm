@@ -157,6 +157,14 @@ const FACES: [FaceSpec; 6] = [
 /// Meshes a single chunk from `grid`, culling hidden internal faces across chunk boundaries
 /// and deriving smooth neon point lights from emissive voxels.
 pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
+    mesh_chunk_cutaway(grid, coord, i32::MAX)
+}
+
+/// Meshes a single chunk from `grid` while slicing off any voxel above `cutaway_y`.
+///
+/// Treating `y > cutaway_y` as empty guarantees sliced walls receive clean, watertight
+/// top cross-section caps instead of hollow interiors.
+pub fn mesh_chunk_cutaway(grid: &VoxelGrid, coord: ChunkCoord, cutaway_y: i32) -> ChunkMesh {
     let mut mesh = ChunkMesh {
         coord,
         ..ChunkMesh::default()
@@ -164,6 +172,14 @@ pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
 
     let Some(chunk) = grid.chunk(coord) else {
         return mesh;
+    };
+
+    let sample = |pos: VoxelPos| -> VoxelMaterialId {
+        if pos.y > cutaway_y {
+            0
+        } else {
+            grid.get(pos)
+        }
     };
 
     let base_x = coord.x * CHUNK_SIZE as i32;
@@ -174,6 +190,10 @@ pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
 
     for lz in 0..CHUNK_SIZE {
         for ly in 0..CHUNK_SIZE {
+            let wy = base_y + ly as i32;
+            if wy > cutaway_y {
+                continue;
+            }
             for lx in 0..CHUNK_SIZE {
                 let material = chunk.get(lx, ly, lz);
                 if material == 0 {
@@ -182,7 +202,6 @@ pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
                 mesh.solid_voxels += 1;
 
                 let wx = base_x + lx as i32;
-                let wy = base_y + ly as i32;
                 let wz = base_z + lz as i32;
 
                 let style = material_style(material);
@@ -195,7 +214,7 @@ pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
                     let nz = face.normal[2];
                     let neighbor = VoxelPos::new(wx + nx, wy + ny, wz + nz);
 
-                    if grid.get(neighbor) != 0 {
+                    if sample(neighbor) != 0 {
                         mesh.culled_faces += 1;
                         continue;
                     }
@@ -210,17 +229,17 @@ pub fn mesh_chunk(grid: &VoxelGrid, coord: ChunkCoord) -> ChunkMesh {
 
                     for i in 0..4 {
                         let (t1, t2) = face.ao_axes[i];
-                        let s1 = grid.get(VoxelPos::new(
+                        let s1 = sample(VoxelPos::new(
                             wx + nx + t1[0],
                             wy + ny + t1[1],
                             wz + nz + t1[2],
                         )) != 0;
-                        let s2 = grid.get(VoxelPos::new(
+                        let s2 = sample(VoxelPos::new(
                             wx + nx + t2[0],
                             wy + ny + t2[1],
                             wz + nz + t2[2],
                         )) != 0;
-                        let corner = grid.get(VoxelPos::new(
+                        let corner = sample(VoxelPos::new(
                             wx + nx + t1[0] + t2[0],
                             wy + ny + t1[1] + t2[1],
                             wz + nz + t1[2] + t2[2],
@@ -392,5 +411,22 @@ mod tests {
         let mesh = mesh_chunk(&grid, ChunkCoord::new(0, 0, 0));
         assert_eq!(mesh.emissive_lights.len(), 1);
         assert!(mesh.emissive_lights[0].intensity > 0.0);
+    }
+
+    #[test]
+    fn cutaway_mesher_hides_upper_voxels_and_caps_sliced_walls() {
+        let mut grid = VoxelGrid::new();
+        grid.set(VoxelPos::new(0, 0, 0), MAT_NEON_CONCRETE);
+        grid.set(VoxelPos::new(0, 1, 0), MAT_NEON_CONCRETE);
+        grid.set(VoxelPos::new(0, 2, 0), MAT_NEON_CONCRETE);
+
+        let full = mesh_chunk_cutaway(&grid, ChunkCoord::new(0, 0, 0), 10);
+        assert_eq!(full.solid_voxels, 3);
+        assert_eq!(full.visible_faces, 14);
+
+        let cut = mesh_chunk_cutaway(&grid, ChunkCoord::new(0, 0, 0), 1);
+        assert_eq!(cut.solid_voxels, 2);
+        // 2 stacked cubes have 10 visible faces including the newly exposed +Y top cap at y=1.
+        assert_eq!(cut.visible_faces, 10);
     }
 }

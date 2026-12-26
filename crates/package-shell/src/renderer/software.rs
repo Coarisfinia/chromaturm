@@ -18,12 +18,15 @@ use slice_voxel_build::{
 };
 
 use super::math::{Vec3f, Vec4f, aces_tonemap, linear_to_srgb_u8, smoothstep};
-use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk};
+use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_cutaway};
 use super::png::RgbaFramebuffer;
-use super::{FrameStats, PointLight, RenderFrameInput, RendererBackend, material_style};
+use super::{
+    FrameStats, MAT_NEON_RED, MAT_SPARK_WHITE, PointLight, RenderFrameInput, RendererBackend,
+    material_style,
+};
 
 const NEAR_CLIP_EPS: f32 = 1e-4;
-const MAX_ACTIVE_LIGHTS: usize = 24;
+const MAX_ACTIVE_LIGHTS: usize = 32;
 
 #[derive(Debug, Clone, Copy)]
 struct ClipVertex {
@@ -64,6 +67,7 @@ struct ScreenVertex {
 pub struct SoftwareRenderer {
     width: u32,
     height: u32,
+    cutaway_y: i32,
     chunk_meshes: BTreeMap<ChunkCoord, ChunkMesh>,
     hdr_buffer: Vec<Vec3f>,
     depth_buffer: Vec<f32>,
@@ -78,6 +82,7 @@ impl SoftwareRenderer {
         Self {
             width: w,
             height: h,
+            cutaway_y: i32::MAX,
             chunk_meshes: BTreeMap::new(),
             hdr_buffer: vec![Vec3f::ZERO; pixel_count],
             depth_buffer: vec![f32::INFINITY; pixel_count],
@@ -395,9 +400,13 @@ impl RendererBackend for SoftwareRenderer {
         self.framebuffer = RgbaFramebuffer::new(w, h);
     }
 
+    fn set_cutaway_y(&mut self, cutaway_y: i32) {
+        self.cutaway_y = cutaway_y;
+    }
+
     fn sync_dirty_chunks(&mut self, grid: &VoxelGrid, dirty_chunks: &[ChunkCoord]) {
         for &coord in dirty_chunks {
-            let mesh = mesh_chunk(grid, coord);
+            let mesh = mesh_chunk_cutaway(grid, coord, self.cutaway_y);
             if mesh.solid_voxels == 0 {
                 self.chunk_meshes.remove(&coord);
             } else {
@@ -414,14 +423,24 @@ impl RendererBackend for SoftwareRenderer {
         let vp = frame.camera.view_projection(aspect);
         let eye = frame.camera.position;
 
-        // Combine explicit scene/RenderDelta lights with chunk-derived neon emissive lights.
+        // Combine explicit scene/RenderDelta lights, dynamic entity/spark lights, and chunk neon lights.
         let mut active_lights: Vec<PointLight> = Vec::with_capacity(MAX_ACTIVE_LIGHTS);
         active_lights.extend_from_slice(frame.lights);
+
+        if let Some(dynamic) = frame.dynamic_mesh {
+            for &light in &dynamic.lights {
+                if active_lights.len() < MAX_ACTIVE_LIGHTS {
+                    active_lights.push(light);
+                }
+            }
+        }
 
         let mut stats = FrameStats {
             width: self.width,
             height: self.height,
             active_chunks: self.chunk_meshes.len(),
+            dynamic_entities: frame.dynamic_mesh.map_or(0, |d| d.entity_count),
+            spark_bursts: frame.dynamic_mesh.map_or(0, |d| d.spark_count),
             ..FrameStats::default()
         };
 
@@ -437,11 +456,11 @@ impl RendererBackend for SoftwareRenderer {
         }
         stats.active_lights = active_lights.len();
 
-        let cutaway_limit = frame.cutaway_y as f32;
+        let cutaway_limit = frame.cutaway_y as f32 + 1.0001;
         let width_f = self.width as f32;
         let height_f = self.height as f32;
 
-        // Collect triangle slices from chunk meshes so we can mutably borrow raster buffers.
+        // 1. Rasterize chunked voxel geometry.
         let chunk_keys: Vec<ChunkCoord> = self.chunk_meshes.keys().copied().collect();
         for coord in chunk_keys {
             let mesh_verts: Vec<VoxelVertex>;
@@ -457,11 +476,66 @@ impl RendererBackend for SoftwareRenderer {
                 let v1 = mesh_verts[tri[1] as usize];
                 let v2 = mesh_verts[tri[2] as usize];
 
-                // Floor cutaway culling (Architecture Section 5.C).
+                // Guard against stale meshes when frame.cutaway_y is lower than the last sync.
                 let max_y = v0.position.y.max(v1.position.y).max(v2.position.y);
-                if max_y > cutaway_limit + 1e-4 {
+                if max_y > cutaway_limit {
                     continue;
                 }
+
+                stats.triangles_submitted += 1;
+
+                let c0 = ClipVertex {
+                    clip: vp.mul_vec4(Vec4f::new(v0.position.x, v0.position.y, v0.position.z, 1.0)),
+                    world: v0.position,
+                    uv: v0.uv,
+                    ao: v0.ao,
+                };
+                let c1 = ClipVertex {
+                    clip: vp.mul_vec4(Vec4f::new(v1.position.x, v1.position.y, v1.position.z, 1.0)),
+                    world: v1.position,
+                    uv: v1.uv,
+                    ao: v1.ao,
+                };
+                let c2 = ClipVertex {
+                    clip: vp.mul_vec4(Vec4f::new(v2.position.x, v2.position.y, v2.position.z, 1.0)),
+                    world: v2.position,
+                    uv: v2.uv,
+                    ao: v2.ao,
+                };
+
+                let mut clipped = [c0; 4];
+                let clipped_len = clip_triangle_near([c0, c1, c2], &mut clipped);
+                if clipped_len < 3 {
+                    continue;
+                }
+
+                for fan in 1..(clipped_len - 1) {
+                    let s0 = to_screen(clipped[0], width_f, height_f);
+                    let s1 = to_screen(clipped[fan], width_f, height_f);
+                    let s2 = to_screen(clipped[fan + 1], width_f, height_f);
+
+                    if self.rasterize_triangle(
+                        s0,
+                        s1,
+                        s2,
+                        v0.normal,
+                        v0.material,
+                        eye,
+                        &active_lights,
+                        &mut stats.pixels_shaded,
+                    ) {
+                        stats.triangles_rasterized += 1;
+                    }
+                }
+            }
+        }
+
+        // 2. Rasterize blocky voxel entity assemblies & spark bursts from RenderDeltaConsumer.
+        if let Some(dynamic) = frame.dynamic_mesh {
+            for tri in dynamic.indices.as_chunks::<3>().0 {
+                let v0 = dynamic.vertices[tri[0] as usize];
+                let v1 = dynamic.vertices[tri[1] as usize];
+                let v2 = dynamic.vertices[tri[2] as usize];
 
                 stats.triangles_submitted += 1;
 
@@ -636,16 +710,22 @@ fn shade_fragment(
             spec_strength = 0.95;
             shininess = 92.0;
         }
-        MAT_NEON_CYAN | MAT_NEON_MAGENTA | MAT_NEON_AMBER => {
+        MAT_NEON_CYAN | MAT_NEON_MAGENTA | MAT_NEON_AMBER | MAT_NEON_RED => {
             // Sleek cyberpunk light housing with dark metallic frame and glowing HDR neon tube core.
             let housing = smoothstep(0.055, 0.115, edge_dist);
             let core_hot = smoothstep(0.16, 0.44, edge_dist);
             let frame_albedo = Vec3f::new(0.06, 0.07, 0.10);
             albedo = frame_albedo.lerp(style.albedo, housing);
+            let white_mix = if material == MAT_NEON_RED { 0.10 } else { 0.42 };
             let hot_tint = style
                 .emissive_color
-                .lerp(Vec3f::ONE, core_hot * 0.42);
+                .lerp(Vec3f::ONE, core_hot * white_mix);
             emissive = hot_tint.scale(style.emissive_strength * housing * (0.85 + 0.45 * core_hot));
+        }
+        MAT_SPARK_WHITE => {
+            // Pure incandescent spark voxel core with intense bloom kick.
+            albedo = style.albedo;
+            emissive = style.emissive_color.scale(style.emissive_strength);
         }
         _ => {
             albedo = albedo.scale(0.8 + 0.2 * bevel);
@@ -768,6 +848,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 16,
+            dynamic_mesh: None,
         });
 
         assert_eq!(stats.active_chunks, 1);

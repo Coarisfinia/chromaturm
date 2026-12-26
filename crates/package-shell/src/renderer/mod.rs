@@ -3,6 +3,7 @@
 //! Designed so a GPU `wgpu` backend can drop directly behind [`RendererBackend`] once
 //! external crates are enabled, while Milestone 1 renders cleanly via [`software::SoftwareRenderer`].
 
+pub mod entities;
 pub mod math;
 pub mod mesher;
 pub mod png;
@@ -16,8 +17,40 @@ use slice_voxel_build::{
     MAT_NEON_MAGENTA,
 };
 
+use self::entities::DynamicVoxelMesh;
 use self::math::{Mat4, Vec3f};
 use self::png::RgbaFramebuffer;
+
+/// Renderer-side palette IDs for reactive entity expression visors & spark voxel bursts.
+pub const MAT_NEON_RED: VoxelMaterialId = 7;
+pub const MAT_SPARK_WHITE: VoxelMaterialId = 8;
+
+/// Named camera framing presets selectable via `--camera <tactical|closeup>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CameraPreset {
+    #[default]
+    Tactical,
+    Closeup,
+}
+
+impl CameraPreset {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.to_ascii_lowercase().as_str() {
+            "tactical" => Ok(Self::Tactical),
+            "closeup" | "close-up" | "optical" => Ok(Self::Closeup),
+            other => Err(format!(
+                "invalid --camera '{other}': expected 'tactical' or 'closeup'"
+            )),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tactical => "tactical",
+            Self::Closeup => "closeup",
+        }
+    }
+}
 
 /// Perspective 3D camera configuration.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +151,20 @@ pub fn material_style(material: VoxelMaterialId) -> MaterialStyle {
             emissive_color: Vec3f::new(1.0, 0.54, 0.08),
             emissive_strength: 2.7,
         },
+        MAT_NEON_RED => MaterialStyle {
+            albedo: Vec3f::new(1.0, 0.04, 0.03),
+            specular: 0.55,
+            shininess: 48.0,
+            emissive_color: Vec3f::new(1.0, 0.06, 0.04),
+            emissive_strength: 2.9,
+        },
+        MAT_SPARK_WHITE => MaterialStyle {
+            albedo: Vec3f::new(1.0, 0.94, 0.72),
+            specular: 0.8,
+            shininess: 64.0,
+            emissive_color: Vec3f::new(1.0, 0.86, 0.45),
+            emissive_strength: 3.5,
+        },
         _ => MaterialStyle {
             albedo: Vec3f::new(0.35, 0.35, 0.40),
             specular: 0.25,
@@ -134,6 +181,7 @@ pub struct RenderFrameInput<'a> {
     pub camera: &'a Camera,
     pub lights: &'a [PointLight],
     pub cutaway_y: i32,
+    pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
 }
 
 /// Telemetry returned by [`RendererBackend::render_frame`].
@@ -145,17 +193,20 @@ pub struct FrameStats {
     pub solid_voxels: usize,
     pub visible_faces: usize,
     pub culled_faces: usize,
+    pub dynamic_entities: usize,
+    pub spark_bursts: usize,
     pub triangles_submitted: usize,
     pub triangles_rasterized: usize,
     pub active_lights: usize,
     pub pixels_shaded: usize,
 }
 
-/// Pluggable renderer backend interface (`SoftwareRenderer` in Milestone 1, `wgpu` in Step 2).
+/// Pluggable renderer backend interface (`SoftwareRenderer` in Milestone 1/2, `wgpu` in Step 2).
 pub trait RendererBackend: fmt::Debug {
     fn name(&self) -> &'static str;
     fn viewport(&self) -> (u32, u32);
     fn resize(&mut self, width: u32, height: u32);
+    fn set_cutaway_y(&mut self, cutaway_y: i32);
     fn sync_dirty_chunks(&mut self, grid: &VoxelGrid, dirty_chunks: &[ChunkCoord]);
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats;
     fn framebuffer(&self) -> Option<&RgbaFramebuffer>;
