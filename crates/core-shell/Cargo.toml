@@ -6,9 +6,13 @@ license.workspace = true
 description = "Decoupled Thin Wrapper shell consuming RenderDelta streams and lib-render-desc descriptors (zero slice-* dependencies)"
 
 [dependencies]
+bytemuck.workspace = true
 chromaturm-core.workspace = true
 lib-crypto.workspace = true
 lib-render-desc.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true
