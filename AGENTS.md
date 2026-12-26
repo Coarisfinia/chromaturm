@@ -16,9 +16,10 @@
   - WIT protocol definitions live inside `crates/package-slice-sdk/wit/core-protocol.wit`.
   - Uniform vertical slices live under `crates/slice-*`.
 
-## Architecture Guardrails
+## Architecture & Asset Guardrails
 
 - Source of truth: [docs/architecture.md](docs/architecture.md).
 - **100% Pure Rust** (`unsafe_code = "forbid"`), zero scripting languages, strict compile-time typing across the slice boundary.
 - **Zero rendering/GPU/windowing dependencies in `package-core`:** Keep the Thin Core completely headless and deterministic.
 - **One way for all:** Every gameplay feature is a uniform slice under `crates/slice-*` with its own `manifest.toml`.
+- **Simple voxel shapes only for agent-authored geometry:** Agents must **not** model anything more complicated than simple voxel shapes (blocky primitives / voxel assemblies). Any geometry or asset more complex than simple voxel shapes (e.g., stylized rigged colonists, beveled `.glb` furniture/props, detailed decals, VFX meshes) must be recorded as a TODO item in [docs/asset-todos.md](docs/asset-todos.md) rather than hand-modeled in code.
