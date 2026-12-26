@@ -26,6 +26,7 @@ fn all_slice_manifests_parse_and_default_to_safe_on() {
         "slice-movement",
         "slice-needs",
         "slice-faulty-vending",
+        "slice-acid-rain",
     ];
 
     for slice_name in slices {

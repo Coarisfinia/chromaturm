@@ -14,5 +14,6 @@
 - [ ] **Rooftop Ramen Stall & Lanterns** (`.glb`, palette-mapped PBR)
 
 ## Atmosphere & Environmental VFX
-- [ ] **Acid rain streak / splash / neon-puddle decal effects** (shader/VFX assets beyond simple voxel placeholders)
-- [ ] **Rainwater collector / rooftop awning prop** (`.glb`, beyond simple voxel proxy)
+- [ ] **Acid rain streak / splash / neon-puddle decal effects** (`slice-acid-rain` / `slice_acid_rain:acid_puddle`: shader/VFX assets beyond simple voxel placeholders)
+- [ ] **Rainwater collector / rooftop awning prop** (`slice-acid-rain` / `slice_acid_rain:rain_collector`: `.glb`, beyond simple voxel proxy)
+- [ ] **Exposed electronics rain-short-circuit sizzle & arc VFX** (`slice-acid-rain`: beyond simple point-light spark bursts)

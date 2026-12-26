@@ -1,0 +1,15 @@
+id = "slice-acid-rain"
+version = "0.1.0"
+description = "Deterministic cyberpunk weather cycle (Clear -> NeonDrizzle -> AcidDownpour) with overhead voxel shelter checks"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_acid_rain:rain_collector"
+tags = ["weather_utility", "outdoor_prop"]
+fallbacks = ["tag:weather_utility", "core:prop_static"]
+
+[[elements]]
+id = "slice_acid_rain:acid_puddle"
+tags = ["hazard_decal", "environmental_prop"]
+fallbacks = ["tag:hazard_decal", "core:prop_static"]

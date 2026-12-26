@@ -1,0 +1,15 @@
+[package]
+name = "slice-acid-rain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice for cyberpunk acid-rain weather cycles and overhead voxel shelter checks"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
