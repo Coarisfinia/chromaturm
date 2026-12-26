@@ -1,0 +1,20 @@
+[package]
+name = "chromaturm-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin Wrapper shell consuming RenderDelta streams (headless runner + winit/wgpu/egui Step 2 seams)"
+
+[[bin]]
+name = "chromaturm"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-core.workspace = true
+slice-voxel-build.workspace = true
+slice-movement.workspace = true
+slice-needs.workspace = true
+slice-faulty-vending.workspace = true
+
+[lints]
+workspace = true

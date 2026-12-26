@@ -1,0 +1,12 @@
+[package]
+name = "chromaturm-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless Thin Core simulation engine, typed event bus, voxel grid, fallback resolver, and capability broker"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

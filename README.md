@@ -8,6 +8,6 @@ A vertical, neon-lit cyberpunk colony sim — *The Sims* meets *RimWorld* and *S
 
 ## Local Development
 
-All features (movement, needs, voxel building, cyberware, weather, etc.) live as uniform vertical slices compiled to `wasm32-wasip3` under `slices/` and loaded through the same Wasmtime host boundary.
+All reusable host packages (`package-*`) and uniform vertical slices (`slice-*`, compiled to `wasm32-wasip3`) live cleanly under `crates/` and are loaded at runtime through the same Wasmtime host boundary.
 
 See [docs/architecture.md](docs/architecture.md) for the workspace layout and multi-step execution plan.

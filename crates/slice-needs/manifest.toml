@@ -1,0 +1,10 @@
+id = "slice-needs"
+version = "0.1.0"
+description = "Sims-style colonist needs (hunger, sleep, entertainment, mood) and 2D expression driver"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_needs:neon_bed"
+tags = ["sleep_furniture", "furniture_1x2"]
+fallbacks = ["tag:sleep_furniture", "core:prop_static"]

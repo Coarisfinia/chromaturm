@@ -1,0 +1,308 @@
+// Chromaturm Core Protocol (WASI 0.3 / Component Model WIT Contract)
+//
+// Single source of truth for Tier 1 Core types, tick-batched event bus,
+// Tier 3 typed KV store, and uniform slice lifecycle interfaces.
+//
+// All features (built-in and user-created) compile to `wasm32-wasip3`
+// against this exact contract with zero distinction at the host boundary.
+
+package chromaturm:core@0.1.0;
+
+/// Foundational Tier 1 value types owned by the Thin Core.
+interface types {
+    /// Generational entity identifier preventing ABA reuse bugs.
+    record entity-id {
+        index: u32,
+        generation: u32,
+    }
+
+    /// Integer world-space voxel coordinate.
+    record voxel-pos {
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+
+    /// Coordinate of a 32x32x32 voxel chunk in chunk space.
+    record chunk-coord {
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+
+    /// 3D floating-point vector.
+    record vec3 {
+        x: f32,
+        y: f32,
+        z: f32,
+    }
+
+    /// Unit quaternion for 3D orientation.
+    record quat {
+        x: f32,
+        y: f32,
+        z: f32,
+        w: f32,
+    }
+
+    /// World-space spatial transform.
+    record transform {
+        position: vec3,
+        rotation: quat,
+        scale: vec3,
+    }
+
+    /// Stable identifier for a renderable mesh/palette asset.
+    record render-mesh-id {
+        id: u64,
+    }
+
+    /// Voxel material palette index (0 = air / empty).
+    type voxel-material-id = u16;
+
+    /// 2D face-atlas expression slot projected onto stylized colonist heads.
+    enum expression-id {
+        neutral,
+        happy,
+        annoyed,
+        caffeinated,
+        exhausted,
+        cyberpsychosis-twitch,
+    }
+
+    /// Granular colonist personal needs (The Sims domesticity pillar).
+    enum need-kind {
+        hunger,
+        sleep,
+        entertainment,
+        caffeine,
+        bandwidth,
+        social,
+        street-cred,
+        mood,
+    }
+
+    /// Immutable Core Primitive Floor guaranteeing world validity even
+    /// when zero content slices are loaded.
+    enum core-primitive {
+        /// `core:voxel_solid` — generic collision block
+        voxel-solid,
+        /// `core:prop_static` — generic 1x1x1 placeholder prop
+        prop-static,
+        /// `core:item_generic` — generic scrap item
+        item-generic,
+        /// `core:actor_pawn` — generic unarmed humanoid
+        actor-pawn,
+    }
+
+    /// Ordered fallback chain entry resolved from most-specific to Core floor.
+    variant fallback-entry {
+        /// Canonical element ID from another slice, e.g. `slice_raiders:raider`.
+        slice-element(string),
+        /// Typed semantic tag implemented by any loaded slice, e.g. `tag:hostile_humanoid`.
+        tag(string),
+        /// Guaranteed immutable Core Primitive Floor.
+        core-floor(core-primitive),
+    }
+
+    /// Wire header for Tier 3 `TypedKey<V>` lookups across the WASM boundary.
+    /// The host validates `schema-hash` on every read/write to reject type mismatches.
+    record typed-key-header {
+        namespace: string,
+        id: u64,
+        schema-hash: u64,
+    }
+
+    /// Versioned binary snapshot returned by a slice for deterministic persistence.
+    record snapshot {
+        schema-version: u32,
+        payload: list<u8>,
+    }
+}
+
+/// Tick-batched Central Event Bus types (Events in, Commands + new Events out).
+interface bus {
+    use types.{
+        entity-id,
+        voxel-pos,
+        vec3,
+        transform,
+        render-mesh-id,
+        voxel-material-id,
+        expression-id,
+        need-kind,
+    };
+
+    /// Typed subscription topics used by the Core to filter event batches per slice.
+    enum event-topic {
+        tick-started,
+        entity-lifecycle,
+        voxel-changed,
+        entity-moved,
+        need-changed,
+        item-dispensed,
+        spark-effect,
+        expression-changed,
+        slice-lifecycle,
+    }
+
+    record entity-spawned-event {
+        entity: entity-id,
+        element-id: string,
+        transform: transform,
+        mesh: option<render-mesh-id>,
+    }
+
+    record voxel-changed-event {
+        pos: voxel-pos,
+        old-material: voxel-material-id,
+        new-material: voxel-material-id,
+    }
+
+    record entity-moved-event {
+        entity: entity-id,
+        from: transform,
+        to: transform,
+    }
+
+    record need-changed-event {
+        entity: entity-id,
+        need: need-kind,
+        delta: f32,
+        new-value: f32,
+    }
+
+    record item-dispensed-event {
+        dispenser: entity-id,
+        recipient: entity-id,
+        item-element-id: string,
+        position: vec3,
+    }
+
+    record spark-effect-event {
+        position: vec3,
+        intensity: f32,
+    }
+
+    record expression-changed-event {
+        entity: entity-id,
+        expression: expression-id,
+    }
+
+    /// Strictly typed Core events delivered in a single contiguous batch per tick.
+    variant core-event {
+        tick-started(u64),
+        entity-spawned(entity-spawned-event),
+        entity-despawned(entity-id),
+        voxel-changed(voxel-changed-event),
+        entity-moved(entity-moved-event),
+        need-changed(need-changed-event),
+        item-dispensed(item-dispensed-event),
+        spark-effect(spark-effect-event),
+        expression-changed(expression-changed-event),
+        slice-mounted(string),
+        slice-unmounted(string),
+    }
+
+    record spawn-entity-cmd {
+        element-id: string,
+        transform: transform,
+        mesh: option<render-mesh-id>,
+    }
+
+    record set-voxel-cmd {
+        pos: voxel-pos,
+        material: voxel-material-id,
+    }
+
+    record move-entity-cmd {
+        entity: entity-id,
+        transform: transform,
+    }
+
+    record modify-need-cmd {
+        entity: entity-id,
+        need: need-kind,
+        delta: f32,
+    }
+
+    record dispense-item-cmd {
+        dispenser: entity-id,
+        recipient: entity-id,
+        item-element-id: string,
+    }
+
+    /// Strictly typed Core commands applied deterministically in slice load order.
+    variant core-command {
+        spawn-entity(spawn-entity-cmd),
+        despawn-entity(entity-id),
+        set-voxel(set-voxel-cmd),
+        move-entity(move-entity-cmd),
+        modify-need(modify-need-cmd),
+        dispense-item(dispense-item-cmd),
+        emit-spark(spark-effect-event),
+        set-expression(expression-changed-event),
+    }
+
+    /// Return payload from a single slice's `on-tick` boundary crossing.
+    record tick-output {
+        commands: list<core-command>,
+        events: list<core-event>,
+    }
+}
+
+/// Tier 3 Strictly Typed KV-Store exposed by the Thin Core host.
+interface typed-store {
+    use types.{typed-key-header};
+
+    enum store-error {
+        schema-mismatch,
+        not-found,
+        permission-denied,
+    }
+
+    /// Reads the raw bytes for `key`, rejecting immediately if `schema-hash` mismatches.
+    get: func(key: typed-key-header) -> result<list<u8>, store-error>;
+
+    /// Writes `value` under `key`, recording `schema-hash` and rejecting schema changes.
+    set: func(key: typed-key-header, value: list<u8>) -> result<_, store-error>;
+
+    /// Removes `key` after verifying `schema-hash`. Returns whether an entry existed.
+    remove: func(key: typed-key-header) -> result<bool, store-error>;
+}
+
+/// Slice lifecycle hooks invoked at atomic tick barriers.
+interface slice-lifecycle {
+    use types.{snapshot};
+    use bus.{event-topic};
+
+    /// Called once when mounted at a tick barrier. Returns the slice's typed event subscriptions.
+    on-load: func(slice-id: string) -> result<list<event-topic>, string>;
+
+    /// Called before unmounting at a tick barrier.
+    on-unload: func();
+
+    /// Serializes slice-owned internal state (Tier 2) into a versioned snapshot.
+    save: func() -> result<snapshot, string>;
+
+    /// Restores slice-owned internal state (Tier 2) from a previously saved snapshot.
+    load: func(data: snapshot) -> result<_, string>;
+}
+
+/// Per-tick slice execution interface (1 boundary crossing per active slice per tick).
+interface slice-tick {
+    use bus.{core-event, tick-output};
+
+    /// Processes all subscribed events for `tick` and returns batched commands and next-tick events.
+    on-tick: func(tick: u64, events: list<core-event>) -> tick-output;
+}
+
+/// Uniform component world implemented by every Chromaturm vertical slice.
+world slice {
+    import types;
+    import bus;
+    import typed-store;
+
+    export slice-lifecycle;
+    export slice-tick;
+}

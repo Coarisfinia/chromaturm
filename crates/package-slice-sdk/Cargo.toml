@@ -1,0 +1,9 @@
+[package]
+name = "chromaturm-slice-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ergonomic, zero-dependency Rust SDK for Chromaturm uniform vertical slices"
+
+[lints]
+workspace = true

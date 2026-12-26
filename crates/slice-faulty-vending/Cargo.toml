@@ -1,0 +1,12 @@
+[package]
+name = "slice-faulty-vending"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vertical Slice Zero example: faulty synth-noodle vending machine reacting to ItemDispensed"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

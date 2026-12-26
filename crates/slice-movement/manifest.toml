@@ -1,0 +1,10 @@
+id = "slice-movement"
+version = "0.1.0"
+description = "Colonist locomotion and target-seeking movement slice"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_movement:runner_pawn"
+tags = ["colonist_pawn", "humanoid"]
+fallbacks = ["tag:colonist_pawn", "core:actor_pawn"]

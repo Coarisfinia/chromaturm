@@ -1,0 +1,12 @@
+[package]
+name = "slice-voxel-build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice for tactile voxel construction and modular neon architecture"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

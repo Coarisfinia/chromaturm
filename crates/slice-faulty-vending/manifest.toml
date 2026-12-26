@@ -1,0 +1,15 @@
+id = "slice-faulty-vending"
+version = "0.1.0"
+description = "Subscribes to ItemDispensed, rolls a 10% malfunction chance, drops mood by -20, sparks, and sets Annoyed face"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_faulty_vending:synth_noodle_vender"
+tags = ["food_dispenser", "cyberpunk_prop"]
+fallbacks = ["tag:food_dispenser", "core:prop_static"]
+
+[[elements]]
+id = "slice_faulty_vending:synth_noodles"
+tags = ["packaged_food"]
+fallbacks = ["tag:packaged_food", "core:item_generic"]

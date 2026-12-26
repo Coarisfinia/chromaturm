@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/package-slice-sdk",
+    "crates/package-core",
+    "crates/package-shell",
+    "crates/slice-voxel-build",
+    "crates/slice-movement",
+    "crates/slice-needs",
+    "crates/slice-faulty-vending",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+chromaturm-slice-sdk = { path = "crates/package-slice-sdk" }
+chromaturm-core = { path = "crates/package-core" }
+slice-voxel-build = { path = "crates/slice-voxel-build" }
+slice-movement = { path = "crates/slice-movement" }
+slice-needs = { path = "crates/slice-needs" }
+slice-faulty-vending = { path = "crates/slice-faulty-vending" }
+
+# Step 1b / Step 2 external dependencies (add once online & wasm32-wasip3 is installed):
+# wasmtime = "46"
+# wasmtime-wasi = "46"
+# wit-bindgen = "0.42"
+# winit = "0.30"
+# wgpu = "24"
+# egui = "0.31"
+# egui-wgpu = "0.31"
+# egui-winit = "0.31"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

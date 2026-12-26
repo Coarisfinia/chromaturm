@@ -1,0 +1,15 @@
+id = "slice-voxel-build"
+version = "0.1.0"
+description = "Tactile vertical voxel construction: shipping containers, neon concrete, catwalks"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_voxel_build:neon_concrete_wall"
+tags = ["structural_wall", "solid_block"]
+fallbacks = ["tag:structural_wall", "core:voxel_solid"]
+
+[[elements]]
+id = "slice_voxel_build:catwalk_grate"
+tags = ["walkable_floor"]
+fallbacks = ["tag:walkable_floor", "core:voxel_solid"]

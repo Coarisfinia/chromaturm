@@ -218,18 +218,20 @@ Every slice is an independent package that compiles into the exact same runtime 
 ```text
 # Development Workspace
 chromaturm/
-├── Cargo.toml                  # Workspace root
-├── wit/
-│   └── core-protocol.wit       # Single source of truth for Core types & bus
-├── crates/
-│   ├── core/                   # Thin Core: tick loop, typed bus, entity/voxel tables, Wasmtime host
-│   ├── shell/                  # Thin Wrapper: winit + wgpu Hybrid PBR/Voxel renderer + Asset Baker + egui
-│   └── slice-sdk/              # Ergonomic Rust macros & TypedKey helpers
-└── slices/                     # Source for all slices (built to wasm32-wasip3)
-    ├── slice-movement/
-    ├── slice-needs/
-    ├── slice-voxel-build/
-    └── slice-cyberware/
+├── Cargo.toml                        # Workspace root
+├── README.md
+├── docs/
+│   └── architecture.md
+└── crates/                           # All workspace packages & uniform slices
+    ├── package-core/                 # Thin Core: tick loop, typed bus, entity/voxel tables, Wasmtime host
+    ├── package-shell/                # Thin Wrapper: winit + wgpu Hybrid PBR/Voxel renderer + Asset Baker + egui
+    ├── package-slice-sdk/            # Ergonomic Rust macros, TypedKey helpers & WIT protocol
+    │   └── wit/
+    │       └── core-protocol.wit     # Single source of truth for Core types & bus
+    ├── slice-movement/               # Uniform slice (built to wasm32-wasip3)
+    ├── slice-needs/                  # Uniform slice (built to wasm32-wasip3)
+    ├── slice-voxel-build/            # Uniform slice (built to wasm32-wasip3)
+    └── slice-faulty-vending/         # Uniform slice (built to wasm32-wasip3)
 
 # Runtime Distribution (Win / Linux / Mac)
 chromaturm-app/
@@ -261,9 +263,9 @@ We will build the smallest possible runnable executable first, then benchmark re
 ### Step 1: The Contract & Headless Thin Core
 * **Goal:** A compiling, headless Rust simulation that loads and ticks `wasm32-wasip3` slices.
 * **Deliverables:**
-  * Draft `wit/core-protocol.wit` (Core events, commands, `EntityId`, `VoxelPos`, `Transform`, `TypedKey`, Core Primitive Floor).
-  * Implement `crates/core`: fixed-timestep tick loop, entity registry, chunked `32×32×32` voxel grid, tick-batched event bus, Wasmtime 46+ WASI 0.3 host with capability broker, and `slices_lock.toml` persistence.
-  * Implement `crates/slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
+  * Draft `crates/package-slice-sdk/wit/core-protocol.wit` (Core events, commands, `EntityId`, `VoxelPos`, `Transform`, `TypedKey`, Core Primitive Floor).
+  * Implement `crates/package-core`: fixed-timestep tick loop, entity registry, chunked `32×32×32` voxel grid, tick-batched event bus, Wasmtime 46+ WASI 0.3 host with capability broker, and `slices_lock.toml` persistence.
+  * Implement `crates/package-slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
   * Verify with a headless CLI test that loads two dummy `.wasm` slices and exchanges typed events across ticks.
 
 ### Step 2: The Thin Wrapper (`wgpu` + `winit` + `egui`)
