@@ -9,6 +9,7 @@ pub mod math;
 pub mod mesher;
 pub mod png;
 pub mod software;
+pub mod wgpu_backend;
 
 use std::fmt;
 

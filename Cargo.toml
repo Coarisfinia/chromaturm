@@ -31,12 +31,16 @@ slice-needs = { path = "crates/slice-needs" }
 slice-faulty-vending = { path = "crates/slice-faulty-vending" }
 slice-acid-rain = { path = "crates/slice-acid-rain" }
 
-# Step 1b / Step 2 external dependencies (add once online & wasm32-wasip3 is installed):
+# Step 1b external dependencies (add once wasm32-wasip3 is activated):
 # wasmtime = "46"
 # wasmtime-wasi = "46"
 # wit-bindgen = "0.42"
-# winit = "0.30"
-# wgpu = "24"
+# Step 2 v1 GPU & windowing dependencies (used strictly by core-shell):
+bytemuck = { version = "1.22", features = ["derive"] }
+pollster = "0.4"
+wgpu = "24"
+winit = "0.30"
+# Step 2 UI overlay (next milestone):
 # egui = "0.31"
 # egui-wgpu = "0.31"
 # egui-winit = "0.31"

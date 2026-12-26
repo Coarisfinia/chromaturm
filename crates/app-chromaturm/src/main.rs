@@ -5,6 +5,8 @@
 //! `Simulation::voxels()` directly).
 //!
 //! CLI flags:
+//!   --backend <wgpu|software>   Renderer backend (default: software; wgpu uses real GPU)
+//!   --windowed                  Open a real `winit` + `wgpu::Surface` window (auto-closes via --auto-close-frames)
 //!   --screenshot <path>         Render the scene and write a PNG to <path>, then exit 0
 //!   --width <u32>               Render width in pixels (default: 1280)
 //!   --height <u32>              Render height in pixels (default: 720)
@@ -23,13 +25,38 @@ use app_chromaturm::scene::build_rooftop_demo_scene;
 use chromaturm_core::{SliceManifest, assess_slice_change};
 use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
+use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::SliceModalRow;
-use chromaturm_shell::window::ShellWindowConfig;
+use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
+
+const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum BackendChoice {
+    #[default]
+    Software,
+    Wgpu,
+}
+
+impl BackendChoice {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.to_ascii_lowercase().as_str() {
+            "software" | "cpu" => Ok(Self::Software),
+            "wgpu" | "gpu" => Ok(Self::Wgpu),
+            other => Err(format!(
+                "invalid --backend '{other}': expected 'wgpu' or 'software'"
+            )),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct CliOptions {
     window: ShellWindowConfig,
+    backend: BackendChoice,
+    backend_explicit: bool,
+    windowed: bool,
     cutaway_y: i32,
     camera_preset: CameraPreset,
     acid_rain: bool,
@@ -39,6 +66,9 @@ impl Default for CliOptions {
     fn default() -> Self {
         Self {
             window: ShellWindowConfig::default(),
+            backend: BackendChoice::Software,
+            backend_explicit: false,
+            windowed: false,
             cutaway_y: 16,
             camera_preset: CameraPreset::Tactical,
             acid_rain: false,
@@ -47,11 +77,28 @@ impl Default for CliOptions {
 }
 
 fn parse_cli_args() -> Result<CliOptions, String> {
+    parse_cli_args_from(env::args().skip(1))
+}
+
+fn parse_cli_args_from<I>(args: I) -> Result<CliOptions, String>
+where
+    I: IntoIterator<Item = String>,
+{
     let mut opts = CliOptions::default();
-    let mut args = env::args().skip(1);
+    let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--backend" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --backend <wgpu|software>".to_string())?;
+                opts.backend = BackendChoice::parse(&value)?;
+                opts.backend_explicit = true;
+            }
+            "--windowed" => {
+                opts.windowed = true;
+            }
             "--screenshot" => {
                 let value = args
                     .next()
@@ -105,14 +152,20 @@ fn parse_cli_args() -> Result<CliOptions, String> {
                 opts.acid_rain = true;
             }
             "--help" | "-h" => {
-                println!(
-                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
-                );
+                println!("{CLI_USAGE}");
                 process::exit(0);
             }
             other => {
                 return Err(format!("unknown argument: {other}"));
             }
+        }
+    }
+
+    if opts.windowed {
+        if !opts.backend_explicit {
+            opts.backend = BackendChoice::Wgpu;
+        } else if opts.backend != BackendChoice::Wgpu {
+            return Err("--windowed mode requires --backend wgpu".to_string());
         }
     }
 
@@ -124,27 +177,17 @@ fn main() {
         Ok(opts) => opts,
         Err(err) => {
             eprintln!("error: {err}");
-            eprintln!(
-                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
-            );
+            eprintln!("{CLI_USAGE}");
             process::exit(2);
         }
     };
 
-    println!("=== Chromaturm Thin Wrapper (Milestone 4 Decoupled Composition Root) ===");
+    println!("=== Chromaturm Thin Wrapper (Step 2 v1 Real GPU wgpu + Software Renderer) ===");
 
     inspect_workspace_slice_manifests();
 
     let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain);
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
-
-    let mut backend: Box<dyn RendererBackend> = Box::new(SoftwareRenderer::with_palette(
-        opts.window.width,
-        opts.window.height,
-        scene.palette.clone(),
-    ));
-    backend.set_cutaway_y(scene.consumer.cutaway_y());
-    backend.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
 
     let dynamic_mesh = build_dynamic_voxel_mesh(
         &scene.consumer,
@@ -158,6 +201,73 @@ fn main() {
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();
     let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
 
+    if opts.windowed {
+        let report = match run_windowed_wgpu(
+            &opts.window,
+            WindowSceneData {
+                chunks: scene.consumer.chunks(),
+                dirty_chunks: &scene.dirty_chunks_remeshed,
+                palette: scene.palette.clone(),
+                camera: &scene.camera,
+                lights: &scene.accent_lights,
+                cutaway_y: scene.consumer.cutaway_y(),
+                dynamic_mesh: Some(&dynamic_mesh),
+                weather: scene.weather,
+            },
+        ) {
+            Ok(report) => report,
+            Err(err) => {
+                eprintln!("error: windowed wgpu run failed: {err}");
+                process::exit(1);
+            }
+        };
+
+        println!("GPU Adapter: {}", report.adapter_summary);
+        print_scene_telemetry(
+            "wgpu-gpu-renderer (windowed)",
+            report.last_stats,
+            &scene,
+            visual_scale,
+            camera_dist,
+            report.frames_rendered,
+        );
+        if let (Some(path), Some(bytes)) = (&opts.window.screenshot_path, report.screenshot_bytes) {
+            println!(
+                "Saved screenshot: {} ({}x{}, {} bytes)",
+                path.display(),
+                report.last_stats.width,
+                report.last_stats.height,
+                bytes,
+            );
+        }
+        return;
+    }
+
+    let mut backend: Box<dyn RendererBackend> = match opts.backend {
+        BackendChoice::Software => Box::new(SoftwareRenderer::with_palette(
+            opts.window.width,
+            opts.window.height,
+            scene.palette.clone(),
+        )),
+        BackendChoice::Wgpu => match WgpuBackend::with_palette(
+            opts.window.width,
+            opts.window.height,
+            scene.palette.clone(),
+        ) {
+            Ok(gpu) => {
+                println!("GPU Adapter: {}", gpu.adapter_summary());
+                Box::new(gpu)
+            }
+            Err(err) => {
+                eprintln!("error: failed to initialize wgpu backend: {err}");
+                process::exit(1);
+            }
+        },
+    };
+
+    backend.set_cutaway_y(scene.consumer.cutaway_y());
+    backend.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
+
     let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
     let mut last_stats = Default::default();
     for _ in 0..frame_count {
@@ -170,6 +280,48 @@ fn main() {
         });
     }
 
+    print_scene_telemetry(
+        backend.name(),
+        last_stats,
+        &scene,
+        visual_scale,
+        camera_dist,
+        frame_count,
+    );
+
+    if let Some(ref screenshot_path) = opts.window.screenshot_path {
+        let fb = backend
+            .framebuffer()
+            .expect("renderer backend provides an RGBA framebuffer for PNG export");
+        match fb.write_png(screenshot_path) {
+            Ok(bytes_written) => {
+                println!(
+                    "Saved screenshot: {} ({}x{}, {} bytes)",
+                    screenshot_path.display(),
+                    fb.width(),
+                    fb.height(),
+                    bytes_written,
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "error: failed to write screenshot to {}: {err}",
+                    screenshot_path.display()
+                );
+                process::exit(1);
+            }
+        }
+    }
+}
+
+fn print_scene_telemetry(
+    backend_name: &str,
+    last_stats: chromaturm_shell::renderer::FrameStats,
+    scene: &app_chromaturm::scene::RooftopDemoScene,
+    visual_scale: chromaturm_shell::window::VisualScale,
+    camera_dist: f32,
+    frame_count: u32,
+) {
     let runner_vending_state = scene
         .consumer
         .renderable(scene.runner_vending)
@@ -181,7 +333,7 @@ fn main() {
 
     println!(
         "Backend: {} | viewport: {}x{} | camera: {} ({:?}, dist={:.1}) | cutaway_y: {} | frames: {} | ticks: {}",
-        backend.name(),
+        backend_name,
         last_stats.width,
         last_stats.height,
         scene.camera_preset.as_str(),
@@ -218,30 +370,6 @@ fn main() {
         runner_rooftop_state.expression,
         runner_rooftop_state.expression_atlas_index,
     );
-
-    if let Some(ref screenshot_path) = opts.window.screenshot_path {
-        let fb = backend
-            .framebuffer()
-            .expect("software backend provides an RGBA framebuffer for PNG export");
-        match fb.write_png(screenshot_path) {
-            Ok(bytes_written) => {
-                println!(
-                    "Saved screenshot: {} ({}x{}, {} bytes)",
-                    screenshot_path.display(),
-                    fb.width(),
-                    fb.height(),
-                    bytes_written,
-                );
-            }
-            Err(err) => {
-                eprintln!(
-                    "error: failed to write screenshot to {}: {err}",
-                    screenshot_path.display()
-                );
-                process::exit(1);
-            }
-        }
-    }
 }
 
 fn inspect_workspace_slice_manifests() {
@@ -274,5 +402,51 @@ fn inspect_workspace_slice_manifests() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(raw: &[&str]) -> Result<CliOptions, String> {
+        parse_cli_args_from(raw.iter().map(|s| (*s).to_string()))
+    }
+
+    #[test]
+    fn cli_defaults_to_software_and_parses_wgpu_and_windowed_flags() {
+        let default_opts = parse(&[]).expect("empty args valid");
+        assert_eq!(default_opts.backend, BackendChoice::Software);
+        assert!(!default_opts.windowed);
+        assert_eq!(default_opts.window.auto_close_frames, Some(1));
+
+        let wgpu_opts = parse(&[
+            "--backend",
+            "wgpu",
+            "--acid-rain",
+            "--camera",
+            "closeup",
+            "--cutaway-y",
+            "4",
+            "--auto-close-frames",
+            "3",
+        ])
+        .expect("wgpu args valid");
+        assert_eq!(wgpu_opts.backend, BackendChoice::Wgpu);
+        assert!(wgpu_opts.acid_rain);
+        assert_eq!(wgpu_opts.camera_preset, CameraPreset::Closeup);
+        assert_eq!(wgpu_opts.cutaway_y, 4);
+        assert_eq!(wgpu_opts.window.auto_close_frames, Some(3));
+
+        let windowed_opts = parse(&["--windowed", "--auto-close-frames", "2"])
+            .expect("windowed defaults to wgpu backend");
+        assert!(windowed_opts.windowed);
+        assert_eq!(windowed_opts.backend, BackendChoice::Wgpu);
+
+        assert!(
+            parse(&["--backend", "software", "--windowed"]).is_err(),
+            "--windowed must reject --backend software"
+        );
+        assert!(parse(&["--backend", "bogus"]).is_err());
     }
 }
