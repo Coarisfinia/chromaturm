@@ -4,6 +4,7 @@
 //! and dispatches player/UI input back onto the Core event bus as typed
 //! [`chromaturm_core::CoreCommand`]s.
 
+pub mod app_session;
 pub mod render_consumer;
 pub mod ui;
 pub mod window;
