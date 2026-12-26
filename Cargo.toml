@@ -8,6 +8,7 @@ members = [
     "crates/slice-movement",
     "crates/slice-needs",
     "crates/slice-faulty-vending",
+    "crates/slice-acid-rain",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ slice-voxel-build = { path = "crates/slice-voxel-build" }
 slice-movement = { path = "crates/slice-movement" }
 slice-needs = { path = "crates/slice-needs" }
 slice-faulty-vending = { path = "crates/slice-faulty-vending" }
+slice-acid-rain = { path = "crates/slice-acid-rain" }
 
 # Step 1b / Step 2 external dependencies (add once online & wasm32-wasip3 is installed):
 # wasmtime = "46"

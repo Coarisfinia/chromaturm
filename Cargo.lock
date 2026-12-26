@@ -14,6 +14,7 @@ name = "chromaturm-shell"
 version = "0.1.0"
 dependencies = [
  "chromaturm-core",
+ "slice-acid-rain",
  "slice-faulty-vending",
  "slice-movement",
  "slice-needs",
@@ -23,6 +24,14 @@ dependencies = [
 [[package]]
 name = "chromaturm-slice-sdk"
 version = "0.1.0"
+
+[[package]]
+name = "slice-acid-rain"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+]
 
 [[package]]
 name = "slice-faulty-vending"

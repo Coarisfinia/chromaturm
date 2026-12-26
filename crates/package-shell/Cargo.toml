@@ -16,5 +16,8 @@ slice-movement.workspace = true
 slice-needs.workspace = true
 slice-faulty-vending.workspace = true
 
+[dev-dependencies]
+slice-acid-rain.workspace = true
+
 [lints]
 workspace = true
