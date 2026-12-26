@@ -2,11 +2,11 @@
 //!
 //! Demonstrates the Thin Wrapper <-> Thin Core <-> Uniform Slices contract end-to-end:
 //! 1. Parses and validates slice `manifest.toml` files and risk-tiered confirmation defaults.
-//! 2. Mounts all four uniform slices (`slice-voxel-build`, `slice-movement`,
-//!    `slice-needs`, `slice-faulty-vending`).
+//! 2. Mounts all uniform slices (`slice-voxel-build`, `slice-movement`,
+//!    `slice-needs`, `slice-faulty-vending`, and `slice-acid-rain` when `--acid-rain` is set).
 //! 3. Seeds the 2-level cyberpunk rooftop apartment scene, ticks the simulation, drains
-//!    dirty chunks and live entity/spark deltas from `RenderDeltaConsumer`, and renders
-//!    through [`chromaturm_shell::renderer::RendererBackend`].
+//!    dirty chunks and live entity/spark/weather deltas from `RenderDeltaConsumer` and
+//!    `TypedStore`, and renders through [`chromaturm_shell::renderer::RendererBackend`].
 //!
 //! CLI flags:
 //!   --screenshot <path>         Render the scene and write a PNG to <path>, then exit 0
@@ -15,6 +15,7 @@
 //!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
 //!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
 //!   --camera <tactical|closeup> Camera framing preset (default: tactical)
+//!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
 
 use std::env;
 use std::fs;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use chromaturm_core::{SliceManifest, assess_slice_change};
-use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
+use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh_with_weather;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
 use chromaturm_shell::scene::build_rooftop_demo_scene;
@@ -35,6 +36,7 @@ struct CliOptions {
     window: ShellWindowConfig,
     cutaway_y: i32,
     camera_preset: CameraPreset,
+    acid_rain: bool,
 }
 
 impl Default for CliOptions {
@@ -43,6 +45,7 @@ impl Default for CliOptions {
             window: ShellWindowConfig::default(),
             cutaway_y: 16,
             camera_preset: CameraPreset::Tactical,
+            acid_rain: false,
         }
     }
 }
@@ -102,9 +105,12 @@ fn parse_cli_args() -> Result<CliOptions, String> {
                     .ok_or_else(|| "missing value for --camera <tactical|closeup>".to_string())?;
                 opts.camera_preset = CameraPreset::parse(&value)?;
             }
+            "--acid-rain" => {
+                opts.acid_rain = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>]"
+                    "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
                 );
                 process::exit(0);
             }
@@ -123,17 +129,17 @@ fn main() {
         Err(err) => {
             eprintln!("error: {err}");
             eprintln!(
-                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>]"
+                "Usage: chromaturm [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]"
             );
             process::exit(2);
         }
     };
 
-    println!("=== Chromaturm Thin Wrapper (Milestone 2 4-Slice Renderer) ===");
+    println!("=== Chromaturm Thin Wrapper (Milestone 3 Event-Bus Renderer) ===");
 
     inspect_workspace_slice_manifests();
 
-    let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset);
+    let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain);
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
     let mut backend: Box<dyn RendererBackend> =
@@ -141,10 +147,12 @@ fn main() {
     backend.set_cutaway_y(scene.consumer.cutaway_y());
     backend.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
 
-    let dynamic_mesh = build_dynamic_voxel_mesh(
+    let dynamic_mesh = build_dynamic_voxel_mesh_with_weather(
         &scene.consumer,
         scene.interpolation_alpha,
         scene.consumer.cutaway_y(),
+        Some(scene.sim.voxels()),
+        scene.weather,
     );
 
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();
@@ -158,6 +166,7 @@ fn main() {
             lights: &scene.accent_lights,
             cutaway_y: scene.consumer.cutaway_y(),
             dynamic_mesh: Some(&dynamic_mesh),
+            weather: scene.weather,
         });
     }
 
@@ -182,6 +191,12 @@ fn main() {
         frame_count,
         scene.sim.tick(),
     );
+    if let Some(w) = scene.weather {
+        println!(
+            "Weather (TypedStore): phase={:?} | intensity={:.2} | tick_in_phase={}/{} | rain_streaks={}",
+            w.phase, w.intensity, w.ticks_in_phase, w.phase_duration, last_stats.rain_streaks
+        );
+    }
     println!(
         "Scene: world_solid_voxels={} | visible_voxels={} | chunks={} | visible_faces={} | culled_faces={} | entities_drawn={}/{} | sparks={} | triangles_submitted={} | triangles_rasterized={} | active_lights={}",
         scene.sim.voxels().solid_voxel_count(),
@@ -197,7 +212,7 @@ fn main() {
         last_stats.active_lights,
     );
     println!(
-        "Runners: vending_runner={:?} (atlas #{}) | rooftop_runner={:?} (atlas #{})",
+        "Runners: ground_sheltered={:?} (atlas #{}) | rooftop_exposed={:?} (atlas #{})",
         runner_vending_state.expression,
         runner_vending_state.expression_atlas_index,
         runner_rooftop_state.expression,
@@ -235,6 +250,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-movement/manifest.toml",
         "crates/slice-needs/manifest.toml",
         "crates/slice-faulty-vending/manifest.toml",
+        "crates/slice-acid-rain/manifest.toml",
     ];
 
     for rel in manifest_paths {

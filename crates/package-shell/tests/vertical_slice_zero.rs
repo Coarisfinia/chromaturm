@@ -130,7 +130,7 @@ fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
     use chromaturm_shell::scene::build_rooftop_demo_scene;
 
     // 1. Full 2-level tactical scene with all 4 slices live.
-    let full_scene = build_rooftop_demo_scene(16, CameraPreset::Tactical);
+    let full_scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, false);
     assert!(full_scene.sim.voxels().solid_voxel_count() > 200);
     assert!(!full_scene.dirty_chunks_remeshed.is_empty());
     assert_eq!(full_scene.consumer.renderable_count(), 4);
@@ -158,6 +158,7 @@ fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
         lights: &full_scene.accent_lights,
         cutaway_y: 16,
         dynamic_mesh: Some(&full_dynamic),
+        weather: full_scene.weather,
     });
     assert_eq!(
         full_stats.solid_voxels,
@@ -172,7 +173,7 @@ fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
     assert_eq!(&full_png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
 
     // 2. Cutaway close-up slices off upper roof/walls & upper-floor runner cleanly.
-    let cut_scene = build_rooftop_demo_scene(4, CameraPreset::Closeup);
+    let cut_scene = build_rooftop_demo_scene(4, CameraPreset::Closeup, false);
     renderer.set_cutaway_y(4);
     renderer.sync_dirty_chunks(cut_scene.sim.voxels(), &cut_scene.dirty_chunks_remeshed);
     let cut_dynamic = build_dynamic_voxel_mesh(
@@ -185,6 +186,7 @@ fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
         lights: &cut_scene.accent_lights,
         cutaway_y: 4,
         dynamic_mesh: Some(&cut_dynamic),
+        weather: cut_scene.weather,
     });
     assert!(cut_stats.solid_voxels < full_stats.solid_voxels);
     assert_eq!(cut_stats.dynamic_entities, 3); // Upper-floor runner hidden above y=4!
@@ -193,4 +195,84 @@ fn milestone2_four_slice_scene_and_cutaway_render_valid_pngs() {
     let cut_png = renderer.framebuffer().unwrap().encode_png();
     assert_eq!(&cut_png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
     assert_ne!(full_png, cut_png);
+}
+
+#[test]
+fn milestone3_acid_rain_event_bus_drives_exposed_vs_sheltered_reactions_and_renders() {
+    use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh_with_weather;
+    use chromaturm_shell::renderer::software::SoftwareRenderer;
+    use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
+    use chromaturm_shell::scene::build_rooftop_demo_scene;
+    use slice_acid_rain::WeatherPhase;
+
+    let scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, true);
+    assert_eq!(scene.sim.active_slice_ids().len(), 5);
+    assert!(scene.sim.active_slice_ids().contains(&"slice-acid-rain"));
+
+    // WeatherState published to TypedStore via Event Bus must be in AcidDownpour.
+    let weather = scene.weather.expect("WEATHER_STATE_KEY published");
+    assert_eq!(weather.phase, WeatherPhase::AcidDownpour);
+    assert!(weather.intensity >= 0.8);
+
+    // Exposed upper-terrace runner gets caught in AcidDownpour -> Mood penalized + Annoyed!
+    let exposed_record = scene.sim.entities().get(scene.runner_rooftop).unwrap();
+    assert!(exposed_record.needs.get(&NeedKind::Mood).unwrap() < &100.0);
+    assert_eq!(
+        scene
+            .consumer
+            .renderable(scene.runner_rooftop)
+            .unwrap()
+            .expression,
+        ExpressionId::Annoyed
+    );
+
+    // Sheltered ground-floor runner under the y = 5 roof slab stays dry & Happy (zero Mood penalty)!
+    let sheltered_record = scene.sim.entities().get(scene.runner_vending).unwrap();
+    assert_eq!(sheltered_record.needs.get(&NeedKind::Mood), None);
+    assert_eq!(
+        scene
+            .consumer
+            .renderable(scene.runner_vending)
+            .unwrap()
+            .expression,
+        ExpressionId::Happy
+    );
+
+    // Exposed rooftop kiosk sparks live during AcidDownpour via Event Bus!
+    assert!(!scene.consumer.recent_sparks().is_empty());
+    let rooftop_kiosk_id = scene.rooftop_kiosk.expect("rooftop kiosk spawned");
+    let kiosk_pos = scene
+        .sim
+        .entities()
+        .get(rooftop_kiosk_id)
+        .unwrap()
+        .transform
+        .position;
+    assert_eq!(scene.consumer.recent_sparks()[0].position, kiosk_pos);
+
+    let mut renderer = SoftwareRenderer::new(320, 180);
+    renderer.set_cutaway_y(16);
+    renderer.sync_dirty_chunks(scene.sim.voxels(), &scene.dirty_chunks_remeshed);
+    let dynamic = build_dynamic_voxel_mesh_with_weather(
+        &scene.consumer,
+        scene.interpolation_alpha,
+        16,
+        Some(scene.sim.voxels()),
+        scene.weather,
+    );
+    assert!(dynamic.rain_streak_count > 30);
+
+    let stats = renderer.render_frame(&RenderFrameInput {
+        camera: &scene.camera,
+        lights: &scene.accent_lights,
+        cutaway_y: 16,
+        dynamic_mesh: Some(&dynamic),
+        weather: scene.weather,
+    });
+    assert_eq!(stats.spark_bursts, 1);
+    assert_eq!(stats.rain_streaks, dynamic.rain_streak_count);
+    assert!(stats.triangles_rasterized > 300);
+
+    let png = renderer.framebuffer().unwrap().encode_png();
+    assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
 }

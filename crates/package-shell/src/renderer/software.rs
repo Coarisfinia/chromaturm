@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::ops::{Add, Sub};
 
 use chromaturm_core::{ChunkCoord, VoxelGrid, VoxelMaterialId};
+use slice_acid_rain::WeatherPhase;
 use slice_voxel_build::{
     MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN,
     MAT_NEON_MAGENTA,
@@ -21,8 +22,8 @@ use super::math::{Vec3f, Vec4f, aces_tonemap, linear_to_srgb_u8, smoothstep};
 use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_cutaway};
 use super::png::RgbaFramebuffer;
 use super::{
-    FrameStats, MAT_NEON_RED, MAT_SPARK_WHITE, PointLight, RenderFrameInput, RendererBackend,
-    material_style,
+    FrameStats, MAT_ACID_GREEN, MAT_ACID_RAIN_STREAK, MAT_NEON_RED, MAT_SPARK_WHITE, PointLight,
+    RenderFrameInput, RendererBackend, material_style,
 };
 
 const NEAR_CLIP_EPS: f32 = 1e-4;
@@ -94,17 +95,21 @@ impl SoftwareRenderer {
         self.chunk_meshes.len()
     }
 
-    fn paint_cyberpunk_backdrop(&mut self) {
+    fn paint_cyberpunk_backdrop(&mut self, storm_intensity: f32) {
         let w = self.width as usize;
         let h = self.height as usize;
         let inv_w = 1.0 / (w.max(1) as f32);
         let inv_h = 1.0 / (h.max(1) as f32);
+        let storm = storm_intensity.clamp(0.0, 1.0);
 
-        let zenith = Vec3f::new(0.010, 0.015, 0.038);
-        let mid_sky = Vec3f::new(0.022, 0.024, 0.062);
-        let horizon_left = Vec3f::new(0.080, 0.022, 0.095);
-        let horizon_right = Vec3f::new(0.014, 0.068, 0.098);
-        let lower_abyss = Vec3f::new(0.008, 0.010, 0.024);
+        let zenith = Vec3f::new(0.010, 0.015, 0.038).lerp(Vec3f::new(0.008, 0.032, 0.036), storm);
+        let mid_sky = Vec3f::new(0.022, 0.024, 0.062).lerp(Vec3f::new(0.014, 0.056, 0.058), storm);
+        let horizon_left =
+            Vec3f::new(0.080, 0.022, 0.095).lerp(Vec3f::new(0.025, 0.110, 0.065), storm);
+        let horizon_right =
+            Vec3f::new(0.014, 0.068, 0.098).lerp(Vec3f::new(0.018, 0.135, 0.085), storm);
+        let lower_abyss =
+            Vec3f::new(0.008, 0.010, 0.024).lerp(Vec3f::new(0.007, 0.022, 0.020), storm);
 
         for y in 0..h {
             let v = (y as f32 + 0.5) * inv_h; // 0 = top, 1 = bottom
@@ -125,7 +130,8 @@ impl SoftwareRenderer {
                 let tower_top = 0.34 + tower_hash * 0.30;
                 if v > tower_top && v < 0.82 {
                     let silhouette_fade = 1.0 - smoothstep(0.62, 0.82, v);
-                    let tower_tint = Vec3f::new(0.009, 0.011, 0.025);
+                    let tower_tint = Vec3f::new(0.009, 0.011, 0.025)
+                        .lerp(Vec3f::new(0.007, 0.020, 0.022), storm);
                     sky = sky.lerp(tower_tint, 0.55 * silhouette_fade);
 
                     // Sparse distant neon apartment windows on background towers.
@@ -136,6 +142,7 @@ impl SoftwareRenderer {
                         if win_h > 0.945 {
                             let win_col = if win_h > 0.975 {
                                 Vec3f::new(0.08, 0.55, 0.68)
+                                    .lerp(Vec3f::new(0.14, 0.72, 0.36), storm)
                             } else {
                                 Vec3f::new(0.62, 0.14, 0.42)
                             };
@@ -144,9 +151,11 @@ impl SoftwareRenderer {
                     }
                 }
 
-                // Subtle diagonal atmospheric rain haze streak.
+                // Subtle atmospheric storm rain haze in the distant sky backdrop.
                 let streak = ((u * 42.0 + v * 12.0).sin() * 0.5 + 0.5).powf(8.0);
-                sky = sky.add(Vec3f::new(0.008, 0.015, 0.024).scale(streak * 0.35));
+                let streak_col = Vec3f::new(0.008, 0.015, 0.024)
+                    .lerp(Vec3f::new(0.010, 0.036, 0.024), storm);
+                sky = sky.add(streak_col.scale(streak * (0.28 + 0.22 * storm)));
 
                 self.hdr_buffer[row_start + x] = sky;
             }
@@ -163,6 +172,7 @@ impl SoftwareRenderer {
         material: VoxelMaterialId,
         eye: Vec3f,
         lights: &[PointLight],
+        storm_intensity: f32,
         pixels_shaded: &mut usize,
     ) -> bool {
         // Screen space has +Y downward, so CCW front-facing triangles have negative signed area.
@@ -246,8 +256,16 @@ impl SoftwareRenderer {
                         ];
                         let ao = (p0 * v0.ao + p1 * v1.ao + p2 * v2.ao).clamp(0.25, 1.0);
 
-                        self.hdr_buffer[idx] =
-                            shade_fragment(world_pos, normal, uv, ao, material, eye, lights);
+                        self.hdr_buffer[idx] = shade_fragment(
+                            world_pos,
+                            normal,
+                            uv,
+                            ao,
+                            material,
+                            eye,
+                            lights,
+                            storm_intensity,
+                        );
                         *pixels_shaded += 1;
                         shaded_any = true;
                     }
@@ -416,7 +434,13 @@ impl RendererBackend for SoftwareRenderer {
     }
 
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats {
-        self.paint_cyberpunk_backdrop();
+        let storm_intensity = frame.weather.map_or(0.0, |w| match w.phase {
+            WeatherPhase::Clear => 0.0,
+            WeatherPhase::NeonDrizzle => (w.intensity * 0.55).clamp(0.0, 1.0),
+            WeatherPhase::AcidDownpour => w.intensity.clamp(0.35, 1.0),
+        });
+
+        self.paint_cyberpunk_backdrop(storm_intensity);
         self.depth_buffer.fill(f32::INFINITY);
 
         let aspect = (self.width as f32) / (self.height.max(1) as f32);
@@ -441,6 +465,7 @@ impl RendererBackend for SoftwareRenderer {
             active_chunks: self.chunk_meshes.len(),
             dynamic_entities: frame.dynamic_mesh.map_or(0, |d| d.entity_count),
             spark_bursts: frame.dynamic_mesh.map_or(0, |d| d.spark_count),
+            rain_streaks: frame.dynamic_mesh.map_or(0, |d| d.rain_streak_count),
             ..FrameStats::default()
         };
 
@@ -522,6 +547,7 @@ impl RendererBackend for SoftwareRenderer {
                         v0.material,
                         eye,
                         &active_lights,
+                        storm_intensity,
                         &mut stats.pixels_shaded,
                     ) {
                         stats.triangles_rasterized += 1;
@@ -577,6 +603,7 @@ impl RendererBackend for SoftwareRenderer {
                         v0.material,
                         eye,
                         &active_lights,
+                        storm_intensity,
                         &mut stats.pixels_shaded,
                     ) {
                         stats.triangles_rasterized += 1;
@@ -641,6 +668,7 @@ fn edge_fn(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
     (bx - ax) * (py - ay) - (by - ay) * (px - ax)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn shade_fragment(
     world_pos: Vec3f,
@@ -650,6 +678,7 @@ fn shade_fragment(
     material: VoxelMaterialId,
     eye: Vec3f,
     lights: &[PointLight],
+    storm_intensity: f32,
 ) -> Vec3f {
     let style = material_style(material);
     let edge_u = uv[0].min(1.0 - uv[0]);
@@ -727,6 +756,18 @@ fn shade_fragment(
             albedo = style.albedo;
             emissive = style.emissive_color.scale(style.emissive_strength);
         }
+        MAT_ACID_GREEN => {
+            // Glowing acid-emerald liquid tank / puddle / splash voxel.
+            let shimmer = 0.88 + 0.24 * ((world_pos.x * 6.0 + world_pos.z * 5.0).sin() * 0.5 + 0.5);
+            albedo = style.albedo.scale(shimmer);
+            emissive = style.emissive_color.scale(style.emissive_strength * shimmer);
+        }
+        MAT_ACID_RAIN_STREAK => {
+            // Crisp falling neon acid-rain voxel streak (brighter toward the leading bottom tip).
+            let tip_glow = 0.65 + 0.55 * (1.0 - uv[1]);
+            albedo = style.albedo;
+            emissive = style.emissive_color.scale(style.emissive_strength * tip_glow);
+        }
         _ => {
             albedo = albedo.scale(0.8 + 0.2 * bevel);
         }
@@ -734,15 +775,19 @@ fn shade_fragment(
 
     let view_dir = eye.sub(world_pos).normalize();
 
-    // Hemisphere ambient lighting (cool night sky above, purple-cyan city bounce below).
+    // Hemisphere ambient lighting (cool night sky above, purple-cyan city bounce below;
+    // shifts toward sickly acid-emerald storm tint during active acid rain).
     let hemi_t = normal.y * 0.5 + 0.5;
-    let sky_ambient = Vec3f::new(0.075, 0.105, 0.195);
-    let ground_ambient = Vec3f::new(0.048, 0.022, 0.082);
+    let sky_ambient = Vec3f::new(0.075, 0.105, 0.195)
+        .lerp(Vec3f::new(0.058, 0.165, 0.125), storm_intensity);
+    let ground_ambient = Vec3f::new(0.048, 0.022, 0.082)
+        .lerp(Vec3f::new(0.032, 0.070, 0.055), storm_intensity);
     let ambient = ground_ambient.lerp(sky_ambient, hemi_t).scale(ao);
 
     // Directional moonlight key light + opposite cool-magenta rim fill for crisp 3D readability.
     let key_dir = Vec3f::new(0.42, 0.80, 0.42).normalize();
-    let key_color = Vec3f::new(0.36, 0.44, 0.64);
+    let key_color = Vec3f::new(0.36, 0.44, 0.64)
+        .lerp(Vec3f::new(0.24, 0.52, 0.44), storm_intensity * 0.75);
     let key_ndotl = normal.dot(key_dir).max(0.0);
     let key_half = key_dir.add(view_dir).normalize();
     let key_spec = normal.dot(key_half).max(0.0).powf(shininess) * spec_strength * 0.36;
@@ -798,9 +843,11 @@ fn shade_fragment(
         }
     }
 
-    // Subtle grazing Fresnel rim from night sky on wet/metallic edges.
+    // Subtle grazing Fresnel rim from night sky (or acid-emerald storm sheen) on wet/metallic edges.
     let fresnel = (1.0 - normal.dot(view_dir).max(0.0)).powf(3.0);
-    color = color.add(Vec3f::new(0.04, 0.09, 0.15).scale(fresnel * spec_strength * 0.35 * ao));
+    let rim_col = Vec3f::new(0.04, 0.09, 0.15)
+        .lerp(Vec3f::new(0.06, 0.22, 0.12), storm_intensity);
+    color = color.add(rim_col.scale(fresnel * spec_strength * (0.35 + 0.45 * storm_intensity) * ao));
 
     color.add(emissive)
 }
@@ -849,6 +896,7 @@ mod tests {
             lights: &[],
             cutaway_y: 16,
             dynamic_mesh: None,
+            weather: None,
         });
 
         assert_eq!(stats.active_chunks, 1);

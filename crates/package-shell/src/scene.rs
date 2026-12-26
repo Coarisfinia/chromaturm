@@ -1,18 +1,25 @@
-//! Milestone 2 Full 4-Slice Cyberpunk Rooftop Scene driven through `chromaturm-core`'s
+//! Milestone 2 & 3 Cyberpunk Rooftop Scene driven through `chromaturm-core`'s
 //! fixed-timestep `Simulation` + `RenderDeltaConsumer`.
 //!
-//! All four uniform vertical slices actively contribute to the rendered frame:
+//! All uniform vertical slices actively contribute via the Central Event Bus:
 //! - `slice-voxel-build`: constructs the 2-level cyberpunk rooftop apartment & catwalk
-//! - `slice-movement`: walks both runners smoothly along waypoints (`TransformDelta` interpolation)
+//! - `slice-movement`: walks runners smoothly along floors (`TransformDelta` interpolation)
 //! - `slice-needs`: tracks colonist needs/expressions and provides `slice_needs:neon_bed`
-//! - `slice-faulty-vending`: triggers a malfunction on the synth-noodle vending machine,
-//!   emitting `SparkEffectEvent`, `LightDelta`, mood penalty, and `ExpressionId::Annoyed`.
+//! - `slice-faulty-vending`: triggers vending malfunction sparks + `Annoyed` in clear mode
+//! - `slice-acid-rain` (when `--acid-rain` is enabled): cycles `Clear -> NeonDrizzle ->
+//!   AcidDownpour` via the Event Bus, publishing `WEATHER_STATE_KEY` to `TypedStore`,
+//!   making exposed rooftop pawns `Annoyed` and sparking exposed rooftop electronics while
+//!   sheltered ground-floor entities beneath the `y = 5` roof slab remain dry & `Happy`.
 
 use std::ops::Add;
 
 use chromaturm_core::{
-    ChunkCoord, CoreCommand, DispenseItemCmd, EntityId, Simulation, SimulationConfig,
-    SpawnEntityCmd, Transform, Vec3, VoxelPos,
+    ChunkCoord, CoreCommand, DispenseItemCmd, EntityId, MoveEntityCmd, Simulation,
+    SimulationConfig, SpawnEntityCmd, Transform, TypedStore, Vec3, VoxelPos,
+};
+use slice_acid_rain::{
+    AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
+    WeatherState,
 };
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::MovementSlice;
@@ -26,7 +33,7 @@ use crate::render_consumer::RenderDeltaConsumer;
 use crate::renderer::math::Vec3f;
 use crate::renderer::{Camera, CameraPreset, PointLight};
 
-/// Built Milestone 2 simulation world + shell delta consumer ready for rendering.
+/// Built simulation world + shell delta consumer + live `TypedStore` weather state.
 #[derive(Debug)]
 pub struct RooftopDemoScene {
     pub sim: Simulation,
@@ -36,6 +43,8 @@ pub struct RooftopDemoScene {
     pub runner_vending: EntityId,
     pub runner_rooftop: EntityId,
     pub neon_bed: EntityId,
+    pub rooftop_kiosk: Option<EntityId>,
+    pub weather: Option<WeatherState>,
     pub camera: Camera,
     pub camera_preset: CameraPreset,
     pub interpolation_alpha: f32,
@@ -64,11 +73,12 @@ pub fn camera_for_preset(preset: CameraPreset) -> Camera {
     }
 }
 
-/// Populates a 2-level cyberpunk rooftop building & all 4 slices, stepping the simulation
-/// so the final tick delivers live movement deltas, sparks, lights, and expression changes.
+/// Populates the 2-level cyberpunk rooftop building (4 slices by default, 5 slices when
+/// `acid_rain` is `true`) and steps fixed-timestep simulation ticks via the Event Bus.
 pub fn build_rooftop_demo_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
+    acid_rain: bool,
 ) -> RooftopDemoScene {
     let mut sim = Simulation::new(SimulationConfig {
         tick_hz: 20,
@@ -86,27 +96,43 @@ pub fn build_rooftop_demo_scene(
         .expect("mount slice-movement");
     sim.mount_slice(Box::new(NeedsSlice::default()))
         .expect("mount slice-needs");
-    // 100% malfunction probability in this demo run so spark + Annoyed reaction always fires.
+    // 100% malfunction probability in clear-mode vending demo so spark + Annoyed always fires.
     sim.mount_slice(Box::new(FaultyVendingSlice::new(0x2077, 100)))
         .expect("mount slice-faulty-vending");
 
+    if acid_rain {
+        // Transitions Clear (ticks 0..2) -> NeonDrizzle (ticks 3..4) -> AcidDownpour (ticks 5..6+)
+        // strictly via Central Event Bus ticks after the 2-level voxel roof is built.
+        let rain_slice = AcidRainSlice::new(AcidRainConfig {
+            seed: 0xAC1D_2077,
+            clear_ticks: 3,
+            drizzle_ticks: 2,
+            downpour_ticks: 20,
+            phase_jitter_ticks: 0,
+            exposed_mood_penalty: 5.0,
+            spark_interval_ticks: 1,
+        });
+        sim.mount_slice(Box::new(rain_slice))
+            .expect("mount slice-acid-rain");
+    }
+
     // Seed entities from all slices via typed CoreCommands:
-    // EntityId(0,1): ground-floor synth-noodle vending machine facing +Z into the open arcade.
+    // EntityId(0,1): ground-floor synth-noodle vending machine sheltered under the y = 5 roof slab.
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: "slice_faulty_vending:synth_noodle_vender".into(),
         transform: Transform::from_xyz(5.6, 1.0, 1.8),
         mesh: None,
     }));
-    // EntityId(1,1): runner walking up to the vending machine (will get sparked & Annoyed).
+    // EntityId(1,1): ground-floor runner under the cantilevered y = 5 roof slab (stays dry in rain).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(7.6, 1.0, 3.7),
+        transform: Transform::from_xyz(6.2, 1.0, 3.7),
         mesh: None,
     }));
-    // EntityId(2,1): second runner strolling on the upper second-floor rooftop terrace (y = 6.0).
+    // EntityId(2,1): upper-terrace runner on the exposed y = 6.0 rooftop deck (no roof above).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(2.1, 6.0, 3.2),
+        transform: Transform::from_xyz(2.8, 6.0, 3.4),
         mesh: None,
     }));
     // EntityId(3,1): neon apartment bed sheltered inside the ground-floor sleeping alcove.
@@ -115,6 +141,33 @@ pub fn build_rooftop_demo_scene(
         transform: Transform::from_xyz(1.9, 1.0, 2.5),
         mesh: None,
     }));
+
+    if acid_rain {
+        // EntityId(4,1): exposed outdoor electronic kiosk on the upper rooftop terrace (x=2, z=3, y=6)
+        // — no solid roof above, so AcidRainSlice emits live short-circuit sparks via the Event Bus!
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "slice_faulty_vending:synth_noodle_vender".into(),
+            transform: Transform::from_xyz(2.3, 6.0, 3.6),
+            mesh: None,
+        }));
+        // EntityId(5,1): rooftop rainwater collector tank (`slice_acid_rain:rain_collector`).
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_RAIN_COLLECTOR.into(),
+            transform: Transform::from_xyz(5.4, 6.0, 1.8),
+            mesh: None,
+        }));
+        // EntityId(6,1) & (7,1): glowing acid puddles (`slice_acid_rain:acid_puddle`) on exposed decks.
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_ACID_PUDDLE.into(),
+            transform: Transform::from_xyz(4.0, 6.0, 4.7),
+            mesh: None,
+        }));
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_ACID_PUDDLE.into(),
+            transform: Transform::from_xyz(8.2, 1.0, 7.6),
+            mesh: None,
+        }));
+    }
 
     // Tick 0: spawn entities and begin placing voxels.
     let d0 = sim.sim_tick();
@@ -125,20 +178,21 @@ pub fn build_rooftop_demo_scene(
     let runner_vending = ids[1];
     let runner_rooftop = ids[2];
     let neon_bed = ids[3];
+    let rooftop_kiosk = if acid_rain { Some(ids[4]) } else { None };
 
     // Ticks 1..=4: complete 2-level voxel build and walk both runners smoothly across their floors.
     for step in 1..=4 {
         let t = step as f32 / 4.0;
-        let vending_pos = Vec3::new(7.6, 1.0, 3.7).lerp(Vec3::new(5.6, 1.0, 3.7), t);
-        let rooftop_pos = Vec3::new(2.1, 6.0, 3.2).lerp(Vec3::new(3.9, 6.0, 3.6), t);
-        sim.enqueue_command(CoreCommand::MoveEntity(chromaturm_core::MoveEntityCmd {
+        let vending_pos = Vec3::new(6.2, 1.0, 3.7).lerp(Vec3::new(5.6, 1.0, 3.7), t);
+        let rooftop_pos = Vec3::new(2.8, 6.0, 3.4).lerp(Vec3::new(4.1, 6.0, 3.7), t);
+        sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
             entity: runner_vending,
             transform: Transform {
                 position: vending_pos,
                 ..Transform::IDENTITY
             },
         }));
-        sim.enqueue_command(CoreCommand::MoveEntity(chromaturm_core::MoveEntityCmd {
+        sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
             entity: runner_rooftop,
             transform: Transform {
                 position: rooftop_pos,
@@ -149,24 +203,29 @@ pub fn build_rooftop_demo_scene(
         consumer.consume(delta);
     }
 
-    // Queue synth-noodle dispense right before Tick 5 so ItemDispensed fires on Tick 6 (final tick).
-    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
-        dispenser: vender,
-        recipient: runner_vending,
-        item_element_id: "slice_faulty_vending:synth_noodles".into(),
-    }));
-    sim.enqueue_command(CoreCommand::MoveEntity(chromaturm_core::MoveEntityCmd {
+    if !acid_rain {
+        // In clear mode, dispense synth noodles on Tick 5 so FaultyVendingSlice sparks on Tick 6.
+        sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
+            dispenser: vender,
+            recipient: runner_vending,
+            item_element_id: "slice_faulty_vending:synth_noodles".into(),
+        }));
+    }
+    sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
         entity: runner_rooftop,
-        transform: Transform::from_xyz(4.3, 6.0, 3.7),
+        transform: Transform::from_xyz(4.4, 6.0, 3.8),
     }));
 
-    // Tick 5: DispenseItem emits ItemDispensed for Tick 6.
+    // Tick 5: In clear mode, ItemDispensed queues for Tick 6; in acid-rain mode, AcidDownpour begins!
     let d5 = sim.sim_tick();
     consumer.consume(d5);
 
-    // Tick 6 (final tick): FaultyVendingSlice emits spark + light_delta + Annoyed expression!
-    // Also step rooftop runner one more increment so TransformDelta interpolation is live at render time.
-    sim.enqueue_command(CoreCommand::MoveEntity(chromaturm_core::MoveEntityCmd {
+    // Tick 6 (final tick):
+    // - Clear mode: FaultyVendingSlice emits spark + light_delta + Annoyed on ground runner.
+    // - Acid-rain mode: AcidRainSlice (in AcidDownpour) emits Mood penalty + Annoyed on the
+    //   exposed rooftop runner + short-circuit sparks on the exposed rooftop kiosk, while the
+    //   sheltered ground-floor runner stays dry & Happy under the y = 5 roof slab!
+    sim.enqueue_command(CoreCommand::MoveEntity(MoveEntityCmd {
         entity: runner_rooftop,
         transform: Transform::from_xyz(4.7, 6.0, 3.8),
     }));
@@ -175,12 +234,17 @@ pub fn build_rooftop_demo_scene(
 
     let dirty_chunks_remeshed = consumer.drain_remesh_queue();
     let camera = camera_for_preset(camera_preset);
+    let weather = sim.store().get(WEATHER_STATE_KEY).ok().flatten();
 
     // Combine subtle scene accent lights with live RenderDelta::light_deltas.
     let mut accent_lights = vec![
         PointLight {
             position: Vec3f::new(9.8, 1.6, 5.5),
-            color: Vec3f::new(0.04, 0.88, 1.0),
+            color: if acid_rain {
+                Vec3f::new(0.14, 0.96, 0.44)
+            } else {
+                Vec3f::new(0.04, 0.88, 1.0)
+            },
             intensity: 1.25,
             radius: 8.0,
         },
@@ -193,7 +257,6 @@ pub fn build_rooftop_demo_scene(
     ];
     for &delta_light in consumer.active_lights() {
         let mut light = PointLight::from(delta_light);
-        // Elevate vending spark light slightly to align with the front dispenser burst.
         light.position = light.position.add(Vec3f::new(0.0, 1.35, 0.85));
         light.radius = light.radius.max(6.0);
         accent_lights.push(light);
@@ -207,6 +270,8 @@ pub fn build_rooftop_demo_scene(
         runner_vending,
         runner_rooftop,
         neon_bed,
+        rooftop_kiosk,
+        weather,
         camera,
         camera_preset,
         interpolation_alpha: 0.5,

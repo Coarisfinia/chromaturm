@@ -12,6 +12,7 @@ pub mod software;
 use std::fmt;
 
 use chromaturm_core::{ChunkCoord, LightDelta, VoxelGrid, VoxelMaterialId};
+use slice_acid_rain::WeatherState;
 use slice_voxel_build::{
     MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN,
     MAT_NEON_MAGENTA,
@@ -21,9 +22,11 @@ use self::entities::DynamicVoxelMesh;
 use self::math::{Mat4, Vec3f};
 use self::png::RgbaFramebuffer;
 
-/// Renderer-side palette IDs for reactive entity expression visors & spark voxel bursts.
+/// Renderer-side palette IDs for reactive entity expression visors, sparks, and acid rain voxels.
 pub const MAT_NEON_RED: VoxelMaterialId = 7;
 pub const MAT_SPARK_WHITE: VoxelMaterialId = 8;
+pub const MAT_ACID_GREEN: VoxelMaterialId = 9;
+pub const MAT_ACID_RAIN_STREAK: VoxelMaterialId = 10;
 
 /// Named camera framing presets selectable via `--camera <tactical|closeup>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,6 +168,20 @@ pub fn material_style(material: VoxelMaterialId) -> MaterialStyle {
             emissive_color: Vec3f::new(1.0, 0.86, 0.45),
             emissive_strength: 3.5,
         },
+        MAT_ACID_GREEN => MaterialStyle {
+            albedo: Vec3f::new(0.06, 0.95, 0.22),
+            specular: 0.85,
+            shininess: 72.0,
+            emissive_color: Vec3f::new(0.08, 0.98, 0.24),
+            emissive_strength: 1.95,
+        },
+        MAT_ACID_RAIN_STREAK => MaterialStyle {
+            albedo: Vec3f::new(0.12, 1.0, 0.42),
+            specular: 0.5,
+            shininess: 48.0,
+            emissive_color: Vec3f::new(0.12, 0.98, 0.36),
+            emissive_strength: 1.85,
+        },
         _ => MaterialStyle {
             albedo: Vec3f::new(0.35, 0.35, 0.40),
             specular: 0.25,
@@ -182,6 +199,7 @@ pub struct RenderFrameInput<'a> {
     pub lights: &'a [PointLight],
     pub cutaway_y: i32,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
+    pub weather: Option<WeatherState>,
 }
 
 /// Telemetry returned by [`RendererBackend::render_frame`].
@@ -195,6 +213,7 @@ pub struct FrameStats {
     pub culled_faces: usize,
     pub dynamic_entities: usize,
     pub spark_bursts: usize,
+    pub rain_streaks: usize,
     pub triangles_submitted: usize,
     pub triangles_rasterized: usize,
     pub active_lights: usize,

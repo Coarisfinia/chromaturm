@@ -6,7 +6,8 @@
 
 use std::ops::Add;
 
-use chromaturm_core::{ExpressionId, SparkEffectEvent, VoxelMaterialId};
+use chromaturm_core::{ExpressionId, SparkEffectEvent, VoxelGrid, VoxelMaterialId, VoxelPos};
+use slice_acid_rain::{WeatherPhase, WeatherState};
 use slice_voxel_build::{
     MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN, MAT_NEON_MAGENTA,
 };
@@ -15,9 +16,9 @@ use crate::render_consumer::RenderDeltaConsumer;
 
 use super::math::Vec3f;
 use super::mesher::VoxelVertex;
-use super::{MAT_NEON_RED, MAT_SPARK_WHITE, PointLight};
+use super::{MAT_ACID_GREEN, MAT_ACID_RAIN_STREAK, MAT_NEON_RED, MAT_SPARK_WHITE, PointLight};
 
-/// Dynamic voxel-box mesh built per frame from `RenderDeltaConsumer` entities and sparks.
+/// Dynamic voxel-box mesh built per frame from `RenderDeltaConsumer` entities, sparks, and weather.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicVoxelMesh {
     pub vertices: Vec<VoxelVertex>,
@@ -25,6 +26,7 @@ pub struct DynamicVoxelMesh {
     pub lights: Vec<PointLight>,
     pub entity_count: usize,
     pub spark_count: usize,
+    pub rain_streak_count: usize,
 }
 
 impl DynamicVoxelMesh {
@@ -39,6 +41,18 @@ pub fn build_dynamic_voxel_mesh(
     consumer: &RenderDeltaConsumer,
     alpha: f32,
     cutaway_y: i32,
+) -> DynamicVoxelMesh {
+    build_dynamic_voxel_mesh_with_weather(consumer, alpha, cutaway_y, None, None)
+}
+
+/// Builds blocky voxel assemblies for live entities, spark bursts, and weather-driven
+/// roof-aware acid-rain streaks (`slice-acid-rain`), strictly using simple voxel boxes.
+pub fn build_dynamic_voxel_mesh_with_weather(
+    consumer: &RenderDeltaConsumer,
+    alpha: f32,
+    cutaway_y: i32,
+    grid: Option<&VoxelGrid>,
+    weather: Option<WeatherState>,
 ) -> DynamicVoxelMesh {
     let mut mesh = DynamicVoxelMesh::default();
     let cutaway_limit = cutaway_y as f32 + 0.05;
@@ -63,6 +77,13 @@ pub fn build_dynamic_voxel_mesh(
             append_runner_pawn(&mut mesh, pos, renderable.expression);
         } else if id.contains("neon_bed") || id.contains("bed") {
             append_neon_bed(&mut mesh, pos);
+        } else if id.contains("rain_collector") {
+            append_rain_collector(&mut mesh, pos);
+        } else if id.contains("acid_puddle") {
+            append_acid_puddle(&mut mesh, pos);
+        } else if id.contains("terminal") || id.contains("electronic") || id.contains("outdoor_gear")
+        {
+            append_rooftop_terminal(&mut mesh, pos);
         } else {
             append_generic_voxel_prop(&mut mesh, pos);
         }
@@ -75,6 +96,12 @@ pub fn build_dynamic_voxel_mesh(
         }
         mesh.spark_count += 1;
         append_spark_burst(&mut mesh, pos, spark);
+    }
+
+    if let (Some(voxel_grid), Some(weather_state)) = (grid, weather)
+        && weather_state.phase != WeatherPhase::Clear
+    {
+        append_acid_rain_streaks(&mut mesh, voxel_grid, weather_state, cutaway_y);
     }
 
     mesh
@@ -297,6 +324,230 @@ fn append_generic_voxel_prop(mesh: &mut DynamicVoxelMesh, base: Vec3f) {
         base.add(Vec3f::new(0.18, 0.96, 0.18)),
         MAT_NEON_AMBER,
     );
+}
+
+/// Simple blocky voxel rainwater collector tank for `slice_acid_rain:rain_collector`.
+fn append_rain_collector(mesh: &mut DynamicVoxelMesh, base: Vec3f) {
+    // Dark steel catchment base & corner struts.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.46, 0.0, -0.46)),
+        base.add(Vec3f::new(0.46, 0.20, 0.46)),
+        MAT_CHROME_STEEL,
+    );
+    // Glowing acid-green collected liquid tank core.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.34, 0.20, -0.34)),
+        base.add(Vec3f::new(0.34, 0.92, 0.34)),
+        MAT_ACID_GREEN,
+    );
+    // Top steel funnel rim blocks.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.48, 0.92, -0.48)),
+        base.add(Vec3f::new(0.48, 1.08, -0.34)),
+        MAT_CHROME_STEEL,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.48, 0.92, 0.34)),
+        base.add(Vec3f::new(0.48, 1.08, 0.48)),
+        MAT_CHROME_STEEL,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.48, 0.92, -0.34)),
+        base.add(Vec3f::new(-0.34, 1.08, 0.34)),
+        MAT_CHROME_STEEL,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(0.34, 0.92, -0.34)),
+        base.add(Vec3f::new(0.48, 1.08, 0.34)),
+        MAT_CHROME_STEEL,
+    );
+
+    mesh.lights.push(PointLight {
+        position: base.add(Vec3f::new(0.0, 1.15, 0.0)),
+        color: Vec3f::new(0.18, 1.0, 0.40),
+        intensity: 1.5,
+        radius: 5.5,
+    });
+}
+
+/// Simple blocky glowing acid puddle slab for `slice_acid_rain:acid_puddle`.
+fn append_acid_puddle(mesh: &mut DynamicVoxelMesh, base: Vec3f) {
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.55, 0.0, -0.42)),
+        base.add(Vec3f::new(0.55, 0.07, 0.42)),
+        MAT_ACID_GREEN,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.32, 0.0, 0.42)),
+        base.add(Vec3f::new(0.28, 0.06, 0.62)),
+        MAT_ACID_GREEN,
+    );
+
+    mesh.lights.push(PointLight {
+        position: base.add(Vec3f::new(0.0, 0.45, 0.0)),
+        color: Vec3f::new(0.16, 1.0, 0.36),
+        intensity: 1.15,
+        radius: 4.5,
+    });
+}
+
+/// Simple blocky rooftop relay terminal for exposed outdoor electronics (`AcidRainSlice` sparks).
+fn append_rooftop_terminal(mesh: &mut DynamicVoxelMesh, base: Vec3f) {
+    // Steel pedestal & dark server chassis.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.44, 0.0, -0.36)),
+        base.add(Vec3f::new(0.44, 0.20, 0.38)),
+        MAT_CHROME_STEEL,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.40, 0.20, -0.32)),
+        base.add(Vec3f::new(0.40, 1.42, 0.30)),
+        MAT_NEON_CONCRETE,
+    );
+    // Steel roof cap & antenna post.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.44, 1.42, -0.36)),
+        base.add(Vec3f::new(0.44, 1.56, 0.34)),
+        MAT_CHROME_STEEL,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(0.22, 1.56, -0.10)),
+        base.add(Vec3f::new(0.34, 1.98, 0.02)),
+        MAT_CHROME_STEEL,
+    );
+    // Front glowing cyan telemetry display & amber warning strip.
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.30, 0.78, 0.28)),
+        base.add(Vec3f::new(0.30, 1.28, 0.36)),
+        MAT_NEON_CYAN,
+    );
+    push_voxel_box(
+        mesh,
+        base.add(Vec3f::new(-0.26, 0.42, 0.28)),
+        base.add(Vec3f::new(0.26, 0.56, 0.35)),
+        MAT_NEON_AMBER,
+    );
+}
+
+/// Emits deterministic falling simple blocky voxel rain streaks & exposed-surface splash pips
+/// strictly above the highest solid voxel in each column so rain never clips into sheltered rooms.
+fn append_acid_rain_streaks(
+    mesh: &mut DynamicVoxelMesh,
+    grid: &VoxelGrid,
+    weather: WeatherState,
+    cutaway_y: i32,
+) {
+    let intensity = weather.intensity.clamp(0.2, 1.0);
+    let is_downpour = weather.phase == WeatherPhase::AcidDownpour;
+    let streak_layers = if is_downpour { 2 } else { 1 };
+    let max_scan_y = cutaway_y.clamp(0, 12);
+
+    // Deterministic grid across the rooftop footprint + immediate outer air perimeter.
+    for gx in -1_i32..=11 {
+        for gz in -1_i32..=11 {
+            // Keep the corner antenna beacon column uncluttered for clean silhouette framing.
+            if gx <= 0 && gz <= 0 {
+                continue;
+            }
+            let h = rain_hash(gx, gz, weather.ticks_in_phase);
+            // Keep density crisp & atmospheric without obscuring characters or signage.
+            let threshold = if is_downpour { 0.64 } else { 0.80 };
+            if h < threshold {
+                continue;
+            }
+
+            let top_solid_y = highest_solid_y_in_column(grid, gx, gz, max_scan_y);
+            let floor_surface_y = top_solid_y.map_or(0.0, |y| (y + 1) as f32);
+
+            let jitter_x = rain_hash(gx * 13 + 7, gz * 17 + 3, 1) * 0.72 + 0.14;
+            let jitter_z = rain_hash(gx * 19 + 5, gz * 23 + 11, 2) * 0.72 + 0.14;
+            let rx = gx as f32 + jitter_x;
+            let rz = gz as f32 + jitter_z;
+
+            // Place a tiny glowing acid-green voxel splash pip where rain hits exposed roof/plaza.
+            if top_solid_y.is_some() && h > 0.74 {
+                push_voxel_box(
+                    mesh,
+                    Vec3f::new(rx - 0.055, floor_surface_y, rz - 0.055),
+                    Vec3f::new(rx + 0.055, floor_surface_y + 0.07, rz + 0.055),
+                    MAT_ACID_GREEN,
+                );
+            }
+
+            for layer in 0..streak_layers {
+                let h_y = rain_hash(
+                    gx * 31 + layer * 11,
+                    gz * 29 + layer * 7,
+                    weather.ticks_in_phase + 5,
+                );
+                let length = 0.58 + h_y * 0.58 * intensity;
+                let base_y = floor_surface_y + 0.45 + (layer as f32) * 2.8 + h_y * 2.5;
+                if base_y + length > 11.2 {
+                    continue;
+                }
+                let half_w = if is_downpour { 0.025 } else { 0.020 };
+                let mat = if h_y > 0.50 {
+                    MAT_ACID_RAIN_STREAK
+                } else {
+                    MAT_ACID_GREEN
+                };
+
+                push_voxel_box(
+                    mesh,
+                    Vec3f::new(rx - half_w, base_y, rz - half_w),
+                    Vec3f::new(rx + half_w, base_y + length, rz + half_w),
+                    mat,
+                );
+                mesh.rain_streak_count += 1;
+            }
+        }
+    }
+
+    // Soft acid-emerald atmospheric bounce lights across the exposed upper terrace & outer plaza.
+    let storm_boost = if is_downpour { 1.45 } else { 0.75 } * intensity;
+    mesh.lights.push(PointLight {
+        position: Vec3f::new(4.5, 8.2, 4.2),
+        color: Vec3f::new(0.18, 1.0, 0.42),
+        intensity: storm_boost,
+        radius: 9.5,
+    });
+    mesh.lights.push(PointLight {
+        position: Vec3f::new(9.0, 3.2, 8.5),
+        color: Vec3f::new(0.14, 0.95, 0.46),
+        intensity: storm_boost * 0.9,
+        radius: 8.5,
+    });
+}
+
+fn highest_solid_y_in_column(grid: &VoxelGrid, x: i32, z: i32, max_y: i32) -> Option<i32> {
+    (0..=max_y)
+        .rev()
+        .find(|&y| grid.get(VoxelPos::new(x, y, z)) != 0)
+}
+
+#[inline]
+fn rain_hash(x: i32, z: i32, salt: u32) -> f32 {
+    let mut n = (x as u32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((z as u32).wrapping_mul(668_265_263))
+        .wrapping_add(salt.wrapping_mul(1_442_695_041));
+    n ^= n >> 13;
+    n = n.wrapping_mul(1_274_126_177);
+    n ^= n >> 16;
+    (n & 0xFFFF) as f32 / 65_535.0
 }
 
 /// Blocky burst of glowing amber/white spark cubes emitted from a `SparkEffectEvent`.
