@@ -16,6 +16,7 @@
   * **`Tempo`** — physical pace, reflexes, work & movement cadence
   * **`Stability`** — mental & physical resilience against stress, acid rain, withdrawal, and cyberpsychosis
   * **Core Tradeoff Principle:** Many gameplay features, augments, and consumables that boost one baseline stat lower one or more others (e.g., canned coffee grants `+4 Tempo` at the cost of `-3 Stability`; nanomesh grants `+5 Stability` & health regen at the cost of `-3 Bandwidth`). All other stats—needs, health, injuries, cyber-augments, and toggleable addictions—are plug-in slices registered against the domain-agnostic `slice-pawn-stats` ledger.
+  * **Transparent Cross-Stat Influences & `(?)` Docs Popover:** Stats influencing each other are actively encouraged and always transparent to the player. Every stat in the UI displays a circular **`?`** button next to it that opens a live docs popover populated directly from registered slice metadata and active modifiers—showing what the stat governs, its base vs. effective ceiling (including `30+` ceiling-raisers), every active source/tradeoff currently pushing it up or down, and which mounted slices/stats influence or depend on it (zero hardcoded stale wiki text).
 
 ---
 
