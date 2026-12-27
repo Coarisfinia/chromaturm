@@ -106,17 +106,23 @@ To keep the WASM boundary fast without chatty FFI overhead while keeping causal 
 
 ## 5. Rendering & UI Architecture (`wgpu` + `winit` + `egui`)
 
+**Primary Camera & Perspective (2.5D Side-View Cross-Section):**
+* **Side-View Dollhouse Camera (`8–12°` gentle downward tilt):** Looks straight into the sliced front face of the tower (*Fallout Shelter* × *Project Highrise* × *The Sims* in wet neon cyberpunk) with a subtle downward tilt so floor tiles, furniture spacing, wet reflections, and room depth remain crisp and readable.
+* **Always-Hidden Front Wall + Flexible Back Depth:** The camera-facing front facade (`front_cutaway_z`) is always automatically culled/hidden with clean architectural cross-section framing. Rooms default to **6 tiles deep** extending away from the camera, **never locked in**—slices declare and build whatever extra depth toward the back they need (e.g., deep server vaults, transit bays, rooftop pads).
+* **Single Megablock Now, Horizontally Expandable via Slices:** Starts as one vertical tower (~24–32 tiles wide, stacking up & digging down) with zero hardcoded horizontal limits in Core so future DLC-style slices can expand sideways into adjacent towers and skybridges.
+* **Smooth Macro-to-Micro Zoom:** Continuous zoom from **macro tower view** (8–15+ glowing floors at once against a parallax rainy skyline) right into a **single-room close-up** for micro *Sims* domesticity.
+
 Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay fast without over-engineering v1:
-- **v1 (Step 2):** A single cohesive **stylized-voxel + articulated-voxel-pawn** pipeline (100% aligned with `AGENTS.md`'s simple-voxel rule) with face-culled/2D greedy chunk meshing, 4-corner vertex AO, watertight capped floor cutaways, 2D expressive face decals, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
+- **v1 (Step 2):** A single cohesive **stylized-voxel + articulated-voxel-pawn** 2.5D side-view pipeline (100% aligned with `AGENTS.md`'s simple-voxel rule) with face-culled/2D greedy chunk meshing, 4-corner vertex AO, front-wall auto-culling + optional floor cutaways, 2D expressive face decals, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
 - **Later Milestone (Step 6 — Post-Benchmark Polish & AAA Scaling):** Dual-Scale `.glb`/voxel pipeline, Local Asset Baker, GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling, Triplanar PBR + GTAO, VAT compute skinning, and Clustered Forward+ — unlocked only when Step 4 benchmarks or real `.glb` art assets demand them.
 
 ### A. Decoupled Sync: The Typed `RenderDelta` Stream *(v1)*
 * **Simulation (Thin Core):** Runs at a fixed tick (20–30 Hz). At the end of each tick, it emits a strictly typed `RenderDelta` buffer containing only what changed: dirty voxel chunk snapshots (`Option<Arc<VoxelChunk>>`), updated entity transforms, animation/expression IDs, and light/spark deltas.
 * **Renderer (`wgpu` Shell):** Runs uncapped (60–144+ FPS), consumes `RenderDelta` (never reading `Simulation::voxels()` directly), updates per-chunk GPU buffers, and smoothly interpolates colonist transforms between Tick $N-1$ and Tick $N$. Zero lock contention.
 
-### B. Voxel Buildings & Watertight Floor Cutaways *(v1)*
-* **Chunking & Per-Chunk Meshing:** World is partitioned into `32×32×32` chunks. Dirty chunks are face-culled / 2D greedy meshed with 4-corner vertex AO and uploaded to per-chunk GPU vertex/index buffers.
-* **Watertight Floor Cutaways:** Slicing at `cutaway_y` cleanly caps exposed wall cross-sections (solid top caps rather than hollow discarded walls) and hides upper-floor entities/effects above the cutaway plane.
+### B. 2.5D Side-View Cross-Section & Voxel Buildings *(v1)*
+* **Chunking & Per-Chunk Meshing:** World is partitioned into `32×32×32` sparse chunks (unbounded horizontally, vertically, and toward the back). Dirty chunks are face-culled / 2D greedy meshed with 4-corner vertex AO and uploaded to per-chunk GPU vertex/index buffers.
+* **Front-Wall Auto-Culling (`front_cutaway_z`) & Watertight Framing:** The camera-facing front plane is automatically hidden with clean solid cross-section framing on sliced walls/floors, while optional `cutaway_y` / X-ray overlays remain available for utility inspection.
 
 ### C. Colonists & Props *(v1)*
 * **Articulated Simple Voxel Assemblies:** Colonists and props render from data-driven voxel box prefabs (head/torso/arms/legs, vending kiosks, beds, rain collectors) defined in shared `lib-*` descriptors — zero hardcoded `slice-*` imports in Shell.
