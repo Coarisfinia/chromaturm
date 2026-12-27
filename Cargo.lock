@@ -90,8 +90,10 @@ dependencies = [
  "lib-render-desc",
  "lib-stat-contract",
  "slice-acid-rain",
+ "slice-coffee",
  "slice-faulty-vending",
  "slice-movement",
+ "slice-nanomesh",
  "slice-needs",
  "slice-pawn-stats",
  "slice-stat-mood",
@@ -2391,6 +2393,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "slice-coffee"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
 name = "slice-faulty-vending"
 version = "0.1.0"
 dependencies = [
@@ -2402,6 +2413,15 @@ name = "slice-movement"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+]
+
+[[package]]
+name = "slice-nanomesh"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
 ]
 
 [[package]]

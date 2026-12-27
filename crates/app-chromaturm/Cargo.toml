@@ -22,6 +22,8 @@ lib-stat-contract.workspace = true
 slice-pawn-stats.workspace = true
 slice-stat-mood.workspace = true
 slice-stat-thirst.workspace = true
+slice-nanomesh.workspace = true
+slice-coffee.workspace = true
 
 [lints]
 workspace = true

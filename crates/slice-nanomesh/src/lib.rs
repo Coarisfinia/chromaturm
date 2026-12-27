@@ -1,0 +1,293 @@
+//! Uniform vertical slice: `slice-nanomesh`.
+//!
+//! Built with co-located pure-Rust [`ContentEntry`] + [`SliceBuilder`] + strictly typed
+//! [`StatKey<S>`]:
+//! - Defines its own zero-sized stat tag via `define_stat_tag!(pub struct NanomeshActive = "slice_nanomesh:active");`
+//! - Registers `HEALTH` (`0..=100`, default `100`) and `NANOMESH_ACTIVE` (`0..=1`, default `0`)
+//!   with `slice-pawn-stats` (plus `DEX` if not yet registered by another slice).
+//! - When a pawn has `NANOMESH_ACTIVE >= 1.0`, passively regenerates `HEALTH` when below `100.0`
+//!   (`ModifyStatCmd::new(pawn, HEALTH, +2.5)`) and maintains a `+2.0` `DEX` modifier.
+//! - Cleanly removes its stats and modifiers when `slice-nanomesh` is unmounted or disabled.
+
+use std::collections::BTreeSet;
+
+use chromaturm_slice_sdk::{
+    BuiltSlice, ContentEntry, CoreEvent, CorePrimitive, EntityId, EntrySpec, EventTopic,
+    FallbackChain, RawTypedStore, SliceBuilder, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
+    TypedStore, WorldQuery,
+};
+use lib_stat_contract::tags::{DEX, HEALTH};
+use lib_stat_contract::{
+    ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, RemoveStatModifierCmd, StatKey, StatTag,
+    UnregisterStatCmd, define_stat_tag, entity_stat_snapshot_key,
+};
+
+pub const SLICE_ID: &str = "slice-nanomesh";
+pub const ELEMENT_DERMAL_NANOMESH: &str = "slice_nanomesh:dermal_nanomesh";
+pub const MODIFIER_NANOMESH_REFLEX: &str = "nanomesh_reflex";
+
+pub const HEALTH_MIN: f32 = 0.0;
+pub const HEALTH_MAX: f32 = 100.0;
+pub const HEALTH_DEFAULT: f32 = 100.0;
+pub const HEALTH_LOW_THRESHOLD: f32 = 25.0;
+pub const HEALTH_CRITICAL_THRESHOLD: f32 = 10.0;
+pub const NANOMESH_REGEN_PER_TICK: f32 = 2.5;
+pub const NANOMESH_DEX_BONUS: f32 = 2.0;
+
+const ENTRY_SNAPSHOT_VERSION: u32 = 1;
+
+define_stat_tag!(
+    /// Binary activation stat (`0.0` = inactive, `1.0` = active) for dermal nanomesh cyberware.
+    pub struct NanomeshActive = "slice_nanomesh:active"
+);
+
+/// Zero-sized compile-time typed key for [`NanomeshActive`].
+pub const NANOMESH_ACTIVE: StatKey<NanomeshActive> = StatKey::new();
+
+/// Co-located pure-Rust [`ContentEntry`] for `slice_nanomesh:dermal_nanomesh`.
+#[derive(Debug, Default)]
+pub struct NanomeshImplantEntry {
+    registered: bool,
+    pending_unregister: bool,
+    active_pawns: BTreeSet<EntityId>,
+}
+
+impl NanomeshImplantEntry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests explicit stat unregistration on the next tick.
+    pub fn request_unregister(&mut self) {
+        self.pending_unregister = true;
+    }
+
+    fn emit_registrations(&self, out: &mut TickOutput) {
+        out.push_contract_command(
+            &RegisterStatCmd::for_key(
+                HEALTH,
+                "Health",
+                HEALTH_MIN,
+                HEALTH_MAX,
+                HEALTH_DEFAULT,
+                0.0,
+                SLICE_ID,
+            )
+            .with_thresholds(
+                Some(HEALTH_LOW_THRESHOLD),
+                Some(HEALTH_CRITICAL_THRESHOLD),
+                None,
+            )
+            .with_tags(["vital"]),
+        );
+        out.push_contract_command(
+            &RegisterStatCmd::for_key(
+                NANOMESH_ACTIVE,
+                "Nanomesh Active",
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                SLICE_ID,
+            )
+            .with_thresholds(None, None, Some(1.0))
+            .with_tags(["cyberware"]),
+        );
+        // Register DEX if not already owned by another slice (duplicate registrations from
+        // non-owners are safely ignored by `slice-pawn-stats`).
+        out.push_contract_command(
+            &RegisterStatCmd::for_key(DEX, "Dexterity", 1.0, 20.0, 10.0, 0.0, SLICE_ID)
+                .with_tags(["attribute"]),
+        );
+    }
+}
+
+impl ContentEntry for NanomeshImplantEntry {
+    fn spec(&self) -> EntrySpec {
+        EntrySpec::new(
+            ELEMENT_DERMAL_NANOMESH,
+            "Dermal Nanomesh Implant",
+            FallbackChain::builder()
+                .prefer_tag("tag:cyberware")
+                .floor(CorePrimitive::ItemGeneric),
+        )
+        .with_tags(["cyberware", "implant", "medical"])
+        .with_stat(HEALTH.canonical_name())
+        .with_stat(NanomeshActive::CANONICAL_NAME)
+        .with_stat(DEX.canonical_name())
+    }
+
+    fn subscriptions(&self) -> &[EventTopic] {
+        &[
+            EventTopic::TickStarted,
+            EventTopic::EntityLifecycle,
+            EventTopic::SliceLifecycle,
+        ]
+    }
+
+    fn on_event(
+        &mut self,
+        _tick: u64,
+        event: &CoreEvent,
+        _query: &dyn WorldQuery,
+        _store: &mut dyn RawTypedStore,
+        _out: &mut TickOutput,
+    ) {
+        match event {
+            CoreEvent::EntityDespawned(id) => {
+                self.active_pawns.remove(id);
+            }
+            CoreEvent::SliceMounted(mounted_id)
+                if mounted_id == SLICE_ID || mounted_id == "slice-pawn-stats" =>
+            {
+                self.registered = false;
+                self.pending_unregister = false;
+                self.active_pawns.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_tick(
+        &mut self,
+        _tick: u64,
+        events: &[CoreEvent],
+        query: &dyn WorldQuery,
+        store: &mut dyn RawTypedStore,
+        out: &mut TickOutput,
+    ) {
+        let saw_tick_started = events
+            .iter()
+            .any(|e| matches!(e, CoreEvent::TickStarted(_)));
+        if !saw_tick_started {
+            return;
+        }
+
+        if self.pending_unregister {
+            for pawn in core::mem::take(&mut self.active_pawns) {
+                out.push_contract_command(&RemoveStatModifierCmd::new(
+                    pawn,
+                    DEX,
+                    MODIFIER_NANOMESH_REFLEX,
+                    SLICE_ID,
+                ));
+            }
+            out.push_contract_command(&UnregisterStatCmd::new(NANOMESH_ACTIVE, SLICE_ID));
+            out.push_contract_command(&UnregisterStatCmd::new(HEALTH, SLICE_ID));
+            self.pending_unregister = false;
+            self.registered = false;
+            return;
+        }
+
+        if !self.registered {
+            self.emit_registrations(out);
+            self.registered = true;
+        }
+
+        self.active_pawns
+            .retain(|&id| query.entity_transform(id).is_some());
+
+        for pawn in query.entities_with_tag(TAG_ACTOR_PAWN) {
+            let Some(snap) = store.get(entity_stat_snapshot_key(pawn)).ok().flatten() else {
+                continue;
+            };
+            let is_active = snap.effective(NANOMESH_ACTIVE).unwrap_or(0.0) >= 1.0;
+            if is_active {
+                if let Some(health) = snap.effective(HEALTH)
+                    && health < HEALTH_MAX
+                {
+                    out.push_contract_command(&ModifyStatCmd::new(
+                        pawn,
+                        HEALTH,
+                        NANOMESH_REGEN_PER_TICK,
+                    ));
+                }
+                if self.active_pawns.insert(pawn) {
+                    out.push_contract_command(&ApplyStatModifierCmd::new(
+                        pawn,
+                        DEX,
+                        MODIFIER_NANOMESH_REFLEX,
+                        NANOMESH_DEX_BONUS,
+                        None,
+                        SLICE_ID,
+                    ));
+                }
+            } else if self.active_pawns.remove(&pawn) {
+                out.push_contract_command(&RemoveStatModifierCmd::new(
+                    pawn,
+                    DEX,
+                    MODIFIER_NANOMESH_REFLEX,
+                    SLICE_ID,
+                ));
+            }
+        }
+    }
+
+    fn save(&self) -> Result<Snapshot, SliceError> {
+        let count = u32::try_from(self.active_pawns.len())
+            .map_err(|_| SliceError::new("slice-nanomesh active_pawns overflow"))?;
+        let mut out = Vec::with_capacity(6 + self.active_pawns.len() * 8);
+        out.push(u8::from(self.registered));
+        out.push(u8::from(self.pending_unregister));
+        out.extend_from_slice(&count.to_le_bytes());
+        for &pawn in &self.active_pawns {
+            out.extend_from_slice(&pawn.to_u64().to_le_bytes());
+        }
+        Ok(Snapshot::new(ENTRY_SNAPSHOT_VERSION, out))
+    }
+
+    fn load(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
+        if snapshot.schema_version != ENTRY_SNAPSHOT_VERSION {
+            return Err(SliceError::new(format!(
+                "unsupported slice-nanomesh snapshot version {}",
+                snapshot.schema_version
+            )));
+        }
+        if snapshot.payload.len() < 6 {
+            return Err(SliceError::new("truncated slice-nanomesh snapshot"));
+        }
+        self.pending_unregister = snapshot.payload[1] != 0;
+        let count =
+            u32::from_le_bytes(snapshot.payload[2..6].try_into().expect("4 bytes")) as usize;
+        let expected = count
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(6))
+            .ok_or_else(|| SliceError::new("slice-nanomesh snapshot length overflow"))?;
+        if snapshot.payload.len() != expected {
+            return Err(SliceError::new("corrupt slice-nanomesh snapshot length"));
+        }
+        self.active_pawns.clear();
+        for i in 0..count {
+            let o = 6 + i * 8;
+            let id = EntityId::from_u64(u64::from_le_bytes(
+                snapshot.payload[o..o + 8].try_into().expect("8 bytes"),
+            ));
+            self.active_pawns.insert(id);
+        }
+        self.registered = false;
+        Ok(())
+    }
+}
+
+/// Builds the ready-to-mount `slice-nanomesh` [`BuiltSlice`] using [`SliceBuilder`].
+pub fn build_nanomesh_slice() -> BuiltSlice {
+    SliceBuilder::new(SLICE_ID)
+        .entry(NanomeshImplantEntry::new())
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chromaturm_slice_sdk::Slice;
+
+    #[test]
+    fn nanomesh_slice_exposes_colocated_spec_and_stat_key() {
+        let slice = build_nanomesh_slice();
+        assert_eq!(slice.id(), SLICE_ID);
+        let elems = slice.registered_elements();
+        assert_eq!(elems.len(), 1);
+        assert_eq!(elems[0].element_id, ELEMENT_DERMAL_NANOMESH);
+        assert_eq!(NANOMESH_ACTIVE.canonical_name(), "slice_nanomesh:active");
+    }
+}

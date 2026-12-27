@@ -1,0 +1,23 @@
+[package]
+name = "slice-coffee"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform consumable slice built with ContentEntry + SliceBuilder + StatKey<S> + CC0 canned coffee GLB asset"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_coffee"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-stat-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

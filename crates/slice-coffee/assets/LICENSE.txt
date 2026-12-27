@@ -1,0 +1,12 @@
+Asset: canned_coffee.glb
+Original Files: soda-can.glb + Textures/colormap.png (Kenney Food Kit, packed into a self-contained GLB with embedded PNG bufferView)
+Author: Kenney (https://kenney.nl/assets/food-kit)
+Source URLs:
+  - https://raw.githubusercontent.com/shorepine/kenney/main/3d/food/soda-can.glb
+  - https://raw.githubusercontent.com/shorepine/kenney/main/3d/food/Textures/colormap.png
+License: CC0 1.0 Universal (Public Domain Dedication)
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+To the extent possible under law, the author has dedicated all copyright and
+related and neighboring rights to this asset to the public domain worldwide.
+This asset is distributed without any warranty.

@@ -589,4 +589,19 @@ fn list_slices_discovers_workspace_slices() {
     assert!(ids.contains(&"slice-movement"), "got {ids:?}");
     assert!(ids.contains(&"slice-needs"), "got {ids:?}");
     assert!(ids.contains(&"slice-voxel-build"), "got {ids:?}");
+    assert!(ids.contains(&"slice-pawn-stats"), "got {ids:?}");
+    assert!(ids.contains(&"slice-stat-mood"), "got {ids:?}");
+    assert!(ids.contains(&"slice-stat-thirst"), "got {ids:?}");
+    assert!(ids.contains(&"slice-nanomesh"), "got {ids:?}");
+    assert!(ids.contains(&"slice-coffee"), "got {ids:?}");
+    assert_eq!(
+        slices.len(),
+        10,
+        "expected 10 workspace slices, got {ids:?}"
+    );
+    let coffee = slices.iter().find(|s| s.id == "slice-coffee").unwrap();
+    assert_eq!(
+        coffee.asset_count, 1,
+        "slice-coffee must report 1 imported GLB asset"
+    );
 }

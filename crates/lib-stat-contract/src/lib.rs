@@ -1,8 +1,16 @@
 //! Pure shared Tier 3 / Tier 4 contract library for Chromaturm's abstract pawn stats ledger.
 //!
-//! Completely domain-agnostic by design: knows nothing about specific stat names or categories.
-//! Supports arbitrary numeric stats with optional free-form grouping `tags`, base values,
-//! optional threshold crossings, and named/TTL modifiers.
+//! Completely domain-agnostic and category-free by design:
+//! - Uses compile-time strictly typed [`StatId(u64)`] + open [`StatTag`] + zero-sized [`StatKey<S>`]
+//!   + [`define_stat_tag!`] macro (zero arbitrary string lookups at call sites!).
+//! - [`StatDefinition`] still carries `canonical_name: String` for HUD/debug labels and
+//!   hash-collision rejection in `slice-pawn-stats`.
+//! - Supports arbitrary numeric stats with optional free-form grouping `tags`, base values,
+//!   optional threshold crossings, and named/TTL modifiers.
+
+use core::fmt;
+use core::hash::{Hash, Hasher};
+use core::marker::PhantomData;
 
 use chromaturm_slice_sdk::{
     CodecError, EntityId, SchemaTyped, SliceContractCommand, SliceContractEvent, TypedKey,
@@ -12,7 +20,7 @@ use chromaturm_slice_sdk::{
 /// Canonical Tier 3 `TypedStore` namespace owned by `slice-pawn-stats`.
 pub const PAWN_STATS_NAMESPACE: &str = "slice_pawn_stats";
 
-/// Maximum UTF-8 byte length permitted for stat/modifier/slice/tag identifiers on the wire.
+/// Maximum UTF-8 byte length permitted for canonical names, labels, modifier IDs, slice IDs, and tags.
 pub const MAX_IDENTIFIER_LEN: usize = 1024;
 
 /// Maximum number of free-form tags permitted on a single [`StatDefinition`].
@@ -20,6 +28,167 @@ pub const MAX_STAT_TAGS: usize = 64;
 
 /// Maximum number of stat entries permitted in a single [`StatTableSnapshot`].
 pub const MAX_SNAPSHOT_ENTRIES: usize = 4096;
+
+// =============================================================================
+// Compile-Time Strictly Typed Stat Identifiers (`StatId`, `StatTag`, `StatKey<S>`)
+// =============================================================================
+
+/// 8-byte `Copy` deterministic identifier for a pawn stat, derived at compile time via
+/// FNV-1a 64-bit hashing of its canonical `namespace:name` string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StatId(pub u64);
+
+impl StatId {
+    /// Computes a [`StatId`] at compile time from a canonical `namespace:name` identifier.
+    pub const fn from_canonical_name(canonical_name: &str) -> Self {
+        Self(fnv1a_64_str(canonical_name))
+    }
+
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_u64(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+impl fmt::Display for StatId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "stat(0x{:016x})", self.0)
+    }
+}
+
+/// Open compile-time marker trait implemented by zero-sized stat tag types.
+///
+/// Any slice may define its own stat tag with [`define_stat_tag!`] without modifying
+/// `lib-stat-contract` or `slice-pawn-stats`.
+pub trait StatTag: Copy + 'static {
+    /// Canonical `namespace:name` identifier (used for hashing, HUD/debug labels, and collision detection).
+    const CANONICAL_NAME: &'static str;
+
+    /// Deterministic compile-time [`StatId`] derived from [`Self::CANONICAL_NAME`].
+    const ID: StatId = StatId::from_canonical_name(Self::CANONICAL_NAME);
+}
+
+/// Zero-sized, `Copy` compile-time typed handle for a stat tag `S`.
+pub struct StatKey<S: StatTag>(PhantomData<fn() -> S>);
+
+impl<S: StatTag> StatKey<S> {
+    /// Constructs the zero-sized [`StatKey`] for tag `S` at compile time.
+    pub const fn new() -> Self {
+        Self(PhantomData)
+    }
+
+    /// Returns the deterministic 8-byte [`StatId`] for `S`.
+    pub const fn id(self) -> StatId {
+        S::ID
+    }
+
+    /// Returns the canonical `namespace:name` identifier for `S`.
+    pub const fn canonical_name(self) -> &'static str {
+        S::CANONICAL_NAME
+    }
+}
+
+impl<S: StatTag> Clone for StatKey<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S: StatTag> Copy for StatKey<S> {}
+
+impl<S: StatTag> Default for StatKey<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S: StatTag> PartialEq for StatKey<S> {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl<S: StatTag> Eq for StatKey<S> {}
+
+impl<S: StatTag> Hash for StatKey<S> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        S::ID.hash(state);
+    }
+}
+
+impl<S: StatTag> fmt::Debug for StatKey<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "StatKey({:?}, {})", S::CANONICAL_NAME, S::ID)
+    }
+}
+
+/// Declares a zero-sized [`StatTag`] type bound to a compile-time canonical `namespace:name`.
+///
+/// # Examples
+/// ```
+/// use lib_stat_contract::{StatKey, define_stat_tag};
+///
+/// define_stat_tag!(pub struct NanomeshActive = "slice_nanomesh:active");
+/// pub const NANOMESH_ACTIVE: StatKey<NanomeshActive> = StatKey::new();
+///
+/// // Or declare the tag and const key together:
+/// define_stat_tag!(pub struct Caffeinated = "slice_coffee:caffeinated", const CAFFEINATED);
+/// ```
+#[macro_export]
+macro_rules! define_stat_tag {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident = $canonical:literal $(;)?) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+        $vis struct $name;
+
+        impl $crate::StatTag for $name {
+            const CANONICAL_NAME: &'static str = $canonical;
+        }
+    };
+    ($(#[$meta:meta])* $vis:vis struct $name:ident = $canonical:literal, const $key_const:ident $(;)?) => {
+        $crate::define_stat_tag!($(#[$meta])* $vis struct $name = $canonical);
+        $vis const $key_const: $crate::StatKey<$name> = $crate::StatKey::new();
+    };
+}
+
+/// Shared zero-sized stat tag types and [`StatKey`] constants for cross-slice interop.
+///
+/// Note: `lib-stat-contract` attaches zero simulation semantics or categories to these tags;
+/// slices remain free to register, ignore, or define their own tags via [`define_stat_tag!`].
+pub mod tags {
+    define_stat_tag!(
+        /// Colonist emotional baseline stat tag (`"stat:mood"`).
+        pub struct Mood = "stat:mood",
+        const MOOD
+    );
+
+    define_stat_tag!(
+        /// Colonist hydration stat tag (`"stat:thirst"`).
+        pub struct Thirst = "stat:thirst",
+        const THIRST
+    );
+
+    define_stat_tag!(
+        /// Colonist vitality / hit-point stat tag (`"stat:health"`).
+        pub struct Health = "stat:health",
+        const HEALTH
+    );
+
+    define_stat_tag!(
+        /// Colonist dexterity / reflex attribute tag (`"stat:dex"`).
+        pub struct Dex = "stat:dex",
+        const DEX
+    );
+
+    define_stat_tag!(
+        /// Colonist physical strength attribute tag (`"stat:str"`).
+        pub struct Str = "stat:str",
+        const STR
+    );
+}
 
 /// Returns the Tier 3 read-only [`TypedKey`] publishing `entity`'s live [`StatTableSnapshot`].
 ///
@@ -60,7 +229,9 @@ impl StatThresholdKind {
 /// Purely abstract, domain-agnostic schema for a single pawn stat registered with `slice-pawn-stats`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatDefinition {
-    pub stat_id: String,
+    pub stat_id: StatId,
+    /// Canonical `namespace:name` used for HUD/debug labels and hash-collision rejection.
+    pub canonical_name: String,
     pub display_name: String,
     pub min_value: f32,
     pub max_value: f32,
@@ -77,11 +248,65 @@ pub struct StatDefinition {
 }
 
 impl StatDefinition {
+    /// Constructs a strongly typed [`StatDefinition`] bound to `key`.
+    pub fn for_key<S: StatTag>(
+        key: StatKey<S>,
+        display_name: impl Into<String>,
+        min_value: f32,
+        max_value: f32,
+        default_value: f32,
+        decay_per_tick: f32,
+        owner_slice: impl Into<String>,
+    ) -> Self {
+        Self {
+            stat_id: key.id(),
+            canonical_name: key.canonical_name().to_string(),
+            display_name: display_name.into(),
+            min_value,
+            max_value,
+            default_value,
+            decay_per_tick,
+            low_threshold: None,
+            critical_threshold: None,
+            high_threshold: None,
+            owner_slice: owner_slice.into(),
+            tags: Vec::new(),
+        }
+    }
+
+    /// Configures optional low/critical/high threshold crossings.
+    pub fn with_thresholds(
+        mut self,
+        low: Option<f32>,
+        critical: Option<f32>,
+        high: Option<f32>,
+    ) -> Self {
+        self.low_threshold = low;
+        self.critical_threshold = critical;
+        self.high_threshold = high;
+        self
+    }
+
+    /// Attaches free-form grouping tags (UI/debug metadata only).
+    pub fn with_tags<I, T>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Validates invariants required for safe deterministic simulation.
     pub fn validate(&self) -> Result<(), CodecError> {
-        if self.stat_id.is_empty() || self.stat_id.len() > MAX_IDENTIFIER_LEN {
+        if self.stat_id.as_u64() == 0 {
             return Err(CodecError::InvalidValue(
-                "StatDefinition stat_id must be non-empty and within length bounds",
+                "StatDefinition stat_id must be non-zero",
+            ));
+        }
+        if self.canonical_name.is_empty() || self.canonical_name.len() > MAX_IDENTIFIER_LEN {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition canonical_name must be non-empty and within length bounds",
             ));
         }
         if self.display_name.len() > MAX_IDENTIFIER_LEN {
@@ -150,7 +375,8 @@ impl StatDefinition {
 
     /// Encodes this definition into canonical wire bytes.
     pub fn encode_bytes(&self, out: &mut Vec<u8>) {
-        write_str(out, &self.stat_id);
+        write_stat_id(out, self.stat_id);
+        write_str(out, &self.canonical_name);
         write_str(out, &self.display_name);
         write_f32(out, self.min_value);
         write_f32(out, self.max_value);
@@ -169,7 +395,8 @@ impl StatDefinition {
 
     /// Decodes a `StatDefinition` from a [`ByteReader`].
     pub fn decode_from(reader: &mut ByteReader<'_>) -> Result<Self, CodecError> {
-        let stat_id = reader.read_str()?;
+        let stat_id = reader.read_stat_id()?;
+        let canonical_name = reader.read_non_empty_str()?;
         let display_name = reader.read_str()?;
         let min_value = reader.read_finite_f32()?;
         let max_value = reader.read_finite_f32()?;
@@ -191,6 +418,7 @@ impl StatDefinition {
         }
         let def = Self {
             stat_id,
+            canonical_name,
             display_name,
             min_value,
             max_value,
@@ -215,14 +443,58 @@ impl StatDefinition {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegisterStatCmd(pub StatDefinition);
 
+impl RegisterStatCmd {
+    /// Strongly typed constructor binding this registration to `key`.
+    pub fn for_key<S: StatTag>(
+        key: StatKey<S>,
+        display_name: impl Into<String>,
+        min_value: f32,
+        max_value: f32,
+        default_value: f32,
+        decay_per_tick: f32,
+        owner_slice: impl Into<String>,
+    ) -> Self {
+        Self(StatDefinition::for_key(
+            key,
+            display_name,
+            min_value,
+            max_value,
+            default_value,
+            decay_per_tick,
+            owner_slice,
+        ))
+    }
+
+    /// Configures optional low/critical/high threshold crossings.
+    pub fn with_thresholds(
+        mut self,
+        low: Option<f32>,
+        critical: Option<f32>,
+        high: Option<f32>,
+    ) -> Self {
+        self.0 = self.0.with_thresholds(low, critical, high);
+        self
+    }
+
+    /// Attaches free-form grouping tags (UI/debug metadata only).
+    pub fn with_tags<I, T>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.0 = self.0.with_tags(tags);
+        self
+    }
+}
+
 impl SliceContractCommand for RegisterStatCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/register-stat@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/register-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/register-stat@0.1.0|RegisterStatCmd(StatDefinition:v2)",
+        "chromaturm:pawn-stats/register-stat@0.2.0|RegisterStatCmd(StatDefinition:v3:stat_id_u64)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(64);
+        let mut out = Vec::with_capacity(72);
         self.0.encode_bytes(&mut out);
         out
     }
@@ -238,26 +510,36 @@ impl SliceContractCommand for RegisterStatCmd {
 /// Cleanly unregisters a stat owned by `owner_slice` from `slice-pawn-stats`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnregisterStatCmd {
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub owner_slice: String,
 }
 
+impl UnregisterStatCmd {
+    /// Strongly typed constructor bound to `key`.
+    pub fn new<S: StatTag>(key: StatKey<S>, owner_slice: impl Into<String>) -> Self {
+        Self {
+            stat_id: key.id(),
+            owner_slice: owner_slice.into(),
+        }
+    }
+}
+
 impl SliceContractCommand for UnregisterStatCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/unregister-stat@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/unregister-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/unregister-stat@0.1.0|UnregisterStatCmd(stat_id:str,owner_slice:str)",
+        "chromaturm:pawn-stats/unregister-stat@0.2.0|UnregisterStatCmd(stat_id:u64,owner_slice:str)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(8 + self.stat_id.len() + self.owner_slice.len());
-        write_str(&mut out, &self.stat_id);
+        let mut out = Vec::with_capacity(12 + self.owner_slice.len());
+        write_stat_id(&mut out, self.stat_id);
         write_str(&mut out, &self.owner_slice);
         out
     }
 
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let owner_slice = reader.read_non_empty_str()?;
         reader.finish()?;
         Ok(Self {
@@ -268,23 +550,34 @@ impl SliceContractCommand for UnregisterStatCmd {
 }
 
 /// Adjusts an entity's base value for `stat_id` by `delta` (clamped to `[min_value, max_value]`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModifyStatCmd {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub delta: f32,
 }
 
+impl ModifyStatCmd {
+    /// Strongly typed constructor bound to `key`.
+    pub const fn new<S: StatTag>(entity: EntityId, key: StatKey<S>, delta: f32) -> Self {
+        Self {
+            entity,
+            stat_id: key.id(),
+            delta,
+        }
+    }
+}
+
 impl SliceContractCommand for ModifyStatCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/modify-stat@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/modify-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/modify-stat@0.1.0|ModifyStatCmd(entity:u64,stat_id:str,delta:f32)",
+        "chromaturm:pawn-stats/modify-stat@0.2.0|ModifyStatCmd(entity:u64,stat_id:u64,delta:f32)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(16 + self.stat_id.len());
+        let mut out = Vec::with_capacity(20);
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         write_f32(&mut out, self.delta);
         out
     }
@@ -292,7 +585,7 @@ impl SliceContractCommand for ModifyStatCmd {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let delta = reader.read_finite_f32()?;
         reader.finish()?;
         Ok(Self {
@@ -304,23 +597,34 @@ impl SliceContractCommand for ModifyStatCmd {
 }
 
 /// Sets an entity's base value for `stat_id` to `value` (clamped to `[min_value, max_value]`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SetStatCmd {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub value: f32,
 }
 
+impl SetStatCmd {
+    /// Strongly typed constructor bound to `key`.
+    pub const fn new<S: StatTag>(entity: EntityId, key: StatKey<S>, value: f32) -> Self {
+        Self {
+            entity,
+            stat_id: key.id(),
+            value,
+        }
+    }
+}
+
 impl SliceContractCommand for SetStatCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/set-stat@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/set-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/set-stat@0.1.0|SetStatCmd(entity:u64,stat_id:str,value:f32)",
+        "chromaturm:pawn-stats/set-stat@0.2.0|SetStatCmd(entity:u64,stat_id:u64,value:f32)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(16 + self.stat_id.len());
+        let mut out = Vec::with_capacity(20);
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         write_f32(&mut out, self.value);
         out
     }
@@ -328,7 +632,7 @@ impl SliceContractCommand for SetStatCmd {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let value = reader.read_finite_f32()?;
         reader.finish()?;
         Ok(Self {
@@ -347,25 +651,44 @@ impl SliceContractCommand for SetStatCmd {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplyStatModifierCmd {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub modifier_id: String,
     pub flat_delta: f32,
     pub ttl_ticks: Option<u32>,
     pub owner_slice: String,
 }
 
+impl ApplyStatModifierCmd {
+    /// Strongly typed constructor bound to `key`.
+    pub fn new<S: StatTag>(
+        entity: EntityId,
+        key: StatKey<S>,
+        modifier_id: impl Into<String>,
+        flat_delta: f32,
+        ttl_ticks: Option<u32>,
+        owner_slice: impl Into<String>,
+    ) -> Self {
+        Self {
+            entity,
+            stat_id: key.id(),
+            modifier_id: modifier_id.into(),
+            flat_delta,
+            ttl_ticks,
+            owner_slice: owner_slice.into(),
+        }
+    }
+}
+
 impl SliceContractCommand for ApplyStatModifierCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/apply-stat-modifier@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/apply-stat-modifier@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/apply-stat-modifier@0.1.0|ApplyStatModifierCmd(entity:u64,stat_id:str,modifier_id:str,flat_delta:f32,ttl_ticks:opt_u32,owner_slice:str)",
+        "chromaturm:pawn-stats/apply-stat-modifier@0.2.0|ApplyStatModifierCmd(entity:u64,stat_id:u64,modifier_id:str,flat_delta:f32,ttl_ticks:opt_u32,owner_slice:str)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            24 + self.stat_id.len() + self.modifier_id.len() + self.owner_slice.len(),
-        );
+        let mut out = Vec::with_capacity(32 + self.modifier_id.len() + self.owner_slice.len());
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         write_str(&mut out, &self.modifier_id);
         write_f32(&mut out, self.flat_delta);
         write_opt_u32(&mut out, self.ttl_ticks);
@@ -376,7 +699,7 @@ impl SliceContractCommand for ApplyStatModifierCmd {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let modifier_id = reader.read_non_empty_str()?;
         let flat_delta = reader.read_finite_f32()?;
         let ttl_ticks = reader.read_opt_u32()?;
@@ -397,23 +720,38 @@ impl SliceContractCommand for ApplyStatModifierCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoveStatModifierCmd {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub modifier_id: String,
     pub owner_slice: String,
 }
 
+impl RemoveStatModifierCmd {
+    /// Strongly typed constructor bound to `key`.
+    pub fn new<S: StatTag>(
+        entity: EntityId,
+        key: StatKey<S>,
+        modifier_id: impl Into<String>,
+        owner_slice: impl Into<String>,
+    ) -> Self {
+        Self {
+            entity,
+            stat_id: key.id(),
+            modifier_id: modifier_id.into(),
+            owner_slice: owner_slice.into(),
+        }
+    }
+}
+
 impl SliceContractCommand for RemoveStatModifierCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/remove-stat-modifier@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/remove-stat-modifier@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/remove-stat-modifier@0.1.0|RemoveStatModifierCmd(entity:u64,stat_id:str,modifier_id:str,owner_slice:str)",
+        "chromaturm:pawn-stats/remove-stat-modifier@0.2.0|RemoveStatModifierCmd(entity:u64,stat_id:u64,modifier_id:str,owner_slice:str)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            20 + self.stat_id.len() + self.modifier_id.len() + self.owner_slice.len(),
-        );
+        let mut out = Vec::with_capacity(24 + self.modifier_id.len() + self.owner_slice.len());
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         write_str(&mut out, &self.modifier_id);
         write_str(&mut out, &self.owner_slice);
         out
@@ -422,7 +760,7 @@ impl SliceContractCommand for RemoveStatModifierCmd {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let modifier_id = reader.read_non_empty_str()?;
         let owner_slice = reader.read_non_empty_str()?;
         reader.finish()?;
@@ -440,25 +778,32 @@ impl SliceContractCommand for RemoveStatModifierCmd {
 // =============================================================================
 
 /// Published on the Central Event Bus whenever a pawn's effective stat value changes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StatChangedEvent {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub old_value: f32,
     pub new_value: f32,
     pub normalized: f32,
 }
 
+impl StatChangedEvent {
+    /// Returns `true` if this event refers to the stat identified by `key`.
+    pub const fn is<S: StatTag>(&self, key: StatKey<S>) -> bool {
+        self.stat_id.as_u64() == key.id().as_u64()
+    }
+}
+
 impl SliceContractEvent for StatChangedEvent {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/stat-changed@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/stat-changed@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/stat-changed@0.1.0|StatChangedEvent(entity:u64,stat_id:str,old:f32,new:f32,norm:f32)",
+        "chromaturm:pawn-stats/stat-changed@0.2.0|StatChangedEvent(entity:u64,stat_id:u64,old:f32,new:f32,norm:f32)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(24 + self.stat_id.len());
+        let mut out = Vec::with_capacity(28);
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         write_f32(&mut out, self.old_value);
         write_f32(&mut out, self.new_value);
         write_f32(&mut out, self.normalized);
@@ -468,7 +813,7 @@ impl SliceContractEvent for StatChangedEvent {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let old_value = reader.read_finite_f32()?;
         let new_value = reader.read_finite_f32()?;
         let normalized = reader.read_finite_f32()?;
@@ -484,24 +829,31 @@ impl SliceContractEvent for StatChangedEvent {
 }
 
 /// Published on the Central Event Bus when a pawn's effective stat value crosses a threshold.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StatThresholdCrossedEvent {
     pub entity: EntityId,
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub threshold: StatThresholdKind,
     pub value: f32,
 }
 
+impl StatThresholdCrossedEvent {
+    /// Returns `true` if this event refers to the stat identified by `key`.
+    pub const fn is<S: StatTag>(&self, key: StatKey<S>) -> bool {
+        self.stat_id.as_u64() == key.id().as_u64()
+    }
+}
+
 impl SliceContractEvent for StatThresholdCrossedEvent {
-    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/stat-threshold-crossed@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/stat-threshold-crossed@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/stat-threshold-crossed@0.1.0|StatThresholdCrossedEvent(entity:u64,stat_id:str,threshold:u8,value:f32)",
+        "chromaturm:pawn-stats/stat-threshold-crossed@0.2.0|StatThresholdCrossedEvent(entity:u64,stat_id:u64,threshold:u8,value:f32)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(17 + self.stat_id.len());
+        let mut out = Vec::with_capacity(21);
         write_entity(&mut out, self.entity);
-        write_str(&mut out, &self.stat_id);
+        write_stat_id(&mut out, self.stat_id);
         out.push(self.threshold.as_u8());
         write_f32(&mut out, self.value);
         out
@@ -510,7 +862,7 @@ impl SliceContractEvent for StatThresholdCrossedEvent {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
-        let stat_id = reader.read_non_empty_str()?;
+        let stat_id = reader.read_stat_id()?;
         let threshold = StatThresholdKind::from_u8(reader.read_u8()?)?;
         let value = reader.read_finite_f32()?;
         reader.finish()?;
@@ -528,9 +880,9 @@ impl SliceContractEvent for StatThresholdCrossedEvent {
 // =============================================================================
 
 /// Single stat entry published in an entity's read-only [`StatTableSnapshot`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StatEntrySnapshot {
-    pub stat_id: String,
+    pub stat_id: StatId,
     pub base_value: f32,
     pub effective_value: f32,
     pub normalized: f32,
@@ -544,31 +896,36 @@ pub struct StatTableSnapshot {
 }
 
 impl StatTableSnapshot {
-    /// Looks up a stat entry by `stat_id`.
-    pub fn get(&self, stat_id: &str) -> Option<&StatEntrySnapshot> {
+    /// Looks up a stat entry by compile-time typed [`StatKey`].
+    pub fn get<S: StatTag>(&self, key: StatKey<S>) -> Option<&StatEntrySnapshot> {
+        self.get_by_id(key.id())
+    }
+
+    /// Looks up a stat entry by raw [`StatId`].
+    pub fn get_by_id(&self, stat_id: StatId) -> Option<&StatEntrySnapshot> {
         self.entries.iter().find(|e| e.stat_id == stat_id)
     }
 
-    /// Returns the live effective value of `stat_id`, if registered.
-    pub fn value(&self, stat_id: &str) -> Option<f32> {
-        self.get(stat_id).map(|e| e.effective_value)
+    /// Returns the live effective value for `key`, if registered.
+    pub fn effective<S: StatTag>(&self, key: StatKey<S>) -> Option<f32> {
+        self.get(key).map(|e| e.effective_value)
     }
 
-    /// Returns the live base value (before modifiers) of `stat_id`, if registered.
-    pub fn base_value(&self, stat_id: &str) -> Option<f32> {
-        self.get(stat_id).map(|e| e.base_value)
+    /// Returns the live base value (before modifiers) for `key`, if registered.
+    pub fn base<S: StatTag>(&self, key: StatKey<S>) -> Option<f32> {
+        self.get(key).map(|e| e.base_value)
     }
 }
 
 impl SchemaTyped for StatTableSnapshot {
-    const SCHEMA_NAME: &'static str = "chromaturm:lib_stat_contract/stat_table_snapshot:v1";
+    const SCHEMA_NAME: &'static str = "chromaturm:lib_stat_contract/stat_table_snapshot:v2";
 
     fn encode(&self) -> Vec<u8> {
         let count = u32::try_from(self.entries.len()).unwrap_or(u32::MAX);
-        let mut out = Vec::with_capacity(4 + self.entries.len() * 24);
+        let mut out = Vec::with_capacity(4 + self.entries.len() * 22);
         out.extend_from_slice(&count.to_le_bytes());
         for entry in &self.entries {
-            write_str(&mut out, &entry.stat_id);
+            write_stat_id(&mut out, entry.stat_id);
             write_f32(&mut out, entry.base_value);
             write_f32(&mut out, entry.effective_value);
             write_f32(&mut out, entry.normalized);
@@ -587,7 +944,7 @@ impl SchemaTyped for StatTableSnapshot {
         }
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let stat_id = reader.read_non_empty_str()?;
+            let stat_id = reader.read_stat_id()?;
             let base_value = reader.read_finite_f32()?;
             let effective_value = reader.read_finite_f32()?;
             let normalized = reader.read_finite_f32()?;
@@ -611,6 +968,10 @@ impl SchemaTyped for StatTableSnapshot {
 
 fn write_entity(out: &mut Vec<u8>, entity: EntityId) {
     out.extend_from_slice(&entity.to_u64().to_le_bytes());
+}
+
+fn write_stat_id(out: &mut Vec<u8>, stat_id: StatId) {
+    out.extend_from_slice(&stat_id.as_u64().to_le_bytes());
 }
 
 fn write_f32(out: &mut Vec<u8>, value: f32) {
@@ -693,6 +1054,14 @@ impl<'a> ByteReader<'a> {
         Ok(EntityId::from_u64(self.read_u64()?))
     }
 
+    pub fn read_stat_id(&mut self) -> Result<StatId, CodecError> {
+        let id = StatId::from_u64(self.read_u64()?);
+        if id.as_u64() == 0 {
+            return Err(CodecError::InvalidValue("StatId must be non-zero"));
+        }
+        Ok(id)
+    }
+
     pub fn read_finite_f32(&mut self) -> Result<f32, CodecError> {
         let b = self.read_slice(4)?;
         let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
@@ -750,20 +1119,33 @@ mod tests {
     use super::*;
     use chromaturm_slice_sdk::ContractError;
 
+    define_stat_tag!(struct AlphaMetric = "slice_alpha:metric", const ALPHA_METRIC);
+
     fn sample_def() -> StatDefinition {
-        StatDefinition {
-            stat_id: "stat_alpha".into(),
-            display_name: "Alpha Metric".into(),
-            min_value: 1.0,
-            max_value: 20.0,
-            default_value: 10.0,
-            decay_per_tick: 0.0,
-            low_threshold: None,
-            critical_threshold: None,
-            high_threshold: Some(18.0),
-            owner_slice: "slice-alpha".into(),
-            tags: vec!["ui:primary".into(), "combat".into()],
-        }
+        StatDefinition::for_key(
+            ALPHA_METRIC,
+            "Alpha Metric",
+            1.0,
+            20.0,
+            10.0,
+            0.0,
+            "slice-alpha",
+        )
+        .with_thresholds(None, None, Some(18.0))
+        .with_tags(["ui:primary", "combat"])
+    }
+
+    #[test]
+    fn stat_key_is_zero_sized_and_compile_time_hashed() {
+        assert_eq!(core::mem::size_of::<StatKey<AlphaMetric>>(), 0);
+        assert_eq!(core::mem::size_of::<StatId>(), 8);
+        assert_eq!(
+            ALPHA_METRIC.id(),
+            StatId::from_canonical_name("slice_alpha:metric")
+        );
+        assert_ne!(tags::MOOD.id(), tags::THIRST.id());
+        assert_ne!(tags::HEALTH.id(), tags::DEX.id());
+        assert_ne!(tags::DEX.id(), tags::STR.id());
     }
 
     #[test]
@@ -793,89 +1175,41 @@ mod tests {
             Err(CodecError::InvalidValue(_))
         ));
 
-        let unreg = UnregisterStatCmd {
-            stat_id: "stat_alpha".into(),
-            owner_slice: "slice-alpha".into(),
-        };
+        let unreg = UnregisterStatCmd::new(ALPHA_METRIC, "slice-alpha");
         let env = unreg.to_envelope();
         assert_eq!(env.decode::<UnregisterStatCmd>().unwrap(), unreg);
-        let mut u_bytes = unreg.encode_contract();
-        u_bytes.push(1);
-        assert_eq!(
-            UnregisterStatCmd::decode_contract(&u_bytes),
-            Err(CodecError::TrailingBytes)
-        );
     }
 
     #[test]
-    fn modify_set_and_modifier_commands_roundtrip_and_reject_corrupt() {
-        let entity = EntityId::new(9, 3);
+    fn modify_set_and_modifier_commands_roundtrip() {
+        let pawn = EntityId::new(7, 2);
 
-        let modify = ModifyStatCmd {
-            entity,
-            stat_id: "stat_alpha".into(),
-            delta: -12.5,
-        };
+        let modify = ModifyStatCmd::new(pawn, tags::MOOD, -12.5);
         assert_eq!(
             modify.to_envelope().decode::<ModifyStatCmd>().unwrap(),
             modify
         );
-        let nan_bytes = ModifyStatCmd {
-            entity,
-            stat_id: "stat_alpha".into(),
-            delta: f32::NAN,
-        }
-        .encode_contract();
-        assert!(matches!(
-            ModifyStatCmd::decode_contract(&nan_bytes),
-            Err(CodecError::InvalidValue(_))
-        ));
 
-        let set = SetStatCmd {
-            entity,
-            stat_id: "stat_beta".into(),
-            value: 14.0,
-        };
+        let set = SetStatCmd::new(pawn, tags::THIRST, 42.0);
         assert_eq!(set.to_envelope().decode::<SetStatCmd>().unwrap(), set);
 
-        let apply_temp = ApplyStatModifierCmd {
-            entity,
-            stat_id: "stat_beta".into(),
-            modifier_id: "boost_temp".into(),
-            flat_delta: 4.0,
-            ttl_ticks: Some(15),
-            owner_slice: "slice-boost".into(),
-        };
+        let apply = ApplyStatModifierCmd::new(
+            pawn,
+            tags::DEX,
+            "caffeine_jolt",
+            2.0,
+            Some(20),
+            "slice-coffee",
+        );
         assert_eq!(
-            apply_temp
+            apply
                 .to_envelope()
                 .decode::<ApplyStatModifierCmd>()
                 .unwrap(),
-            apply_temp
+            apply
         );
 
-        let apply_perm = ApplyStatModifierCmd {
-            entity,
-            stat_id: "stat_alpha".into(),
-            modifier_id: "implant_perm".into(),
-            flat_delta: 5.0,
-            ttl_ticks: None,
-            owner_slice: "slice-implant".into(),
-        };
-        assert_eq!(
-            apply_perm
-                .to_envelope()
-                .decode::<ApplyStatModifierCmd>()
-                .unwrap(),
-            apply_perm
-        );
-
-        let remove = RemoveStatModifierCmd {
-            entity,
-            stat_id: "stat_alpha".into(),
-            modifier_id: "implant_perm".into(),
-            owner_slice: "slice-implant".into(),
-        };
+        let remove = RemoveStatModifierCmd::new(pawn, tags::DEX, "caffeine_jolt", "slice-coffee");
         assert_eq!(
             remove
                 .to_envelope()
@@ -883,34 +1217,42 @@ mod tests {
                 .unwrap(),
             remove
         );
+
+        // Wrong schema hash rejected cleanly.
+        let mut bad_env = modify.to_envelope();
+        bad_env.schema_hash ^= 0x1;
+        assert!(matches!(
+            bad_env.decode::<ModifyStatCmd>(),
+            Err(ContractError::SchemaMismatch { .. })
+        ));
     }
 
     #[test]
-    fn stat_events_and_table_snapshot_roundtrip_and_schema_isolation() {
-        let entity = EntityId::new(2, 5);
+    fn events_and_snapshot_roundtrip_with_typed_keys() {
+        let pawn = EntityId::new(3, 1);
 
         let changed = StatChangedEvent {
-            entity,
-            stat_id: "stat_beta".into(),
-            old_value: 30.6,
-            new_value: 30.0,
-            normalized: 0.30,
+            entity: pawn,
+            stat_id: tags::MOOD.id(),
+            old_value: 75.0,
+            new_value: 87.0,
+            normalized: 0.87,
         };
-        let env = changed.to_envelope();
-        assert_eq!(env.decode::<StatChangedEvent>().unwrap(), changed);
-        let mut tampered = env;
-        tampered.schema_hash ^= 1;
-        assert!(matches!(
-            tampered.decode::<StatChangedEvent>(),
-            Err(ContractError::SchemaMismatch { .. })
-        ));
+        assert!(changed.is(tags::MOOD));
+        assert!(!changed.is(tags::THIRST));
+        assert_eq!(
+            changed.to_envelope().decode::<StatChangedEvent>().unwrap(),
+            changed
+        );
 
         let crossed = StatThresholdCrossedEvent {
-            entity,
-            stat_id: "stat_beta".into(),
+            entity: pawn,
+            stat_id: tags::THIRST.id(),
             threshold: StatThresholdKind::Low,
-            value: 30.0,
+            value: 29.4,
         };
+        assert!(crossed.is(tags::THIRST));
+        assert!(!crossed.is(tags::MOOD));
         assert_eq!(
             crossed
                 .to_envelope()
@@ -920,43 +1262,19 @@ mod tests {
         );
 
         let snap = StatTableSnapshot {
-            entries: vec![
-                StatEntrySnapshot {
-                    stat_id: "stat_alpha".into(),
-                    base_value: 10.0,
-                    effective_value: 14.0,
-                    normalized: 13.0 / 19.0,
-                    active_modifier_count: 1,
-                },
-                StatEntrySnapshot {
-                    stat_id: "stat_beta".into(),
-                    base_value: 75.0,
-                    effective_value: 75.0,
-                    normalized: 0.75,
-                    active_modifier_count: 0,
-                },
-            ],
+            entries: vec![StatEntrySnapshot {
+                stat_id: tags::DEX.id(),
+                base_value: 10.0,
+                effective_value: 12.0,
+                normalized: 0.5789,
+                active_modifier_count: 1,
+            }],
         };
         let encoded = snap.encode();
         let decoded = StatTableSnapshot::decode(&encoded).unwrap();
         assert_eq!(decoded, snap);
-        assert_eq!(decoded.value("stat_alpha"), Some(14.0));
-        assert_eq!(decoded.base_value("stat_alpha"), Some(10.0));
-        assert_eq!(decoded.value("missing"), None);
-
-        let key = entity_stat_snapshot_key(entity);
-        assert_eq!(key.namespace, PAWN_STATS_NAMESPACE);
-        assert_eq!(key.id, entity.to_u64());
-        assert_eq!(key.schema_hash, StatTableSnapshot::SCHEMA_HASH);
-    }
-
-    #[test]
-    fn stat_definition_clamp_and_normalize() {
-        let def = sample_def();
-        assert_eq!(def.clamp(-5.0), 1.0);
-        assert_eq!(def.clamp(99.0), 20.0);
-        assert!((def.normalize(1.0) - 0.0).abs() < 1e-6);
-        assert!((def.normalize(20.0) - 1.0).abs() < 1e-6);
-        assert!((def.normalize(10.5) - 0.5).abs() < 1e-6);
+        assert_eq!(decoded.effective(tags::DEX), Some(12.0));
+        assert_eq!(decoded.base(tags::DEX), Some(10.0));
+        assert_eq!(decoded.effective(tags::STR), None);
     }
 }

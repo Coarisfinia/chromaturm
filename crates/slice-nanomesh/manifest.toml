@@ -1,0 +1,10 @@
+id = "slice-nanomesh"
+version = "0.1.0"
+description = "Dermal nanomesh cyberware slice: registers HEALTH and slice_nanomesh:active, passively regenerates health below 100, and maintains a +2 DEX modifier while active"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_nanomesh:dermal_nanomesh"
+tags = ["cyberware", "implant", "medical"]
+fallbacks = ["tag:cyberware", "core:item_generic"]

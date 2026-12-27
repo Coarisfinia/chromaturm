@@ -1,9 +1,9 @@
 //! Uniform vertical slice: `slice-stat-mood`.
 //!
-//! Registers the `"mood"` stat (`0.0..=100.0`, default `75.0`, low `35.0`, critical `15.0`,
-//! high `80.0`, decay `0.0`) with `slice-pawn-stats` via [`RegisterStatCmd`], subscribes to
-//! [`StatChangedEvent`] and [`StatThresholdCrossedEvent`], and drives baseline pawn
-//! [`ExpressionId`] slots (`Happy` >= 80, `Neutral` 35..80, `Annoyed` < 35) with clean
+//! Registers the strictly typed [`MOOD`] stat (`0.0..=100.0`, default `75.0`, low `35.0`,
+//! critical `15.0`, high `80.0`, decay `0.0`) with `slice-pawn-stats` via [`RegisterStatCmd`],
+//! subscribes to [`StatChangedEvent`] and [`StatThresholdCrossedEvent`], and drives baseline
+//! pawn [`ExpressionId`] slots (`Happy` >= 80, `Neutral` 35..80, `Annoyed` < 35) with clean
 //! unmount/remount resync.
 
 use std::collections::BTreeMap;
@@ -13,13 +13,13 @@ use chromaturm_slice_sdk::{
     ExpressionId, RawTypedStore, SetExpressionCmd, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN,
     TickOutput, TypedStore, WorldQuery, decode_contract_events,
 };
+use lib_stat_contract::tags::MOOD;
 use lib_stat_contract::{
     RegisterStatCmd, StatChangedEvent, StatDefinition, StatThresholdCrossedEvent,
     UnregisterStatCmd, entity_stat_snapshot_key,
 };
 
 pub const SLICE_ID: &str = "slice-stat-mood";
-pub const STAT_ID_MOOD: &str = "mood";
 pub const MOOD_MIN: f32 = 0.0;
 pub const MOOD_MAX: f32 = 100.0;
 pub const MOOD_DEFAULT: f32 = 75.0;
@@ -32,22 +32,24 @@ const SNAPSHOT_VERSION: u32 = 1;
 
 /// Canonical [`StatDefinition`] registered by `slice-stat-mood`.
 pub fn mood_stat_definition() -> StatDefinition {
-    StatDefinition {
-        stat_id: STAT_ID_MOOD.to_string(),
-        display_name: "Mood".to_string(),
-        min_value: MOOD_MIN,
-        max_value: MOOD_MAX,
-        default_value: MOOD_DEFAULT,
-        decay_per_tick: MOOD_DECAY_PER_TICK,
-        low_threshold: Some(MOOD_LOW_THRESHOLD),
-        critical_threshold: Some(MOOD_CRITICAL_THRESHOLD),
-        high_threshold: Some(MOOD_HIGH_THRESHOLD),
-        owner_slice: SLICE_ID.to_string(),
-        tags: vec!["need".to_string()],
-    }
+    StatDefinition::for_key(
+        MOOD,
+        "Mood",
+        MOOD_MIN,
+        MOOD_MAX,
+        MOOD_DEFAULT,
+        MOOD_DECAY_PER_TICK,
+        SLICE_ID,
+    )
+    .with_thresholds(
+        Some(MOOD_LOW_THRESHOLD),
+        Some(MOOD_CRITICAL_THRESHOLD),
+        Some(MOOD_HIGH_THRESHOLD),
+    )
+    .with_tags(["need"])
 }
 
-/// Derives baseline pawn expression from the current `"mood"` value.
+/// Derives baseline pawn expression from the current [`MOOD`] value.
 pub fn expression_for_mood(value: f32) -> ExpressionId {
     if value >= MOOD_HIGH_THRESHOLD {
         ExpressionId::Happy
@@ -58,12 +60,9 @@ pub fn expression_for_mood(value: f32) -> ExpressionId {
     }
 }
 
-/// Returns an explicit [`UnregisterStatCmd`] for `"mood"`.
+/// Returns an explicit [`UnregisterStatCmd`] for [`MOOD`].
 pub fn unregister_mood_command() -> UnregisterStatCmd {
-    UnregisterStatCmd {
-        stat_id: STAT_ID_MOOD.to_string(),
-        owner_slice: SLICE_ID.to_string(),
-    }
+    UnregisterStatCmd::new(MOOD, SLICE_ID)
 }
 
 #[derive(Debug, Default)]
@@ -153,7 +152,7 @@ impl Slice for StatMoodSlice {
             }
         }
 
-        // Register `"mood"` with `slice-pawn-stats` on initial mount or ledger remount.
+        // Register `MOOD` with `slice-pawn-stats` on initial mount or ledger remount.
         if !self.registered && saw_tick_started {
             out.push_contract_command(&RegisterStatCmd(mood_stat_definition()));
             self.registered = true;
@@ -172,11 +171,11 @@ impl Slice for StatMoodSlice {
                         .get(entity_stat_snapshot_key(entity))
                         .ok()
                         .flatten()
-                        .and_then(|snap| snap.value(STAT_ID_MOOD));
+                        .and_then(|snap| snap.effective(MOOD));
                     if let Some(val) = mood_val {
                         self.apply_expression_for_value(entity, val, true, &mut out);
                     } else {
-                        // Ledger has not yet committed the freshly registered `"mood"` value;
+                        // Ledger has not yet committed the freshly registered `MOOD` value;
                         // reconcile against `MOOD_DEFAULT` now (never stale pre-unmount state)
                         // and keep resync pending until the live snapshot is observed.
                         self.apply_expression_for_value(entity, MOOD_DEFAULT, true, &mut out);
@@ -189,12 +188,12 @@ impl Slice for StatMoodSlice {
             }
         }
 
-        // Drive expressions from live `"mood"` change events (resolves same-tick!).
+        // Drive expressions from live `MOOD` change events (resolves same-tick!).
         for changed in decode_contract_events::<StatChangedEvent>(events)
             .into_iter()
             .flatten()
         {
-            if changed.stat_id == STAT_ID_MOOD {
+            if changed.is(MOOD) {
                 self.apply_expression_for_value(changed.entity, changed.new_value, false, &mut out);
             }
         }
@@ -204,7 +203,7 @@ impl Slice for StatMoodSlice {
             .into_iter()
             .flatten()
         {
-            if crossed.stat_id == STAT_ID_MOOD {
+            if crossed.is(MOOD) {
                 self.apply_expression_for_value(crossed.entity, crossed.value, false, &mut out);
             }
         }

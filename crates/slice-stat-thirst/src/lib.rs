@@ -1,25 +1,24 @@
 //! Uniform vertical slice: `slice-stat-thirst`.
 //!
-//! Registers the `"thirst"` stat (`0.0..=100.0`, default `85.0`, decay `0.6/tick`, low `30.0`,
-//! critical `10.0`) with `slice-pawn-stats` via [`RegisterStatCmd`].
-//! - When `"thirst"` crosses `Low` or `Critical`, emits [`ModifyStatCmd`] on `"mood"`
+//! Registers the strictly typed [`THIRST`] stat (`0.0..=100.0`, default `85.0`, decay `0.6/tick`,
+//! low `30.0`, critical `10.0`) with `slice-pawn-stats` via [`RegisterStatCmd`].
+//! - When [`THIRST`] crosses `Low` or `Critical`, emits [`ModifyStatCmd`] on [`MOOD`]
 //!   (`-10.0` / `-20.0`), demonstrating cross-slice stat composition in 1 tick.
 //! - When [`CoreEvent::ItemDispensed`] delivers a drink/beverage (e.g.
-//!   `slice_stat_thirst:synth_water`), refills `"thirst"` via [`ModifyStatCmd`].
-//! - Cleanly unregisters `"thirst"` when disabled or unmounted.
+//!   `slice_stat_thirst:synth_water`), refills [`THIRST`] via [`ModifyStatCmd`].
+//! - Cleanly unregisters [`THIRST`] when disabled or unmounted.
 
 use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, CorePrimitive, ElementRegistration, EventTopic, FallbackChain,
     RawTypedStore, Slice, SliceError, Snapshot, TickOutput, WorldQuery, decode_contract_events,
 };
+use lib_stat_contract::tags::{MOOD, THIRST};
 use lib_stat_contract::{
     ModifyStatCmd, RegisterStatCmd, StatDefinition, StatThresholdCrossedEvent, StatThresholdKind,
     UnregisterStatCmd,
 };
 
 pub const SLICE_ID: &str = "slice-stat-thirst";
-pub const STAT_ID_THIRST: &str = "thirst";
-pub const TARGET_STAT_MOOD: &str = "mood";
 pub const ELEMENT_SYNTH_WATER: &str = "slice_stat_thirst:synth_water";
 
 pub const THIRST_MIN: f32 = 0.0;
@@ -36,27 +35,26 @@ const SNAPSHOT_VERSION: u32 = 1;
 
 /// Canonical [`StatDefinition`] registered by `slice-stat-thirst`.
 pub fn thirst_stat_definition() -> StatDefinition {
-    StatDefinition {
-        stat_id: STAT_ID_THIRST.to_string(),
-        display_name: "Thirst".to_string(),
-        min_value: THIRST_MIN,
-        max_value: THIRST_MAX,
-        default_value: THIRST_DEFAULT,
-        decay_per_tick: THIRST_DECAY_PER_TICK,
-        low_threshold: Some(THIRST_LOW_THRESHOLD),
-        critical_threshold: Some(THIRST_CRITICAL_THRESHOLD),
-        high_threshold: None,
-        owner_slice: SLICE_ID.to_string(),
-        tags: vec!["need".to_string()],
-    }
+    StatDefinition::for_key(
+        THIRST,
+        "Thirst",
+        THIRST_MIN,
+        THIRST_MAX,
+        THIRST_DEFAULT,
+        THIRST_DECAY_PER_TICK,
+        SLICE_ID,
+    )
+    .with_thresholds(
+        Some(THIRST_LOW_THRESHOLD),
+        Some(THIRST_CRITICAL_THRESHOLD),
+        None,
+    )
+    .with_tags(["need"])
 }
 
-/// Returns an explicit [`UnregisterStatCmd`] for `"thirst"`.
+/// Returns an explicit [`UnregisterStatCmd`] for [`THIRST`].
 pub fn unregister_thirst_command() -> UnregisterStatCmd {
-    UnregisterStatCmd {
-        stat_id: STAT_ID_THIRST.to_string(),
-        owner_slice: SLICE_ID.to_string(),
-    }
+    UnregisterStatCmd::new(THIRST, SLICE_ID)
 }
 
 /// Returns `true` if `item_element_id` represents a hydrating drink or beverage.
@@ -151,11 +149,11 @@ impl Slice for StatThirstSlice {
                 CoreEvent::ItemDispensed(dispensed)
                     if is_drink_item(&dispensed.item_element_id) =>
                 {
-                    out.push_contract_command(&ModifyStatCmd {
-                        entity: dispensed.recipient,
-                        stat_id: STAT_ID_THIRST.to_string(),
-                        delta: self.refill_delta,
-                    });
+                    out.push_contract_command(&ModifyStatCmd::new(
+                        dispensed.recipient,
+                        THIRST,
+                        self.refill_delta,
+                    ));
                 }
                 _ => {}
             }
@@ -174,12 +172,12 @@ impl Slice for StatThirstSlice {
             }
         }
 
-        // Cross-slice composition: dehydration penalizes `"mood"` through `slice-pawn-stats` in 1 tick!
+        // Cross-slice composition: dehydration penalizes `MOOD` through `slice-pawn-stats` in 1 tick!
         for crossed in decode_contract_events::<StatThresholdCrossedEvent>(events)
             .into_iter()
             .flatten()
         {
-            if crossed.stat_id != STAT_ID_THIRST {
+            if !crossed.is(THIRST) {
                 continue;
             }
             let mood_delta = match crossed.threshold {
@@ -188,11 +186,7 @@ impl Slice for StatThirstSlice {
                 StatThresholdKind::High | StatThresholdKind::Recovered => None,
             };
             if let Some(delta) = mood_delta {
-                out.push_contract_command(&ModifyStatCmd {
-                    entity: crossed.entity,
-                    stat_id: TARGET_STAT_MOOD.to_string(),
-                    delta,
-                });
+                out.push_contract_command(&ModifyStatCmd::new(crossed.entity, MOOD, delta));
             }
         }
 

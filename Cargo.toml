@@ -17,6 +17,8 @@ members = [
     "crates/slice-pawn-stats",
     "crates/slice-stat-mood",
     "crates/slice-stat-thirst",
+    "crates/slice-nanomesh",
+    "crates/slice-coffee",
 ]
 
 [workspace.package]
@@ -39,6 +41,8 @@ slice-acid-rain = { path = "crates/slice-acid-rain" }
 slice-pawn-stats = { path = "crates/slice-pawn-stats" }
 slice-stat-mood = { path = "crates/slice-stat-mood" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst" }
+slice-nanomesh = { path = "crates/slice-nanomesh" }
+slice-coffee = { path = "crates/slice-coffee" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

@@ -17,8 +17,10 @@ use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry, WeatherVisualState};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
+use slice_coffee::build_coffee_slice;
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
+use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::NeedsSlice;
 use slice_pawn_stats::PawnStatsSlice;
 use slice_stat_mood::StatMoodSlice;
@@ -763,6 +765,10 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-stat-mood");
     sim.mount_slice(Box::new(StatThirstSlice::default()))
         .expect("mount slice-stat-thirst");
+    sim.mount_slice(Box::new(build_nanomesh_slice()))
+        .expect("mount slice-nanomesh");
+    sim.mount_slice(Box::new(build_coffee_slice()))
+        .expect("mount slice-coffee");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -1796,9 +1802,9 @@ mod tests {
     }
 
     #[test]
-    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_eight_slices() {
+    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_ten_slices() {
         let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-        assert_eq!(scene.sim.active_slice_ids().len(), 8);
+        assert_eq!(scene.sim.active_slice_ids().len(), 10);
         assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
 
         // Verify the 8-tile-deep basement extends into negative Z (-2) while front facade exists at z=6.

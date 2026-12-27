@@ -1,0 +1,13 @@
+[assets.canned_coffee]
+file = "canned_coffee.glb"
+sha256 = "8c583db1bf80a38b868c6a17e09b621702d8c1989fcf215c2281d42a2b126637"
+file_size_bytes = 27156
+triangles = 164
+vertices = 284
+connected_shells = 1
+width = 0.22464
+height = 0.350597
+depth = 0.22464
+min_y = 0.0
+footprint_radius = 0.112320006
+clips = []

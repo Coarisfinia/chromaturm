@@ -2,7 +2,9 @@
 //!
 //! Purely domain-agnostic stat ledger for `TAG_ACTOR_PAWN` entities:
 //! - Knows nothing about any specific stat name or category.
+//! - Uses compile-time strictly typed [`StatId`] keys (zero stringly-typed lookups at call sites).
 //! - Dynamically registers/unregisters arbitrary stats via Tier 4 [`RegisterStatCmd`] / [`UnregisterStatCmd`].
+//! - Rejects hash collisions where two different `canonical_name`s map to the same [`StatId`].
 //! - Tracks both base values and named permanent or TTL modifiers (`ApplyStatModifierCmd` / `RemoveStatModifierCmd`).
 //! - Automatically strips stats and modifiers owned by any slice when `CoreEvent::SliceUnmounted` fires.
 //! - Emits [`StatChangedEvent`] and [`StatThresholdCrossedEvent`] on the Central Event Bus (resolving
@@ -18,11 +20,12 @@ use chromaturm_slice_sdk::{
 };
 use lib_stat_contract::{
     ApplyStatModifierCmd, ByteReader, ModifyStatCmd, RegisterStatCmd, RemoveStatModifierCmd,
-    SetStatCmd, StatChangedEvent, StatDefinition, StatEntrySnapshot, StatTableSnapshot,
-    StatThresholdCrossedEvent, StatThresholdKind, UnregisterStatCmd, entity_stat_snapshot_key,
+    SetStatCmd, StatChangedEvent, StatDefinition, StatEntrySnapshot, StatId, StatKey,
+    StatTableSnapshot, StatTag, StatThresholdCrossedEvent, StatThresholdKind, UnregisterStatCmd,
+    entity_stat_snapshot_key,
 };
 
-const SNAPSHOT_VERSION: u32 = 1;
+const SNAPSHOT_VERSION: u32 = 2;
 const MAX_SNAPSHOT_DEFS: usize = 4096;
 const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
 const MAX_SNAPSHOT_MODIFIERS: usize = 256;
@@ -68,8 +71,9 @@ impl StatInstance {
 /// Domain-agnostic abstract stat ledger slice.
 #[derive(Debug, Default)]
 pub struct PawnStatsSlice {
-    definitions: BTreeMap<String, StatDefinition>,
-    entities: BTreeMap<EntityId, BTreeMap<String, StatInstance>>,
+    definitions: BTreeMap<StatId, StatDefinition>,
+    entities: BTreeMap<EntityId, BTreeMap<StatId, StatInstance>>,
+    rejected_collisions: u64,
 }
 
 impl PawnStatsSlice {
@@ -78,35 +82,45 @@ impl PawnStatsSlice {
     }
 
     /// Returns all currently registered stat definitions.
-    pub fn definitions(&self) -> &BTreeMap<String, StatDefinition> {
+    pub fn definitions(&self) -> &BTreeMap<StatId, StatDefinition> {
         &self.definitions
     }
 
-    /// Returns the live [`StatInstance`] for `(entity, stat_id)`, if tracked.
-    pub fn stat_instance(&self, entity: EntityId, stat_id: &str) -> Option<&StatInstance> {
-        self.entities.get(&entity)?.get(stat_id)
+    /// Returns the count of rejected [`StatId`] hash collisions detected during registration.
+    pub fn rejected_collisions(&self) -> u64 {
+        self.rejected_collisions
     }
 
-    /// Returns the effective value for `(entity, stat_id)`, if tracked and registered.
-    pub fn effective_value(&self, entity: EntityId, stat_id: &str) -> Option<f32> {
-        let def = self.definitions.get(stat_id)?;
-        let inst = self.entities.get(&entity)?.get(stat_id)?;
+    /// Returns the live [`StatInstance`] for `(entity, key)`, if tracked.
+    pub fn stat_instance<S: StatTag>(
+        &self,
+        entity: EntityId,
+        key: StatKey<S>,
+    ) -> Option<&StatInstance> {
+        self.entities.get(&entity)?.get(&key.id())
+    }
+
+    /// Returns the effective value for `(entity, key)`, if tracked and registered.
+    pub fn effective_value<S: StatTag>(&self, entity: EntityId, key: StatKey<S>) -> Option<f32> {
+        let id = key.id();
+        let def = self.definitions.get(&id)?;
+        let inst = self.entities.get(&entity)?.get(&id)?;
         Some(inst.effective_value(def))
     }
 
     fn ensure_entity_initialized(&mut self, entity: EntityId) {
         let table = self.entities.entry(entity).or_default();
-        for (stat_id, def) in &self.definitions {
+        for (&stat_id, def) in &self.definitions {
             table
-                .entry(stat_id.clone())
+                .entry(stat_id)
                 .or_insert_with(|| StatInstance::new(def));
         }
     }
 
-    fn remove_stat_definition(&mut self, stat_id: &str) {
-        self.definitions.remove(stat_id);
+    fn remove_stat_definition(&mut self, stat_id: StatId) {
+        self.definitions.remove(&stat_id);
         for table in self.entities.values_mut() {
-            table.remove(stat_id);
+            table.remove(&stat_id);
         }
     }
 
@@ -122,7 +136,7 @@ impl PawnStatsSlice {
         }
         out.push_contract_event(&StatChangedEvent {
             entity,
-            stat_id: def.stat_id.clone(),
+            stat_id: def.stat_id,
             old_value: old_val,
             new_value: new_val,
             normalized: def.normalize(new_val),
@@ -134,7 +148,7 @@ impl PawnStatsSlice {
         {
             out.push_contract_event(&StatThresholdCrossedEvent {
                 entity,
-                stat_id: def.stat_id.clone(),
+                stat_id: def.stat_id,
                 threshold: StatThresholdKind::Low,
                 value: new_val,
             });
@@ -145,7 +159,7 @@ impl PawnStatsSlice {
         {
             out.push_contract_event(&StatThresholdCrossedEvent {
                 entity,
-                stat_id: def.stat_id.clone(),
+                stat_id: def.stat_id,
                 threshold: StatThresholdKind::Critical,
                 value: new_val,
             });
@@ -156,7 +170,7 @@ impl PawnStatsSlice {
         {
             out.push_contract_event(&StatThresholdCrossedEvent {
                 entity,
-                stat_id: def.stat_id.clone(),
+                stat_id: def.stat_id,
                 threshold: StatThresholdKind::High,
                 value: new_val,
             });
@@ -169,7 +183,7 @@ impl PawnStatsSlice {
         {
             out.push_contract_event(&StatThresholdCrossedEvent {
                 entity,
-                stat_id: def.stat_id.clone(),
+                stat_id: def.stat_id,
                 threshold: StatThresholdKind::Recovered,
                 value: new_val,
             });
@@ -178,25 +192,25 @@ impl PawnStatsSlice {
 
     fn handle_slice_unmounted(&mut self, unmounted_id: &str, out: &mut TickOutput) {
         // 1. Remove any stat definitions owned by the unmounted slice.
-        let owned_stats: Vec<String> = self
+        let owned_stats: Vec<StatId> = self
             .definitions
             .iter()
             .filter(|(_, def)| def.owner_slice == unmounted_id)
-            .map(|(id, _)| id.clone())
+            .map(|(&id, _)| id)
             .collect();
         for stat_id in owned_stats {
-            self.remove_stat_definition(&stat_id);
+            self.remove_stat_definition(stat_id);
         }
 
         // 2. Strip any modifiers owned by the unmounted slice across all remaining stats.
         let entity_ids: Vec<EntityId> = self.entities.keys().copied().collect();
         for entity in entity_ids {
             if let Some(table) = self.entities.get_mut(&entity) {
-                for (stat_id, inst) in table.iter_mut() {
+                for (&stat_id, inst) in table.iter_mut() {
                     let before_len = inst.modifiers.len();
                     inst.modifiers.retain(|(owner, _), _| owner != unmounted_id);
                     if inst.modifiers.len() != before_len
-                        && let Some(def) = self.definitions.get(stat_id)
+                        && let Some(def) = self.definitions.get(&stat_id)
                     {
                         let old_val = inst.last_effective;
                         let new_val = inst.effective_value(def);
@@ -211,11 +225,11 @@ impl PawnStatsSlice {
     fn publish_snapshots(&self, store: &mut dyn RawTypedStore) {
         for (&entity, table) in &self.entities {
             let mut entries = Vec::with_capacity(table.len());
-            for (stat_id, inst) in table {
-                if let Some(def) = self.definitions.get(stat_id) {
+            for (&stat_id, inst) in table {
+                if let Some(def) = self.definitions.get(&stat_id) {
                     let effective_value = inst.effective_value(def);
                     entries.push(StatEntrySnapshot {
-                        stat_id: stat_id.clone(),
+                        stat_id,
                         base_value: inst.base_value,
                         effective_value,
                         normalized: def.normalize(effective_value),
@@ -315,8 +329,8 @@ impl Slice for PawnStatsSlice {
             let entity_ids: Vec<EntityId> = self.entities.keys().copied().collect();
             for entity in entity_ids {
                 if let Some(table) = self.entities.get_mut(&entity) {
-                    for (stat_id, inst) in table.iter_mut() {
-                        let Some(def) = self.definitions.get(stat_id) else {
+                    for (&stat_id, inst) in table.iter_mut() {
+                        let Some(def) = self.definitions.get(&stat_id) else {
                             continue;
                         };
                         let old_val = inst.last_effective;
@@ -344,7 +358,7 @@ impl Slice for PawnStatsSlice {
             }
         }
 
-        // 3. Process RegisterStatCmd (reject ownership hijacking and enforce cap).
+        // 3. Process RegisterStatCmd (reject hash collisions, ownership hijacking, and enforce cap).
         for RegisterStatCmd(def) in decode_contract_commands::<RegisterStatCmd>(events)
             .into_iter()
             .flatten()
@@ -352,15 +366,19 @@ impl Slice for PawnStatsSlice {
             if def.validate().is_err() {
                 continue;
             }
-            let stat_id = def.stat_id.clone();
+            let stat_id = def.stat_id;
             if let Some(existing) = self.definitions.get(&stat_id) {
+                if existing.canonical_name != def.canonical_name {
+                    self.rejected_collisions = self.rejected_collisions.saturating_add(1);
+                    continue;
+                }
                 if existing.owner_slice != def.owner_slice {
                     continue;
                 }
             } else if self.definitions.len() >= MAX_SNAPSHOT_DEFS {
                 continue;
             }
-            self.definitions.insert(stat_id.clone(), def.clone());
+            self.definitions.insert(stat_id, def.clone());
 
             // Ensure all live pawns (including any not yet seen on tick 0) get initialized.
             for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
@@ -368,7 +386,7 @@ impl Slice for PawnStatsSlice {
             }
             for table in self.entities.values_mut() {
                 table
-                    .entry(stat_id.clone())
+                    .entry(stat_id)
                     .or_insert_with(|| StatInstance::new(&def));
             }
         }
@@ -383,7 +401,7 @@ impl Slice for PawnStatsSlice {
                 .get(&cmd.stat_id)
                 .is_some_and(|def| def.owner_slice == cmd.owner_slice)
             {
-                self.remove_stat_definition(&cmd.stat_id);
+                self.remove_stat_definition(cmd.stat_id);
             }
         }
 
@@ -405,7 +423,7 @@ impl Slice for PawnStatsSlice {
             };
             if let Some(table) = self.entities.get_mut(&cmd.entity) {
                 let inst = table
-                    .entry(cmd.stat_id.clone())
+                    .entry(cmd.stat_id)
                     .or_insert_with(|| StatInstance::new(def));
                 let old_val = inst.last_effective;
                 inst.base_value = def.clamp(inst.base_value + cmd.delta);
@@ -433,7 +451,7 @@ impl Slice for PawnStatsSlice {
             };
             if let Some(table) = self.entities.get_mut(&cmd.entity) {
                 let inst = table
-                    .entry(cmd.stat_id.clone())
+                    .entry(cmd.stat_id)
                     .or_insert_with(|| StatInstance::new(def));
                 let old_val = inst.last_effective;
                 inst.base_value = def.clamp(cmd.value);
@@ -464,7 +482,7 @@ impl Slice for PawnStatsSlice {
             };
             if let Some(table) = self.entities.get_mut(&cmd.entity) {
                 let inst = table
-                    .entry(cmd.stat_id.clone())
+                    .entry(cmd.stat_id)
                     .or_insert_with(|| StatInstance::new(def));
                 let old_val = inst.last_effective;
                 let mod_key = (cmd.owner_slice.clone(), cmd.modifier_id.clone());
@@ -535,8 +553,8 @@ impl Slice for PawnStatsSlice {
             let stat_count = u32::try_from(table.len())
                 .map_err(|_| SliceError::new("too many stats per entity"))?;
             out.extend_from_slice(&stat_count.to_le_bytes());
-            for (stat_id, inst) in table {
-                write_str(&mut out, stat_id);
+            for (&stat_id, inst) in table {
+                out.extend_from_slice(&stat_id.as_u64().to_le_bytes());
                 out.extend_from_slice(&inst.base_value.to_le_bytes());
                 out.extend_from_slice(&inst.last_effective.to_le_bytes());
                 let mod_count = u32::try_from(inst.modifiers.len())
@@ -581,7 +599,7 @@ impl Slice for PawnStatsSlice {
         for _ in 0..def_count {
             let def = StatDefinition::decode_from(&mut reader)
                 .map_err(|e| SliceError::new(format!("corrupt StatDefinition: {e}")))?;
-            definitions.insert(def.stat_id.clone(), def);
+            definitions.insert(def.stat_id, def);
         }
 
         let entity_count = reader
@@ -610,7 +628,7 @@ impl Slice for PawnStatsSlice {
             let mut table = BTreeMap::new();
             for _ in 0..stat_count {
                 let stat_id = reader
-                    .read_non_empty_str()
+                    .read_stat_id()
                     .map_err(|e| SliceError::new(format!("corrupt stat_id: {e}")))?;
                 let base_value = reader
                     .read_finite_f32()

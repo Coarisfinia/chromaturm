@@ -5,6 +5,7 @@
 //! `wasm32-wasip3` WASI 0.3 components.
 
 pub mod bus;
+pub mod content;
 pub mod contract;
 pub mod fallback;
 pub mod slice;
@@ -21,6 +22,7 @@ pub use bus::{
     ReservationGrantedEvent, ReservationReleasedEvent, SetExpressionCmd, SetVoxelCmd,
     SparkEffectEvent, SpawnEntityCmd, TickOutput, TryReserveCmd, VoxelChangedEvent,
 };
+pub use content::{BuiltSlice, ContentEntry, EntrySpec, SliceBuilder};
 pub use contract::{
     ContractCommandEnvelope, ContractError, ContractEventEnvelope, ContractTopic,
     SliceContractCommand, SliceContractEvent, decode_contract_commands, decode_contract_events,

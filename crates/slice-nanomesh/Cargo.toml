@@ -1,0 +1,23 @@
+[package]
+name = "slice-nanomesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform cyberware slice built with ContentEntry + SliceBuilder + StatKey<S> providing passive health regeneration and +DEX reflex boost"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_nanomesh"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-stat-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
