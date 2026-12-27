@@ -11,7 +11,7 @@
 * **The Sims (Micro / Domesticity):** Pawns ("Tenants" or "Runners") have granular personal needs (caffeine, mood, thirst, sleep, social, street cred), messy interpersonal drama, and care deeply about their apartment decor and comfort.
 * **RimWorld (Systemic Drama):** A **City Director** (e.g., *Megacorp Auditor*, *Blackout*, *Street Prophet*) drives emergent stories—corporate shakedowns, cyberpsychosis, black-market chrome harvesting, and faction beefs.
 * **Stonehearth / Fallout Shelter (Tactile 2.5D Vertical Building):** Voxel/modular block construction viewed in a 2.5D side-view cross-section. Stack neon-lit shipping containers, rooftop ramen stalls, server farms, and catwalks into a vertical tower with clear, readable job trees (Scavenger $\rightarrow$ Ripperdoc, Script Kiddie $\rightarrow$ Netrunner).
-* **3-Stat Baseline & Tradeoff Triangle (`Bandwidth` · `Tempo` · `Stability`):** Every pawn's core baseline is dictated by exactly three strictly typed stats (`StatKey<S>` in `lib-stat-contract`, owned by `slice-stat-baseline`, range **`0–30`**, default **`15`**):
+* **3-Stat Baseline & Tradeoff Triangle (`Bandwidth` · `Tempo` · `Stability`):** Every pawn's core baseline is dictated by exactly three strictly typed stats (`StatKey<S>` in `lib-stat-contract`, owned by `slice-stat-baseline`, base range **`0–30`**, default **`15`**; **`30+`** is reachable through advanced/late-game strategies and ceiling-raising modifiers via `StatModifier::max_delta`):
   * **`Bandwidth`** — cognitive/neural/tech/social throughput
   * **`Tempo`** — physical pace, reflexes, work & movement cadence
   * **`Stability`** — mental & physical resilience against stress, acid rain, withdrawal, and cyberpsychosis
