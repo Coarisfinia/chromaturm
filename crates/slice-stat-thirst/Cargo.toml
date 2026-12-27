@@ -1,0 +1,23 @@
+[package]
+name = "slice-stat-thirst"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform stat plug-in slice registering 'thirst' with slice-pawn-stats, penalizing mood on low/critical thirst, and refilling on drink dispense"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_stat_thirst"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-stat-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

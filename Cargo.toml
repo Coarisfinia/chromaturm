@@ -4,6 +4,7 @@ members = [
     "crates/lib-crypto",
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
+    "crates/lib-stat-contract",
     "crates/core-sim",
     "crates/core-shell",
     "crates/app-chromaturm",
@@ -13,6 +14,9 @@ members = [
     "crates/slice-needs",
     "crates/slice-faulty-vending",
     "crates/slice-acid-rain",
+    "crates/slice-pawn-stats",
+    "crates/slice-stat-mood",
+    "crates/slice-stat-thirst",
 ]
 
 [workspace.package]
@@ -24,6 +28,7 @@ license = "MIT OR Apache-2.0"
 lib-crypto = { path = "crates/lib-crypto" }
 lib-render-desc = { path = "crates/lib-render-desc" }
 chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
+lib-stat-contract = { path = "crates/lib-stat-contract" }
 chromaturm-core = { path = "crates/core-sim" }
 chromaturm-shell = { path = "crates/core-shell" }
 slice-voxel-build = { path = "crates/slice-voxel-build" }
@@ -31,6 +36,9 @@ slice-movement = { path = "crates/slice-movement" }
 slice-needs = { path = "crates/slice-needs" }
 slice-faulty-vending = { path = "crates/slice-faulty-vending" }
 slice-acid-rain = { path = "crates/slice-acid-rain" }
+slice-pawn-stats = { path = "crates/slice-pawn-stats" }
+slice-stat-mood = { path = "crates/slice-stat-mood" }
+slice-stat-thirst = { path = "crates/slice-stat-thirst" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

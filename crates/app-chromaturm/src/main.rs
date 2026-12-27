@@ -445,6 +445,9 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-needs/manifest.toml",
         "crates/slice-faulty-vending/manifest.toml",
         "crates/slice-acid-rain/manifest.toml",
+        "crates/slice-pawn-stats/manifest.toml",
+        "crates/slice-stat-mood/manifest.toml",
+        "crates/slice-stat-thirst/manifest.toml",
     ];
 
     for rel in manifest_paths {

@@ -1,0 +1,10 @@
+id = "slice-stat-thirst"
+version = "0.1.0"
+description = "Registers pawn 'thirst' stat with slice-pawn-stats, penalizes mood when dehydrated, and refills on dispensed drinks"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_stat_thirst:synth_water"
+tags = ["drink", "beverage"]
+fallbacks = ["tag:drink", "core:item_generic"]

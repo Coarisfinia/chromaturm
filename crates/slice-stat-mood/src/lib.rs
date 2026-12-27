@@ -1,0 +1,275 @@
+//! Uniform vertical slice: `slice-stat-mood`.
+//!
+//! Registers the `"mood"` stat (`0.0..=100.0`, default `75.0`, low `35.0`, critical `15.0`,
+//! high `80.0`, decay `0.0`) with `slice-pawn-stats` via [`RegisterStatCmd`], subscribes to
+//! [`StatChangedEvent`] and [`StatThresholdCrossedEvent`], and drives baseline pawn
+//! [`ExpressionId`] slots (`Happy` >= 80, `Neutral` 35..80, `Annoyed` < 35) with clean
+//! unmount/remount resync.
+
+use std::collections::BTreeMap;
+
+use chromaturm_slice_sdk::{
+    ContractTopic, CoreCommand, CoreEvent, EXPRESSION_PRIORITY_BASELINE, EntityId, EventTopic,
+    ExpressionId, RawTypedStore, SetExpressionCmd, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN,
+    TickOutput, TypedStore, WorldQuery, decode_contract_events,
+};
+use lib_stat_contract::{
+    RegisterStatCmd, StatChangedEvent, StatDefinition, StatThresholdCrossedEvent,
+    UnregisterStatCmd, entity_stat_snapshot_key,
+};
+
+pub const SLICE_ID: &str = "slice-stat-mood";
+pub const STAT_ID_MOOD: &str = "mood";
+pub const MOOD_MIN: f32 = 0.0;
+pub const MOOD_MAX: f32 = 100.0;
+pub const MOOD_DEFAULT: f32 = 75.0;
+pub const MOOD_LOW_THRESHOLD: f32 = 35.0;
+pub const MOOD_CRITICAL_THRESHOLD: f32 = 15.0;
+pub const MOOD_HIGH_THRESHOLD: f32 = 80.0;
+pub const MOOD_DECAY_PER_TICK: f32 = 0.0;
+
+const SNAPSHOT_VERSION: u32 = 1;
+
+/// Canonical [`StatDefinition`] registered by `slice-stat-mood`.
+pub fn mood_stat_definition() -> StatDefinition {
+    StatDefinition {
+        stat_id: STAT_ID_MOOD.to_string(),
+        display_name: "Mood".to_string(),
+        min_value: MOOD_MIN,
+        max_value: MOOD_MAX,
+        default_value: MOOD_DEFAULT,
+        decay_per_tick: MOOD_DECAY_PER_TICK,
+        low_threshold: Some(MOOD_LOW_THRESHOLD),
+        critical_threshold: Some(MOOD_CRITICAL_THRESHOLD),
+        high_threshold: Some(MOOD_HIGH_THRESHOLD),
+        owner_slice: SLICE_ID.to_string(),
+        tags: vec!["need".to_string()],
+    }
+}
+
+/// Derives baseline pawn expression from the current `"mood"` value.
+pub fn expression_for_mood(value: f32) -> ExpressionId {
+    if value >= MOOD_HIGH_THRESHOLD {
+        ExpressionId::Happy
+    } else if value < MOOD_LOW_THRESHOLD {
+        ExpressionId::Annoyed
+    } else {
+        ExpressionId::Neutral
+    }
+}
+
+/// Returns an explicit [`UnregisterStatCmd`] for `"mood"`.
+pub fn unregister_mood_command() -> UnregisterStatCmd {
+    UnregisterStatCmd {
+        stat_id: STAT_ID_MOOD.to_string(),
+        owner_slice: SLICE_ID.to_string(),
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct StatMoodSlice {
+    registered: bool,
+    last_expressions: BTreeMap<EntityId, ExpressionId>,
+    expression_resync_pending: bool,
+}
+
+impl StatMoodSlice {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn last_expression(&self, entity: EntityId) -> Option<ExpressionId> {
+        self.last_expressions.get(&entity).copied()
+    }
+
+    fn apply_expression_for_value(
+        &mut self,
+        entity: EntityId,
+        mood_value: f32,
+        force_emit: bool,
+        out: &mut TickOutput,
+    ) {
+        let next_expr = expression_for_mood(mood_value);
+        let changed = self.last_expressions.get(&entity).copied() != Some(next_expr);
+        if force_emit || changed {
+            self.last_expressions.insert(entity, next_expr);
+            out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
+                entity,
+                next_expr,
+                EXPRESSION_PRIORITY_BASELINE,
+                0,
+                SLICE_ID,
+            )));
+        }
+    }
+}
+
+impl Slice for StatMoodSlice {
+    fn id(&self) -> &'static str {
+        SLICE_ID
+    }
+
+    fn subscriptions(&self) -> &[EventTopic] {
+        &[
+            EventTopic::TickStarted,
+            EventTopic::EntityLifecycle,
+            EventTopic::SliceLifecycle,
+        ]
+    }
+
+    fn contract_subscriptions(&self) -> &[ContractTopic] {
+        const SUBS: &[ContractTopic] = &[
+            ContractTopic::of::<StatChangedEvent>(),
+            ContractTopic::of::<StatThresholdCrossedEvent>(),
+        ];
+        SUBS
+    }
+
+    fn on_tick(
+        &mut self,
+        _tick: u64,
+        events: &[CoreEvent],
+        query: &dyn WorldQuery,
+        store: &mut dyn RawTypedStore,
+    ) -> TickOutput {
+        let mut out = TickOutput::new();
+        let mut saw_tick_started = false;
+
+        for event in events {
+            match event {
+                CoreEvent::TickStarted(_) => {
+                    saw_tick_started = true;
+                }
+                CoreEvent::EntityDespawned(id) => {
+                    self.last_expressions.remove(id);
+                }
+                CoreEvent::SliceMounted(mounted_id)
+                    if mounted_id == SLICE_ID || mounted_id == "slice-pawn-stats" =>
+                {
+                    self.registered = false;
+                    self.expression_resync_pending = true;
+                }
+                _ => {}
+            }
+        }
+
+        // Register `"mood"` with `slice-pawn-stats` on initial mount or ledger remount.
+        if !self.registered && saw_tick_started {
+            out.push_contract_command(&RegisterStatCmd(mood_stat_definition()));
+            self.registered = true;
+        }
+
+        // Prune dead entities & resync baseline expressions after mount/load.
+        if saw_tick_started {
+            self.last_expressions
+                .retain(|&id, _| query.entity_transform(id).is_some());
+
+            if self.expression_resync_pending {
+                for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+                    let mood_val = store
+                        .get(entity_stat_snapshot_key(entity))
+                        .ok()
+                        .flatten()
+                        .and_then(|snap| snap.value(STAT_ID_MOOD));
+                    if let Some(val) = mood_val {
+                        self.apply_expression_for_value(entity, val, true, &mut out);
+                    } else if let Some(&expr) = self.last_expressions.get(&entity) {
+                        out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
+                            entity,
+                            expr,
+                            EXPRESSION_PRIORITY_BASELINE,
+                            0,
+                            SLICE_ID,
+                        )));
+                    }
+                }
+                self.expression_resync_pending = false;
+            }
+        }
+
+        // Drive expressions from live `"mood"` change events (resolves same-tick!).
+        for changed in decode_contract_events::<StatChangedEvent>(events)
+            .into_iter()
+            .flatten()
+        {
+            if changed.stat_id == STAT_ID_MOOD {
+                self.apply_expression_for_value(changed.entity, changed.new_value, false, &mut out);
+            }
+        }
+
+        // Also handle threshold-crossed events in case a consumer only receives threshold updates.
+        for crossed in decode_contract_events::<StatThresholdCrossedEvent>(events)
+            .into_iter()
+            .flatten()
+        {
+            if crossed.stat_id == STAT_ID_MOOD {
+                self.apply_expression_for_value(crossed.entity, crossed.value, false, &mut out);
+            }
+        }
+
+        out
+    }
+
+    fn save(&self) -> Result<Snapshot, SliceError> {
+        let count = u32::try_from(self.last_expressions.len())
+            .map_err(|_| SliceError::new("too many entities for slice-stat-mood snapshot"))?;
+        let mut out = Vec::with_capacity(5 + self.last_expressions.len() * 9);
+        out.push(u8::from(self.registered));
+        out.extend_from_slice(&count.to_le_bytes());
+        for (&entity, &expr) in &self.last_expressions {
+            out.extend_from_slice(&entity.to_u64().to_le_bytes());
+            out.push(expr as u8);
+        }
+        Ok(Snapshot::new(SNAPSHOT_VERSION, out))
+    }
+
+    fn load(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
+        if snapshot.schema_version != SNAPSHOT_VERSION {
+            return Err(SliceError::new(format!(
+                "unsupported slice-stat-mood snapshot version {}",
+                snapshot.schema_version
+            )));
+        }
+        if snapshot.payload.len() < 5 {
+            return Err(SliceError::new("truncated slice-stat-mood snapshot"));
+        }
+        let count =
+            u32::from_le_bytes(snapshot.payload[1..5].try_into().expect("4 bytes")) as usize;
+        let expected_len = count
+            .checked_mul(9)
+            .and_then(|n| n.checked_add(5))
+            .ok_or_else(|| SliceError::new("slice-stat-mood snapshot length overflow"))?;
+        if snapshot.payload.len() != expected_len {
+            return Err(SliceError::new("corrupt slice-stat-mood snapshot length"));
+        }
+        self.last_expressions.clear();
+        for i in 0..count {
+            let o = 5 + i * 9;
+            let entity = EntityId::from_u64(u64::from_le_bytes(
+                snapshot.payload[o..o + 8].try_into().expect("8 bytes"),
+            ));
+            let expr = ExpressionId::from_u8(snapshot.payload[o + 8])
+                .map_err(|e| SliceError::new(format!("corrupt ExpressionId: {e}")))?;
+            self.last_expressions.insert(entity, expr);
+        }
+        // Re-register with ledger and re-push baseline expressions on next tick after mount/load.
+        self.registered = false;
+        self.expression_resync_pending = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mood_expression_bands_match_thresholds() {
+        assert_eq!(expression_for_mood(100.0), ExpressionId::Happy);
+        assert_eq!(expression_for_mood(80.0), ExpressionId::Happy);
+        assert_eq!(expression_for_mood(79.9), ExpressionId::Neutral);
+        assert_eq!(expression_for_mood(35.0), ExpressionId::Neutral);
+        assert_eq!(expression_for_mood(34.9), ExpressionId::Annoyed);
+        assert_eq!(expression_for_mood(0.0), ExpressionId::Annoyed);
+    }
+}

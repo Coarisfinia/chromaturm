@@ -1,0 +1,5 @@
+id = "slice-pawn-stats"
+version = "0.1.0"
+description = "Domain-agnostic per-pawn stat ledger, decay engine, named/TTL modifiers, and Tier 3/4 contract hub"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]

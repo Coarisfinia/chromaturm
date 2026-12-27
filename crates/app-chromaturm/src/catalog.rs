@@ -23,18 +23,24 @@ use slice_acid_rain::{
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
 use slice_movement::MovementSlice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
+use slice_pawn_stats::PawnStatsSlice;
+use slice_stat_mood::StatMoodSlice;
+use slice_stat_thirst::StatThirstSlice;
 use slice_voxel_build::{
     BUILT_VOXEL_COUNT_KEY, DesignateBuild, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
     MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
-/// Ordered canonical IDs of the five uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 5] = [
+/// Ordered canonical IDs of the eight uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 8] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
     "slice-faulty-vending",
     "slice-acid-rain",
+    "slice-pawn-stats",
+    "slice-stat-mood",
+    "slice-stat-thirst",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -272,6 +278,15 @@ pub fn build_native_slice_catalog(
             })),
             "slice-acid-rain" => Some(Box::new(move || {
                 Box::new(AcidRainSlice::new(acid_rain_cfg)) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-pawn-stats" => Some(Box::new(move || {
+                Box::new(PawnStatsSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-stat-mood" => Some(Box::new(move || {
+                Box::new(StatMoodSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-stat-thirst" => Some(Box::new(move || {
+                Box::new(StatThirstSlice::default()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

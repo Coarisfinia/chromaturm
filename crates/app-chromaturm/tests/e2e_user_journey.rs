@@ -76,7 +76,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     let opened = session
         .click(UiClick::StartNewEnclave)
         .expect("Start New Enclave click succeeds from Title");
-    assert_eq!(opened, ClickOutcome::OpenedSliceModal { row_count: 6 });
+    assert_eq!(opened, ClickOutcome::OpenedSliceModal { row_count: 9 });
     assert_eq!(session.screen(), AppScreen::SliceChangesModal);
 
     // -------------------------------------------------------------------------
@@ -85,7 +85,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // -------------------------------------------------------------------------
     {
         let modal = session.slice_modal();
-        assert_eq!(modal.rows.len(), 6);
+        assert_eq!(modal.rows.len(), 9);
 
         for slice_id in WORKSPACE_SLICE_IDS {
             let row = modal
@@ -759,7 +759,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");
     assert_eq!(reparsed_lock, exit_report.slices_lock);
-    assert_eq!(reparsed_lock.entries.len(), 6);
+    assert_eq!(reparsed_lock.entries.len(), 9);
 
     for slice_id in WORKSPACE_SLICE_IDS {
         let entry = reparsed_lock

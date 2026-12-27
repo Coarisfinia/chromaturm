@@ -1,0 +1,12 @@
+[package]
+name = "lib-stat-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3/4 contract primitives for Chromaturm's domain-agnostic pawn stats ledger"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

@@ -88,10 +88,14 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-shell",
  "lib-render-desc",
+ "lib-stat-contract",
  "slice-acid-rain",
  "slice-faulty-vending",
  "slice-movement",
  "slice-needs",
+ "slice-pawn-stats",
+ "slice-stat-mood",
+ "slice-stat-thirst",
  "slice-voxel-build",
 ]
 
@@ -1370,6 +1374,13 @@ name = "lib-render-desc"
 version = "0.1.0"
 
 [[package]]
+name = "lib-stat-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2399,6 +2410,33 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+]
+
+[[package]]
+name = "slice-pawn-stats"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-stat-mood"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-stat-thirst"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
 ]
 
 [[package]]
