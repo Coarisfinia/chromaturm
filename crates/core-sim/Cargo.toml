@@ -8,6 +8,12 @@ description = "Headless Thin Core simulation engine, typed event bus, voxel grid
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-crypto.workspace = true
+tokio.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
 
 [lints]
 workspace = true

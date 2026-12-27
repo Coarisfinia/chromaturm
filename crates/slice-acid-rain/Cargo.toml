@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice for cyberpunk acid-rain weather cycles and overhead voxel shelter checks"
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_acid_rain"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-render-desc.workspace = true
