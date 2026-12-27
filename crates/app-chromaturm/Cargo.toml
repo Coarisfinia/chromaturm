@@ -20,6 +20,7 @@ slice-faulty-vending.workspace = true
 slice-acid-rain.workspace = true
 lib-stat-contract.workspace = true
 slice-pawn-stats.workspace = true
+slice-stat-baseline.workspace = true
 slice-stat-mood.workspace = true
 slice-stat-thirst.workspace = true
 slice-nanomesh.workspace = true

@@ -25,7 +25,7 @@ use lib_stat_contract::{
     entity_stat_snapshot_key,
 };
 
-const SNAPSHOT_VERSION: u32 = 2;
+const SNAPSHOT_VERSION: u32 = 3;
 const MAX_SNAPSHOT_DEFS: usize = 4096;
 const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
 const MAX_SNAPSHOT_MODIFIERS: usize = 256;
@@ -35,6 +35,8 @@ const MAX_SNAPSHOT_MODIFIERS: usize = 256;
 pub struct StatModifier {
     pub modifier_id: String,
     pub flat_delta: f32,
+    /// Additive ceiling adjustment applied to `StatDefinition::max_value` while active.
+    pub max_delta: f32,
     /// Remaining ticks before automatic expiry (`None` = permanent until removed or owner unmounted).
     pub remaining_ticks: Option<u32>,
     pub owner_slice: String,
@@ -61,10 +63,17 @@ impl StatInstance {
         }
     }
 
-    /// Computes effective value: `(base_value + sum(modifiers.flat_delta)).clamp(min, max)`.
+    /// Computes the effective upper bound: `(def.max_value + sum(modifiers.max_delta)).max(def.min_value)`.
+    pub fn effective_max(&self, def: &StatDefinition) -> f32 {
+        let max_delta_sum: f32 = self.modifiers.values().map(|m| m.max_delta).sum();
+        (def.max_value + max_delta_sum).max(def.min_value)
+    }
+
+    /// Computes effective value: `(base_value + sum(modifiers.flat_delta)).clamp(def.min_value, effective_max)`.
     pub fn effective_value(&self, def: &StatDefinition) -> f32 {
         let delta_sum: f32 = self.modifiers.values().map(|m| m.flat_delta).sum();
-        def.clamp(self.base_value + delta_sum)
+        let effective_max = self.effective_max(def);
+        (self.base_value + delta_sum).clamp(def.min_value, effective_max)
     }
 }
 
@@ -467,6 +476,7 @@ impl Slice for PawnStatsSlice {
             .flatten()
         {
             if !cmd.flat_delta.is_finite()
+                || !cmd.max_delta.is_finite()
                 || cmd.modifier_id.is_empty()
                 || cmd.owner_slice.is_empty()
             {
@@ -496,6 +506,7 @@ impl Slice for PawnStatsSlice {
                         StatModifier {
                             modifier_id: cmd.modifier_id,
                             flat_delta: cmd.flat_delta,
+                            max_delta: cmd.max_delta,
                             remaining_ticks: cmd.ttl_ticks,
                             owner_slice: cmd.owner_slice,
                         },
@@ -563,6 +574,7 @@ impl Slice for PawnStatsSlice {
                 for modifier in inst.modifiers.values() {
                     write_str(&mut out, &modifier.modifier_id);
                     out.extend_from_slice(&modifier.flat_delta.to_le_bytes());
+                    out.extend_from_slice(&modifier.max_delta.to_le_bytes());
                     match modifier.remaining_ticks {
                         Some(rem) => {
                             out.push(1);
@@ -652,6 +664,9 @@ impl Slice for PawnStatsSlice {
                     let flat_delta = reader
                         .read_finite_f32()
                         .map_err(|e| SliceError::new(format!("corrupt flat_delta: {e}")))?;
+                    let max_delta = reader
+                        .read_finite_f32()
+                        .map_err(|e| SliceError::new(format!("corrupt max_delta: {e}")))?;
                     let remaining_ticks = reader
                         .read_opt_u32()
                         .map_err(|e| SliceError::new(format!("corrupt remaining_ticks: {e}")))?;
@@ -663,6 +678,7 @@ impl Slice for PawnStatsSlice {
                         StatModifier {
                             modifier_id,
                             flat_delta,
+                            max_delta,
                             remaining_ticks,
                             owner_slice,
                         },

@@ -15,6 +15,7 @@ members = [
     "crates/slice-faulty-vending",
     "crates/slice-acid-rain",
     "crates/slice-pawn-stats",
+    "crates/slice-stat-baseline",
     "crates/slice-stat-mood",
     "crates/slice-stat-thirst",
     "crates/slice-nanomesh",
@@ -39,6 +40,7 @@ slice-needs = { path = "crates/slice-needs" }
 slice-faulty-vending = { path = "crates/slice-faulty-vending" }
 slice-acid-rain = { path = "crates/slice-acid-rain" }
 slice-pawn-stats = { path = "crates/slice-pawn-stats" }
+slice-stat-baseline = { path = "crates/slice-stat-baseline" }
 slice-stat-mood = { path = "crates/slice-stat-mood" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst" }
 slice-nanomesh = { path = "crates/slice-nanomesh" }

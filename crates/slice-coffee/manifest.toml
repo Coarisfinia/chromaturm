@@ -1,6 +1,6 @@
 id = "slice-coffee"
 version = "0.1.0"
-description = "Canned synth-coffee slice: registers slice_coffee:caffeinated, reacts to vending dispenses with caffeine spike, temporary +DEX/+MOOD modifiers, and ExpressionId::Caffeinated"
+description = "Canned synth-coffee slice: registers slice_coffee:caffeinated, reacts to vending dispenses with caffeine spike, temporary +Tempo/-Stability/+Mood tradeoff modifiers, and ExpressionId::Caffeinated"
 wasm = "slice.wasm"
 capabilities = ["fs:isolated"]
 

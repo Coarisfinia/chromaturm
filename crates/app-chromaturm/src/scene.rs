@@ -23,6 +23,7 @@ use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::NeedsSlice;
 use slice_pawn_stats::PawnStatsSlice;
+use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
 use slice_voxel_build::{
@@ -761,6 +762,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-acid-rain");
     sim.mount_slice(Box::new(PawnStatsSlice::new()))
         .expect("mount slice-pawn-stats");
+    sim.mount_slice(Box::new(build_baseline_stats_slice()))
+        .expect("mount slice-stat-baseline");
     sim.mount_slice(Box::new(StatMoodSlice::new()))
         .expect("mount slice-stat-mood");
     sim.mount_slice(Box::new(StatThirstSlice::default()))
@@ -1802,9 +1805,9 @@ mod tests {
     }
 
     #[test]
-    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_ten_slices() {
+    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_eleven_slices() {
         let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-        assert_eq!(scene.sim.active_slice_ids().len(), 10);
+        assert_eq!(scene.sim.active_slice_ids().len(), 11);
         assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
 
         // Verify the 8-tile-deep basement extends into negative Z (-2) while front facade exists at z=6.

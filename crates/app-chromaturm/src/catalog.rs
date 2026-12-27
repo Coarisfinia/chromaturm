@@ -1,6 +1,6 @@
 //! Native dev-mode slice catalog & visual descriptor assembly for `app-chromaturm`.
 //!
-//! Bridges the eight workspace `slice-*` crates into `core-shell`'s slice-agnostic
+//! Bridges the eleven workspace `slice-*` crates into `core-shell`'s slice-agnostic
 //! [`SliceCatalog`] and `lib-render-desc`'s [`MaterialPalette`] / [`VoxelPrefabRegistry`].
 
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ use slice_movement::MovementSlice;
 use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
 use slice_pawn_stats::PawnStatsSlice;
+use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
 use slice_voxel_build::{
@@ -33,14 +34,15 @@ use slice_voxel_build::{
     MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
-/// Ordered canonical IDs of the ten uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 10] = [
+/// Ordered canonical IDs of the eleven uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 11] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
     "slice-faulty-vending",
     "slice-acid-rain",
     "slice-pawn-stats",
+    "slice-stat-baseline",
     "slice-stat-mood",
     "slice-stat-thirst",
     "slice-nanomesh",
@@ -201,7 +203,7 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
     registry
 }
 
-/// Builds a complete [`SliceCatalog`] wired to the eight native workspace slices.
+/// Builds a complete [`SliceCatalog`] wired to the eleven native workspace slices.
 pub fn build_native_slice_catalog(
     cfg: &NativeCatalogConfig,
 ) -> Result<SliceCatalog, CatalogLoadError> {
@@ -285,6 +287,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-pawn-stats" => Some(Box::new(move || {
                 Box::new(PawnStatsSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-stat-baseline" => Some(Box::new(move || {
+                Box::new(build_baseline_stats_slice()) as Box<dyn chromaturm_core::Slice>
             })),
             "slice-stat-mood" => Some(Box::new(move || {
                 Box::new(StatMoodSlice::new()) as Box<dyn chromaturm_core::Slice>
