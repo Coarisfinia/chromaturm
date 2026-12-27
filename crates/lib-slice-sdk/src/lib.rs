@@ -10,6 +10,7 @@ pub mod fallback;
 pub mod slice;
 pub mod typed_key;
 pub mod types;
+pub mod wasi_protocol;
 pub mod world_query;
 
 pub use bus::{

@@ -56,7 +56,10 @@ pub use slice_loader::{
 pub use typed_store::{InMemoryTypedStore, ScopedTypedStore};
 pub use voxel::{CHUNK_SIZE, CHUNK_VOLUME, VoxelChunk, VoxelGrid, world_to_chunk_and_local};
 pub use wasm_host::{
-    CapabilityDeniedError, CompiledSliceArtifact, HostError, InProcessSliceHost, SliceRuntimeHost,
-    WASM_MAGIC, WasiCapabilityScope, WasmHostPlaceholder, WasmtimeHostScaffold,
+    CapabilityDeniedError, CompiledSliceArtifact, DEFAULT_EPOCH_TIMEOUT_MS, DEFAULT_FUEL_PER_TICK,
+    DEFAULT_MAX_INSTANCES, DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_MEMORY_OPT_IN_BYTES,
+    DEFAULT_MAX_TABLE_ELEMENTS, HostError, InProcessSliceHost, SliceResourceLimiter,
+    SliceResourceLimits, SliceRuntimeHost, WASM_MAGIC, WasiCapabilityScope, WasmHostError,
+    WasmHostPlaceholder, WasmtimeHostScaffold, WasmtimeSlice, WasmtimeSliceHost,
     validate_wasm_header,
 };

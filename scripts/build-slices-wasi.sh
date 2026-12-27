@@ -9,7 +9,7 @@
 #     └── assets/          (copied when present in the slice crate)
 #
 # Usage:
-#   ./scripts/build-slices-wasi.sh [--out <dir>] [--debug | --release] [--dry-run]
+#   ./scripts/build-slices-wasi.sh [--out <dir>] [--debug | --release] [--offline] [--dry-run]
 
 set -euo pipefail
 
@@ -19,6 +19,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TARGET="wasm32-wasip3"
 OUT_DIR="${REPO_ROOT}/dist"
 PROFILE="release"
+OFFLINE=0
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +38,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --debug)
             PROFILE="debug"
+            shift
+            ;;
+        --offline)
+            OFFLINE=1
             shift
             ;;
         --dry-run)
@@ -141,11 +146,14 @@ for dir in "${SLICE_DIRS[@]}"; do
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
         if [[ -n "$wasm_entry" ]]; then
+            local_cmd="cargo build --package ${crate_dir_name} --bin ${crate_snake} --target ${TARGET}"
             if [[ "$PROFILE" == "release" ]]; then
-                echo "  [dry-run] cargo build --package ${crate_dir_name} --target ${TARGET} --release"
-            else
-                echo "  [dry-run] cargo build --package ${crate_dir_name} --target ${TARGET}"
+                local_cmd="${local_cmd} --release"
             fi
+            if [[ "$OFFLINE" -eq 1 ]]; then
+                local_cmd="${local_cmd} --offline"
+            fi
+            echo "  [dry-run] ${local_cmd}"
             echo "  [dry-run] stage ${stage_dir}/{manifest.toml, ${wasm_entry}}"
         else
             echo "  [dry-run] data-only slice -> stage ${stage_dir}/manifest.toml"
@@ -162,28 +170,31 @@ for dir in "${SLICE_DIRS[@]}"; do
 
     if [[ -n "$wasm_entry" ]]; then
         echo "  [build] ${crate_dir_name} -> ${TARGET} (${PROFILE})"
+        BUILD_ARGS=(
+            build
+            --manifest-path "${REPO_ROOT}/Cargo.toml"
+            --package "${crate_dir_name}"
+            --bin "${crate_snake}"
+            --target "${TARGET}"
+        )
         if [[ "$PROFILE" == "release" ]]; then
-            cargo build \
-                --manifest-path "${REPO_ROOT}/Cargo.toml" \
-                --package "${crate_dir_name}" \
-                --target "${TARGET}" \
-                --release
-        else
-            cargo build \
-                --manifest-path "${REPO_ROOT}/Cargo.toml" \
-                --package "${crate_dir_name}" \
-                --target "${TARGET}"
+            BUILD_ARGS+=(--release)
         fi
+        if [[ "$OFFLINE" -eq 1 ]]; then
+            BUILD_ARGS+=(--offline)
+        fi
+        cargo "${BUILD_ARGS[@]}"
 
         if [[ ! -f "${built_wasm}" ]]; then
             echo "error: expected built artifact '${built_wasm}' not found" >&2
-            echo "note: ensure '${crate_dir_name}/Cargo.toml' sets crate-type = [\"cdylib\"] for WASI component builds" >&2
+            echo "note: ensure '${crate_dir_name}/Cargo.toml' defines [[bin]] name = \"${crate_snake}\" for WASI 0.3 component builds" >&2
             exit 1
         fi
 
         cp "${built_wasm}" "${stage_dir}/${wasm_entry}"
         digest="$(hash_file "${stage_dir}/${wasm_entry}")"
-        echo "  [staged] ${slice_id} (${wasm_entry} sha256=${digest})"
+        size_bytes="$(wc -c < "${stage_dir}/${wasm_entry}" | tr -d ' ')"
+        echo "  [staged] ${slice_id} (${wasm_entry} ${size_bytes} bytes sha256=${digest})"
     else
         echo "  [staged] ${slice_id} (data-only)"
     fi

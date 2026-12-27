@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "Vertical Slice Zero example: faulty synth-noodle vending machine reacting to ItemDispensed"
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_faulty_vending"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 
