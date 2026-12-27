@@ -96,6 +96,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-cli"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "lib-crypto",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
