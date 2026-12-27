@@ -739,6 +739,38 @@ fn extract_buffer_view<'a>(
     Ok(&bin[view.byte_offset..end])
 }
 
+const MAX_VIRTUAL_ACCESSOR_ELEMENTS: usize = 10_000_000;
+
+fn validate_accessor_span(
+    label: &str,
+    acc_idx: usize,
+    count: usize,
+    byte_offset: usize,
+    stride: usize,
+    elem_size: usize,
+    slice_len: usize,
+) -> Result<(), GlbError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let last_offset = byte_offset
+        .checked_add((count - 1).checked_mul(stride).ok_or_else(|| {
+            GlbError::InvalidAccessor(format!("{label} accessor {acc_idx} stride overflow"))
+        })?)
+        .ok_or_else(|| {
+            GlbError::InvalidAccessor(format!("{label} accessor {acc_idx} byte offset overflow"))
+        })?;
+    let required_end = last_offset.checked_add(elem_size).ok_or_else(|| {
+        GlbError::InvalidAccessor(format!("{label} accessor {acc_idx} end byte overflow"))
+    })?;
+    if required_end > slice_len {
+        return Err(GlbError::InvalidAccessor(format!(
+            "{label} accessor {acc_idx} requires {required_end} bytes (count={count}), exceeding bufferView length {slice_len}"
+        )));
+    }
+    Ok(())
+}
+
 fn read_vec3_f32_accessor(
     accessors: &[GltfAccessor],
     views: &[GltfBufferView],
@@ -755,6 +787,12 @@ fn read_vec3_f32_accessor(
         )));
     }
     let Some(view_idx) = acc.buffer_view else {
+        if acc.count > MAX_VIRTUAL_ACCESSOR_ELEMENTS {
+            return Err(GlbError::InvalidAccessor(format!(
+                "POSITION accessor {acc_idx} without bufferView has excessive count {}",
+                acc.count
+            )));
+        }
         return Ok(vec![[0.0; 3]; acc.count]);
     };
     let view = views
@@ -768,25 +806,19 @@ fn read_vec3_f32_accessor(
             "bufferView {view_idx} stride {stride} smaller than VEC3 size {elem_size}"
         )));
     }
+    validate_accessor_span(
+        "POSITION",
+        acc_idx,
+        acc.count,
+        acc.byte_offset,
+        stride,
+        elem_size,
+        slice.len(),
+    )?;
 
     let mut out = Vec::with_capacity(acc.count);
     for i in 0..acc.count {
-        let start = acc
-            .byte_offset
-            .checked_add(i.checked_mul(stride).ok_or_else(|| {
-                GlbError::InvalidAccessor("POSITION stride multiplication overflow".to_string())
-            })?)
-            .ok_or_else(|| {
-                GlbError::InvalidAccessor("POSITION byte offset overflow".to_string())
-            })?;
-        let end = start.checked_add(elem_size).ok_or_else(|| {
-            GlbError::InvalidAccessor("POSITION element end overflow".to_string())
-        })?;
-        if end > slice.len() {
-            return Err(GlbError::InvalidAccessor(format!(
-                "POSITION accessor {acc_idx} element {i} exceeds bufferView bounds"
-            )));
-        }
+        let start = acc.byte_offset + i * stride;
         let x = f32::from_le_bytes([
             slice[start],
             slice[start + 1],
@@ -836,6 +868,12 @@ fn read_indices_accessor(
         }
     };
     let Some(view_idx) = acc.buffer_view else {
+        if acc.count > MAX_VIRTUAL_ACCESSOR_ELEMENTS {
+            return Err(GlbError::InvalidAccessor(format!(
+                "indices accessor {acc_idx} without bufferView has excessive count {}",
+                acc.count
+            )));
+        }
         return Ok(vec![0; acc.count]);
     };
     let view = views
@@ -848,23 +886,19 @@ fn read_indices_accessor(
             "indices bufferView {view_idx} stride {stride} < {elem_size}"
         )));
     }
+    validate_accessor_span(
+        "indices",
+        acc_idx,
+        acc.count,
+        acc.byte_offset,
+        stride,
+        elem_size,
+        slice.len(),
+    )?;
 
     let mut out = Vec::with_capacity(acc.count);
     for i in 0..acc.count {
-        let start =
-            acc.byte_offset
-                .checked_add(i.checked_mul(stride).ok_or_else(|| {
-                    GlbError::InvalidAccessor("indices stride overflow".to_string())
-                })?)
-                .ok_or_else(|| GlbError::InvalidAccessor("indices offset overflow".to_string()))?;
-        let end = start
-            .checked_add(elem_size)
-            .ok_or_else(|| GlbError::InvalidAccessor("indices end overflow".to_string()))?;
-        if end > slice.len() {
-            return Err(GlbError::InvalidAccessor(format!(
-                "indices accessor {acc_idx} element {i} exceeds bufferView bounds"
-            )));
-        }
+        let start = acc.byte_offset + i * stride;
         let val = match acc.component_type {
             COMPONENT_UNSIGNED_BYTE => slice[start] as usize,
             COMPONENT_UNSIGNED_SHORT => {
@@ -914,22 +948,19 @@ fn read_animation_input_max(
             "animation input bufferView {view_idx} stride {stride} < 4"
         )));
     }
+    validate_accessor_span(
+        "animation input",
+        acc_idx,
+        acc.count,
+        acc.byte_offset,
+        stride,
+        4,
+        slice.len(),
+    )?;
+
     let mut max_t = 0.0_f32;
     for i in 0..acc.count {
-        let start = acc
-            .byte_offset
-            .checked_add(i.checked_mul(stride).ok_or_else(|| {
-                GlbError::InvalidAccessor("animation stride overflow".to_string())
-            })?)
-            .ok_or_else(|| GlbError::InvalidAccessor("animation offset overflow".to_string()))?;
-        let end = start
-            .checked_add(4)
-            .ok_or_else(|| GlbError::InvalidAccessor("animation end overflow".to_string()))?;
-        if end > slice.len() {
-            return Err(GlbError::InvalidAccessor(format!(
-                "animation input accessor {acc_idx} element {i} exceeds bufferView bounds"
-            )));
-        }
+        let start = acc.byte_offset + i * stride;
         let t = f32::from_le_bytes([
             slice[start],
             slice[start + 1],

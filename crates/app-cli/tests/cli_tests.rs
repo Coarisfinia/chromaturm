@@ -495,6 +495,88 @@ fn import_asset_copies_glb_and_writes_assets_toml_catalog() {
 }
 
 #[test]
+fn huge_spoofed_accessor_count_is_rejected_without_oom() {
+    // 1. BufferView-backed accessor claiming 1_000_000_000 VEC3 elements against a 12-byte BIN.
+    let bin = [0u8; 12];
+    let json_backed = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+        "accessors": [{
+            "bufferView": 0,
+            "componentType": 5126,
+            "count": 1_000_000_000usize,
+            "type": "VEC3"
+        }]
+    });
+    let glb_backed = build_glb(&json_backed, &bin);
+    let err_backed = inspect_glb_bytes(&glb_backed, None).unwrap_err();
+    assert!(
+        matches!(err_backed, GlbError::InvalidAccessor(_)),
+        "expected InvalidAccessor, got {err_backed:?}"
+    );
+
+    // 2. BufferView-less virtual accessor claiming 1_000_000_000 elements.
+    let json_virtual = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "accessors": [{
+            "componentType": 5126,
+            "count": 1_000_000_000usize,
+            "type": "VEC3"
+        }]
+    });
+    let glb_virtual = build_glb(&json_virtual, &[]);
+    let err_virtual = inspect_glb_bytes(&glb_virtual, None).unwrap_err();
+    assert!(
+        matches!(err_virtual, GlbError::InvalidAccessor(_)),
+        "expected InvalidAccessor, got {err_virtual:?}"
+    );
+}
+
+#[test]
+fn import_asset_in_place_reimport_does_not_truncate_glb() {
+    let dir = temp_test_dir("reimport_inplace");
+    let glb = build_cube_glb(
+        [0.0, 0.0, 0.0],
+        &[("idle", &[0.0, 1.0])],
+        [0.4, 0.8, 0.9, 1.0],
+        true,
+    );
+    let expected_sha = lib_crypto::sha256_hex(&glb);
+    let assets_root = dir.join("slices_out");
+    let dest_dir = assets_root.join("slice-faulty-vending").join("assets");
+    fs::create_dir_all(&dest_dir).unwrap();
+    let dest_glb = dest_dir.join("kiosk_v1.glb");
+    fs::write(&dest_glb, &glb).unwrap();
+
+    // Re-import the file directly from its destination path in-place.
+    let res = import_asset(&ImportAssetOptions {
+        source_glb: dest_glb.clone(),
+        slice_id: "slice-faulty-vending".to_string(),
+        name: Some("kiosk_v1".to_string()),
+        assets_root: Some(assets_root),
+        skip_checks: false,
+        check_config: CheckConfig::default(),
+    })
+    .expect("in-place re-import should succeed without truncating");
+
+    assert_eq!(res.sha256, expected_sha);
+    let on_disk = fs::read(&dest_glb).unwrap();
+    assert_eq!(on_disk.len(), glb.len());
+    assert_eq!(lib_crypto::sha256_hex(&on_disk), expected_sha);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn list_slices_discovers_workspace_slices() {
     let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

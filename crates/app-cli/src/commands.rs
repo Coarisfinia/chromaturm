@@ -131,13 +131,20 @@ pub fn import_asset(opts: &ImportAssetOptions) -> Result<ImportAssetResult, Stri
 
     let dest_file_name = format!("{asset_name}.glb");
     let dest_glb = assets_dir.join(&dest_file_name);
-    fs::copy(&opts.source_glb, &dest_glb).map_err(|e| {
-        format!(
-            "failed to copy '{}' to '{}': {e}",
-            opts.source_glb.display(),
-            dest_glb.display()
-        )
-    })?;
+    let same_existing_file = dest_glb.exists()
+        && fs::canonicalize(&opts.source_glb)
+            .ok()
+            .zip(fs::canonicalize(&dest_glb).ok())
+            .is_some_and(|(src, dst)| src == dst);
+    if !same_existing_file {
+        fs::copy(&opts.source_glb, &dest_glb).map_err(|e| {
+            format!(
+                "failed to copy '{}' to '{}': {e}",
+                opts.source_glb.display(),
+                dest_glb.display()
+            )
+        })?;
+    }
 
     let catalog_path = assets_dir.join("assets.toml");
     let mut catalog = if catalog_path.exists() {
