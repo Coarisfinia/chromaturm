@@ -111,14 +111,57 @@ fn real_pawn_stats_mood_and_thirst_slices_compose_in_same_tick_and_refill_on_dri
     assert_eq!(snap_no_thirst.value("thirst"), None);
     assert_eq!(snap_no_thirst.value("mood"), Some(30.0));
 
-    // Unmount & remount `slice-stat-mood` -> expression reverts to Neutral then resyncs to Annoyed!
+    // Unmount `slice-stat-mood` -> `"mood"` is removed by `slice-pawn-stats` and expression reverts to Neutral.
     sim.queue_unmount_slice("slice-stat-mood");
     sim.sim_tick();
     assert_eq!(
         sim.entities().get(pawn).unwrap().expression,
         ExpressionId::Neutral
     );
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .value("mood"),
+        None
+    );
+
+    // Remount `slice-stat-mood` -> re-registers `"mood"` at default 75.0 and reconciles expression
+    // to Neutral (NOT stale pre-unmount Annoyed!).
     sim.queue_mount_slice(Box::new(StatMoodSlice::new()));
+    sim.sim_tick();
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .value("mood"),
+        Some(75.0)
+    );
+    assert_eq!(
+        sim.entities().get(pawn).unwrap().expression,
+        ExpressionId::Neutral
+    );
+
+    // Live mood updates after remount immediately drive Happy (>= 80) and Annoyed (< 35).
+    sim.dispatch_contract_command(&SetStatCmd {
+        entity: pawn,
+        stat_id: "mood".into(),
+        value: 90.0,
+    });
+    sim.sim_tick();
+    assert_eq!(
+        sim.entities().get(pawn).unwrap().expression,
+        ExpressionId::Happy
+    );
+
+    sim.dispatch_contract_command(&SetStatCmd {
+        entity: pawn,
+        stat_id: "mood".into(),
+        value: 20.0,
+    });
     sim.sim_tick();
     assert_eq!(
         sim.entities().get(pawn).unwrap().expression,

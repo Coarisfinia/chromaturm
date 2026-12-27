@@ -1,6 +1,6 @@
 //! Native dev-mode slice catalog & visual descriptor assembly for `app-chromaturm`.
 //!
-//! Bridges the five workspace `slice-*` crates into `core-shell`'s slice-agnostic
+//! Bridges the eight workspace `slice-*` crates into `core-shell`'s slice-agnostic
 //! [`SliceCatalog`] and `lib-render-desc`'s [`MaterialPalette`] / [`VoxelPrefabRegistry`].
 
 use std::path::{Path, PathBuf};
@@ -197,7 +197,7 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
     registry
 }
 
-/// Builds a complete [`SliceCatalog`] wired to the five native workspace slices.
+/// Builds a complete [`SliceCatalog`] wired to the eight native workspace slices.
 pub fn build_native_slice_catalog(
     cfg: &NativeCatalogConfig,
 ) -> Result<SliceCatalog, CatalogLoadError> {

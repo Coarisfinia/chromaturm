@@ -577,3 +577,137 @@ fn lossless_save_load_roundtrip_and_midgame_hot_mount_discovery() {
     assert!((snap_after.value("focus").unwrap() - 71.5).abs() < 1e-4);
     assert_eq!(snap_after.get("focus").unwrap().active_modifier_count, 1);
 }
+
+#[test]
+fn cross_slice_modifier_and_stat_ownership_cannot_be_hijacked() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
+
+    // Original owner registers `"armor"`.
+    sim.dispatch_contract_command(&RegisterStatCmd(StatDefinition {
+        stat_id: "armor".into(),
+        display_name: "Armor".into(),
+        min_value: 0.0,
+        max_value: 100.0,
+        default_value: 20.0,
+        decay_per_tick: 0.0,
+        low_threshold: None,
+        critical_threshold: None,
+        high_threshold: None,
+        owner_slice: "slice-owner-a".into(),
+        tags: vec!["defense".into()],
+    }));
+
+    let pawn = spawn_pawn(&mut sim);
+    sim.sim_tick();
+
+    // Another slice tries to hijack `"armor"` via RegisterStatCmd -> MUST be rejected!
+    sim.dispatch_contract_command(&RegisterStatCmd(StatDefinition {
+        stat_id: "armor".into(),
+        display_name: "Hijacked Armor".into(),
+        min_value: 0.0,
+        max_value: 100.0,
+        default_value: 99.0,
+        decay_per_tick: 5.0,
+        low_threshold: None,
+        critical_threshold: None,
+        high_threshold: None,
+        owner_slice: "slice-hijacker".into(),
+        tags: vec![],
+    }));
+    sim.sim_tick();
+
+    // Unregister from hijacker must be ignored; value stays 20.0 (no hijacked decay).
+    sim.dispatch_contract_command(&UnregisterStatCmd {
+        stat_id: "armor".into(),
+        owner_slice: "slice-hijacker".into(),
+    });
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .value("armor"),
+        Some(20.0)
+    );
+
+    // Slice A applies modifier `"plate"` (+10.0).
+    sim.dispatch_contract_command(&ApplyStatModifierCmd {
+        entity: pawn,
+        stat_id: "armor".into(),
+        modifier_id: "plate".into(),
+        flat_delta: 10.0,
+        ttl_ticks: None,
+        owner_slice: "slice-owner-a".into(),
+    });
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .value("armor"),
+        Some(30.0)
+    );
+
+    // Hijacker sends ApplyStatModifierCmd with same `modifier_id` and `ttl_ticks: Some(0)` ->
+    // MUST NOT remove Slice A's modifier!
+    sim.dispatch_contract_command(&ApplyStatModifierCmd {
+        entity: pawn,
+        stat_id: "armor".into(),
+        modifier_id: "plate".into(),
+        flat_delta: 0.0,
+        ttl_ticks: Some(0),
+        owner_slice: "slice-hijacker".into(),
+    });
+    sim.sim_tick();
+    let snap_after_attempt = sim
+        .store()
+        .get(entity_stat_snapshot_key(pawn))
+        .unwrap()
+        .unwrap();
+    assert_eq!(snap_after_attempt.value("armor"), Some(30.0));
+    assert_eq!(
+        snap_after_attempt
+            .get("armor")
+            .unwrap()
+            .active_modifier_count,
+        1
+    );
+
+    // Slice B applies its own modifier with the same `modifier_id` `"plate"` (+5.0) ->
+    // coexists independently without overwriting Slice A's modifier!
+    sim.dispatch_contract_command(&ApplyStatModifierCmd {
+        entity: pawn,
+        stat_id: "armor".into(),
+        modifier_id: "plate".into(),
+        flat_delta: 5.0,
+        ttl_ticks: None,
+        owner_slice: "slice-owner-b".into(),
+    });
+    sim.sim_tick();
+    let snap_both = sim
+        .store()
+        .get(entity_stat_snapshot_key(pawn))
+        .unwrap()
+        .unwrap();
+    assert_eq!(snap_both.value("armor"), Some(35.0));
+    assert_eq!(snap_both.get("armor").unwrap().active_modifier_count, 2);
+
+    // Slice B removing its `"plate"` leaves Slice A's `"plate"` intact (30.0).
+    sim.dispatch_contract_command(&RemoveStatModifierCmd {
+        entity: pawn,
+        stat_id: "armor".into(),
+        modifier_id: "plate".into(),
+        owner_slice: "slice-owner-b".into(),
+    });
+    sim.sim_tick();
+    let snap_a_only = sim
+        .store()
+        .get(entity_stat_snapshot_key(pawn))
+        .unwrap()
+        .unwrap();
+    assert_eq!(snap_a_only.value("armor"), Some(30.0));
+    assert_eq!(snap_a_only.get("armor").unwrap().active_modifier_count, 1);
+}

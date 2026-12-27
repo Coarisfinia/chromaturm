@@ -675,7 +675,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(
         stress_hud.perf_analyzer.slices.len(),
         WORKSPACE_SLICE_IDS.len(),
-        "Perf Analyzer HUD must report timing rows for all 5 mounted slices"
+        "Perf Analyzer HUD must report timing rows for all 8 mounted slices"
     );
     for slice_id in WORKSPACE_SLICE_IDS {
         assert!(

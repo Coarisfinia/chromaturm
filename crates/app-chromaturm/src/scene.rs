@@ -1,6 +1,6 @@
 //! Cyberpunk Rooftop Demo Scene composed inside `app-chromaturm`.
 //!
-//! Wires `core-sim`, `core-shell`, `lib-render-desc`, and the five uniform vertical
+//! Wires `core-sim`, `core-shell`, `lib-render-desc`, and the workspace vertical
 //! slices strictly through the Central Event Bus and `RenderDelta` COW chunk stream
 //! (the renderer never reads `Simulation::voxels()` directly).
 
@@ -724,7 +724,7 @@ pub fn build_tower_25d_scene(
     let palette = build_material_palette();
     let prefabs = build_prefab_registry();
 
-    // Mount all 5 uniform vertical slices.
+    // Mount all 8 uniform vertical slices.
     sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
         .expect("mount slice-voxel-build");
     sim.mount_slice(Box::new(MovementSlice::new(0.32)))

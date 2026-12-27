@@ -165,7 +165,9 @@ impl Slice for StatMoodSlice {
                 .retain(|&id, _| query.entity_transform(id).is_some());
 
             if self.expression_resync_pending {
-                for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+                let pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
+                let mut all_synced_from_live = true;
+                for entity in pawns {
                     let mood_val = store
                         .get(entity_stat_snapshot_key(entity))
                         .ok()
@@ -173,17 +175,17 @@ impl Slice for StatMoodSlice {
                         .and_then(|snap| snap.value(STAT_ID_MOOD));
                     if let Some(val) = mood_val {
                         self.apply_expression_for_value(entity, val, true, &mut out);
-                    } else if let Some(&expr) = self.last_expressions.get(&entity) {
-                        out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
-                            entity,
-                            expr,
-                            EXPRESSION_PRIORITY_BASELINE,
-                            0,
-                            SLICE_ID,
-                        )));
+                    } else {
+                        // Ledger has not yet committed the freshly registered `"mood"` value;
+                        // reconcile against `MOOD_DEFAULT` now (never stale pre-unmount state)
+                        // and keep resync pending until the live snapshot is observed.
+                        self.apply_expression_for_value(entity, MOOD_DEFAULT, true, &mut out);
+                        all_synced_from_live = false;
                     }
                 }
-                self.expression_resync_pending = false;
+                if all_synced_from_live {
+                    self.expression_resync_pending = false;
+                }
             }
         }
 

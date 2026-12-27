@@ -38,10 +38,13 @@ pub struct StatModifier {
 }
 
 /// Per-entity state for one registered stat.
+///
+/// Modifiers are keyed by `(owner_slice, modifier_id)` so independent slices can never
+/// collide with, overwrite, or strip each other's modifiers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatInstance {
     pub base_value: f32,
-    pub modifiers: BTreeMap<String, StatModifier>,
+    pub modifiers: BTreeMap<(String, String), StatModifier>,
     pub last_effective: f32,
 }
 
@@ -191,7 +194,7 @@ impl PawnStatsSlice {
             if let Some(table) = self.entities.get_mut(&entity) {
                 for (stat_id, inst) in table.iter_mut() {
                     let before_len = inst.modifiers.len();
-                    inst.modifiers.retain(|_, m| m.owner_slice != unmounted_id);
+                    inst.modifiers.retain(|(owner, _), _| owner != unmounted_id);
                     if inst.modifiers.len() != before_len
                         && let Some(def) = self.definitions.get(stat_id)
                     {
@@ -341,7 +344,7 @@ impl Slice for PawnStatsSlice {
             }
         }
 
-        // 3. Process RegisterStatCmd.
+        // 3. Process RegisterStatCmd (reject ownership hijacking and enforce cap).
         for RegisterStatCmd(def) in decode_contract_commands::<RegisterStatCmd>(events)
             .into_iter()
             .flatten()
@@ -350,6 +353,13 @@ impl Slice for PawnStatsSlice {
                 continue;
             }
             let stat_id = def.stat_id.clone();
+            if let Some(existing) = self.definitions.get(&stat_id) {
+                if existing.owner_slice != def.owner_slice {
+                    continue;
+                }
+            } else if self.definitions.len() >= MAX_SNAPSHOT_DEFS {
+                continue;
+            }
             self.definitions.insert(stat_id.clone(), def.clone());
 
             // Ensure all live pawns (including any not yet seen on tick 0) get initialized.
@@ -433,7 +443,7 @@ impl Slice for PawnStatsSlice {
             }
         }
 
-        // 7. Process ApplyStatModifierCmd.
+        // 7. Process ApplyStatModifierCmd (scoped strictly to `(owner_slice, modifier_id)`).
         for cmd in decode_contract_commands::<ApplyStatModifierCmd>(events)
             .into_iter()
             .flatten()
@@ -457,11 +467,14 @@ impl Slice for PawnStatsSlice {
                     .entry(cmd.stat_id.clone())
                     .or_insert_with(|| StatInstance::new(def));
                 let old_val = inst.last_effective;
+                let mod_key = (cmd.owner_slice.clone(), cmd.modifier_id.clone());
                 if cmd.ttl_ticks == Some(0) {
-                    inst.modifiers.remove(&cmd.modifier_id);
-                } else {
+                    inst.modifiers.remove(&mod_key);
+                } else if inst.modifiers.contains_key(&mod_key)
+                    || inst.modifiers.len() < MAX_SNAPSHOT_MODIFIERS
+                {
                     inst.modifiers.insert(
-                        cmd.modifier_id.clone(),
+                        mod_key,
                         StatModifier {
                             modifier_id: cmd.modifier_id,
                             flat_delta: cmd.flat_delta,
@@ -484,17 +497,14 @@ impl Slice for PawnStatsSlice {
             let Some(def) = self.definitions.get(&cmd.stat_id) else {
                 continue;
             };
+            let mod_key = (cmd.owner_slice, cmd.modifier_id);
             if let Some(inst) = self
                 .entities
                 .get_mut(&cmd.entity)
                 .and_then(|t| t.get_mut(&cmd.stat_id))
-                && inst
-                    .modifiers
-                    .get(&cmd.modifier_id)
-                    .is_some_and(|m| m.owner_slice == cmd.owner_slice)
+                && inst.modifiers.remove(&mod_key).is_some()
             {
                 let old_val = inst.last_effective;
-                inst.modifiers.remove(&cmd.modifier_id);
                 let new_val = inst.effective_value(def);
                 inst.last_effective = new_val;
                 Self::emit_change_and_thresholds(&mut out, cmd.entity, def, old_val, new_val);
@@ -631,7 +641,7 @@ impl Slice for PawnStatsSlice {
                         .read_non_empty_str()
                         .map_err(|e| SliceError::new(format!("corrupt owner_slice: {e}")))?;
                     modifiers.insert(
-                        modifier_id.clone(),
+                        (owner_slice.clone(), modifier_id.clone()),
                         StatModifier {
                             modifier_id,
                             flat_delta,
