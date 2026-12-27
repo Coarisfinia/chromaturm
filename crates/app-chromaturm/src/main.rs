@@ -14,6 +14,7 @@
 //!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
 //!   --camera <tactical|closeup> Camera framing preset (default: tactical)
 //!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
+//!   --stress-200                Launch 200+ pawn multi-story cyberpunk enclave & print PerfSnapshot
 
 use std::env;
 use std::fs;
@@ -21,7 +22,7 @@ use std::ops::Sub;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use app_chromaturm::scene::build_rooftop_demo_scene;
+use app_chromaturm::scene::{build_rooftop_demo_scene, build_stress_200_enclave_scene};
 use chromaturm_core::{SliceManifest, assess_slice_change};
 use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
@@ -30,7 +31,7 @@ use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend
 use chromaturm_shell::ui::SliceModalRow;
 use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
 
-const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain]";
+const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain] [--stress-200]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum BackendChoice {
@@ -60,6 +61,7 @@ struct CliOptions {
     cutaway_y: i32,
     camera_preset: CameraPreset,
     acid_rain: bool,
+    stress_200: bool,
 }
 
 impl Default for CliOptions {
@@ -72,6 +74,7 @@ impl Default for CliOptions {
             cutaway_y: 16,
             camera_preset: CameraPreset::Tactical,
             acid_rain: false,
+            stress_200: false,
         }
     }
 }
@@ -151,6 +154,9 @@ where
             "--acid-rain" => {
                 opts.acid_rain = true;
             }
+            "--stress-200" => {
+                opts.stress_200 = true;
+            }
             "--help" | "-h" => {
                 println!("{CLI_USAGE}");
                 process::exit(0);
@@ -186,7 +192,11 @@ fn main() {
 
     inspect_workspace_slice_manifests();
 
-    let scene = build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain);
+    let scene = if opts.stress_200 {
+        build_stress_200_enclave_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
+    } else {
+        build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
+    };
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
     let dynamic_mesh = build_dynamic_voxel_mesh(
@@ -370,6 +380,34 @@ fn print_scene_telemetry(
         runner_rooftop_state.expression,
         runner_rooftop_state.expression_atlas_index,
     );
+
+    let perf = scene.sim.perf_snapshot();
+    let hottest = perf.hottest_slice().map_or("none".to_string(), |s| {
+        format!("{} (p95={}us, max={}us)", s.slice_id, s.p95_us, s.max_us)
+    });
+    println!(
+        "PerfSnapshot: samples={} | entities={} | tick_us(p50={}, p95={}, max={}, last={}) | hottest={} | remesh_us={} | render_us={}",
+        perf.sample_count,
+        perf.active_entities(),
+        perf.p50_us,
+        perf.p95_us,
+        perf.max_us,
+        perf.last_us,
+        hottest,
+        last_stats.remesh_us,
+        last_stats.render_us,
+    );
+    for slice in &perf.slices {
+        println!(
+            "  [perf-slice] {:22} last={:5}us p95={:5}us max={:5}us soft_overruns={} warn={}",
+            slice.slice_id,
+            slice.last_us,
+            slice.p95_us,
+            slice.max_us,
+            slice.soft_overrun_count,
+            slice.soft_warning,
+        );
+    }
 }
 
 fn inspect_workspace_slice_manifests() {
@@ -424,6 +462,7 @@ mod tests {
             "--backend",
             "wgpu",
             "--acid-rain",
+            "--stress-200",
             "--camera",
             "closeup",
             "--cutaway-y",
@@ -434,6 +473,7 @@ mod tests {
         .expect("wgpu args valid");
         assert_eq!(wgpu_opts.backend, BackendChoice::Wgpu);
         assert!(wgpu_opts.acid_rain);
+        assert!(wgpu_opts.stress_200);
         assert_eq!(wgpu_opts.camera_preset, CameraPreset::Closeup);
         assert_eq!(wgpu_opts.cutaway_y, 4);
         assert_eq!(wgpu_opts.window.auto_close_frames, Some(3));

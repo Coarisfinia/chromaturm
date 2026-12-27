@@ -10,6 +10,7 @@
 //!   `FallbackRegistry` + non-destructive tombstones, and typed `RenderDelta` emission.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use chromaturm_slice_sdk::{
     ContractError, ContractTopic, CoreCommand, CoreEvent, ElementRegistration, EntityId,
@@ -23,6 +24,7 @@ use crate::bus::{CommandBatch, EventBus};
 use crate::entity::EntityRegistry;
 use crate::fallback::{EntityTombstone, FallbackRegistry, RemovalWarning};
 use crate::hot_reload::{AppliedSwapReport, SliceStageQueue, StagedSliceOp, StagedSliceSwap};
+use crate::perf::{PerfSnapshot, PerfTracker, RenderDeltaMetrics};
 use crate::render_delta::{
     ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
@@ -163,6 +165,8 @@ pub struct Simulation {
     /// External commands pushed by the Thin Wrapper (e.g. `egui` / `winit` player input)
     /// applied before slice commands on the next tick.
     external_commands: Vec<CoreCommand>,
+    /// Rolling per-tick & per-slice performance telemetry tracker (Milestone 4a).
+    perf: PerfTracker,
 }
 
 impl Default for Simulation {
@@ -223,6 +227,7 @@ impl Simulation {
             last_swap_reports: Vec::new(),
             last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
+            perf: PerfTracker::default(),
         }
     }
 
@@ -290,6 +295,27 @@ impl Simulation {
     /// Returns Tier 4 contract schema mismatches rejected during the most recent tick.
     pub fn last_contract_errors(&self) -> &[ContractError] {
         &self.last_contract_errors
+    }
+
+    /// Returns an immutable rolling performance telemetry snapshot (Milestone 4a).
+    pub fn perf_snapshot(&self) -> PerfSnapshot {
+        self.perf.snapshot()
+    }
+
+    /// Clears rolling performance timing samples (e.g. after a one-time world setup burst).
+    pub fn reset_perf(&mut self) {
+        self.perf.reset();
+    }
+
+    /// Updates reported Wasmtime fuel & linear memory footprint for `slice_id`.
+    pub fn record_slice_resource_usage(
+        &mut self,
+        slice_id: &str,
+        fuel_used: u64,
+        memory_bytes: u64,
+    ) {
+        self.perf
+            .record_slice_resource_usage(slice_id, fuel_used, memory_bytes);
     }
 
     /// Registers a Tier 4 cross-slice contract schema on the central bus.
@@ -404,6 +430,7 @@ impl Simulation {
     /// Executes exactly one deterministic simulation tick with bounded intra-tick
     /// reactive sub-passes and emits a typed [`RenderDelta`].
     pub fn sim_tick(&mut self) -> RenderDelta {
+        let tick_start = Instant::now();
         let current_tick = self.tick;
         let mut delta = RenderDelta::new(current_tick);
         self.last_swap_reports.clear();
@@ -436,6 +463,10 @@ impl Simulation {
         // Collect and publish Tick N initial events on the central bus.
         self.bus.begin_tick(current_tick);
 
+        // Per-slice cumulative execution time across Phase 1 + Phase 2 sub-passes (nanoseconds).
+        let mut slice_tick_ns: Vec<u128> = vec![0; self.slices.len()];
+        let mut subpass_count: usize = 0;
+
         // =====================================================================
         // Phase 1: Initial tick batch + external/slice commands & reservations
         // =====================================================================
@@ -449,7 +480,7 @@ impl Simulation {
             });
         }
 
-        for slice in &mut self.slices {
+        for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
             let batch = self.bus.filter_for_slice(
                 slice.subscriptions(),
                 slice.contract_subscriptions(),
@@ -463,7 +494,10 @@ impl Simulation {
                 current_tick,
             };
             let mut scoped = self.store.scoped(slice.id());
+            let slice_start = Instant::now();
             let output = slice.on_tick(current_tick, &batch, &world_view, &mut scoped);
+            slice_tick_ns[slice_idx] =
+                slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
             if !output.commands.is_empty() {
                 command_batches.push(CommandBatch {
                     slice_id: slice.id().to_string(),
@@ -496,11 +530,12 @@ impl Simulation {
             if reactive_events.is_empty() {
                 break;
             }
+            subpass_count += 1;
             let wave = std::mem::take(&mut reactive_events);
             let mut subpass_batches: Vec<CommandBatch> = Vec::new();
             let mut next_wave: Vec<CoreEvent> = Vec::new();
 
-            for slice in &mut self.slices {
+            for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
                 let filtered = self.bus.filter_batch_for_slice(
                     &wave,
                     slice.subscriptions(),
@@ -518,7 +553,10 @@ impl Simulation {
                     current_tick,
                 };
                 let mut scoped = self.store.scoped(slice.id());
+                let slice_start = Instant::now();
                 let output = slice.on_tick(current_tick, &filtered, &world_view, &mut scoped);
+                slice_tick_ns[slice_idx] =
+                    slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
                 if !output.commands.is_empty() {
                     subpass_batches.push(CommandBatch {
                         slice_id: slice.id().to_string(),
@@ -579,6 +617,25 @@ impl Simulation {
         // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunk_snapshots();
         self.tick += 1;
+
+        let total_tick_us = u64::try_from(tick_start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let delta_counts = RenderDeltaMetrics {
+            dirty_chunks: delta.dirty_chunks.len(),
+            spawned: delta.spawned_renderables.len(),
+            transforms: delta.transform_updates.len(),
+            sparks: delta.spark_effects.len(),
+            lights: delta.light_deltas.len(),
+            active_entities: self.entities.len(),
+            subpass_count,
+        };
+        let slice_samples: Vec<(&str, u64)> = self
+            .slices
+            .iter()
+            .zip(slice_tick_ns.iter())
+            .map(|(slice, &ns)| (slice.id(), u64::try_from(ns / 1_000).unwrap_or(u64::MAX)))
+            .collect();
+        self.perf
+            .record_tick(current_tick, total_tick_us, delta_counts, &slice_samples);
 
         delta
     }
@@ -699,6 +756,7 @@ impl Simulation {
             }
             old.on_unload();
             self.active_scopes.remove(&slice_id);
+            self.perf.remove_slice(&slice_id);
             for entity in self.entities.iter_mut() {
                 entity.expression_slots.remove(&slice_id);
             }
@@ -836,6 +894,7 @@ impl Simulation {
         };
 
         self.active_scopes.remove(slice_id);
+        self.perf.remove_slice(slice_id);
         let removed_elements = self.fallbacks.unregister_slice(slice_id);
 
         for entity in self.entities.iter_mut() {

@@ -7,6 +7,7 @@ pub mod bus;
 pub mod entity;
 pub mod fallback;
 pub mod hot_reload;
+pub mod perf;
 pub mod permissions;
 pub mod render_delta;
 pub mod simulation;
@@ -38,6 +39,11 @@ pub use fallback::{EntityTombstone, FallbackRegistry, RemovalWarning, ResolvedEl
 pub use hot_reload::{
     AppliedSwapReport, HotReloadError, SliceStageQueue, StagedSliceOp, StagedSliceSwap,
     prepare_discovered_slice_op, validate_slice_for_staging,
+};
+pub use perf::{
+    DEFAULT_MAX_P95_TICK_US, DEFAULT_MAX_SINGLE_TICK_US, DEFAULT_PERF_WINDOW_TICKS, PerfBudget,
+    PerfBudgetViolation, PerfSnapshot, PerfTracker, RenderDeltaMetrics, SLICE_SOFT_WARN_US,
+    SlicePerfMetrics,
 };
 pub use permissions::{
     Capability, LockedSliceEntry, ManifestElement, PermissionDiff, RiskAssessment, SliceChangeKind,

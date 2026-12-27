@@ -6,9 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use chromaturm_core::{EntityId, RiskAssessment, SliceChangeKind, VoxelMaterialId, VoxelPos};
+use chromaturm_core::{
+    CoreCommand, EntityId, PerfSnapshot, RenderDeltaMetrics, RiskAssessment, SLICE_SOFT_WARN_US,
+    SliceChangeKind, SlicePerfMetrics, VoxelMaterialId, VoxelPos,
+};
 use lib_render_desc::WeatherVisualState;
 
+use crate::render_consumer::RenderPerfMetrics;
 use crate::window::VisualScale;
 
 /// User-facing screens of Chromaturm's Thin Wrapper UI.
@@ -48,6 +52,11 @@ pub enum UiClick {
     SetCutawayFloor(i32),
     /// Adjust camera zoom distance (switches `VisualScale` between `TacticalVoxel` and `OpticalPbr`).
     SetCameraDistance(f32),
+    /// Toggle the in-game Perf Analyzer HUD panel (Milestone 4a).
+    TogglePerfAnalyzer,
+    /// Dispatch an arbitrary typed [`CoreCommand`] (e.g., entity spawn or Tier 4 contract command)
+    /// into the Thin Core event bus.
+    DispatchCommand(CoreCommand),
     /// Advance `frames` render frames of duration `dt_seconds` through the fixed-timestep simulation and `RenderDeltaConsumer`.
     StepFrames { frames: u32, dt_seconds: f64 },
     /// Click **Quit** for clean session shutdown.
@@ -168,6 +177,108 @@ impl HudTelemetry {
     }
 }
 
+/// One per-slice timing & resource row inside [`PerfAnalyzerPanel`], sorted hottest-first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerfAnalyzerSliceRow {
+    pub slice_id: String,
+    pub last_us: u64,
+    pub p95_us: u64,
+    pub max_us: u64,
+    pub last_ms: f64,
+    pub p95_ms: f64,
+    pub max_ms: f64,
+    pub soft_overrun_count: u64,
+    pub soft_warning: bool,
+    pub fuel_used: u64,
+    pub memory_bytes: u64,
+}
+
+impl From<&SlicePerfMetrics> for PerfAnalyzerSliceRow {
+    fn from(m: &SlicePerfMetrics) -> Self {
+        Self {
+            slice_id: m.slice_id.clone(),
+            last_us: m.last_us,
+            p95_us: m.p95_us,
+            max_us: m.max_us,
+            last_ms: m.last_us as f64 / 1_000.0,
+            p95_ms: m.p95_us as f64 / 1_000.0,
+            max_ms: m.max_us as f64 / 1_000.0,
+            soft_overrun_count: m.soft_overrun_count,
+            soft_warning: m.soft_warning,
+            fuel_used: m.fuel_used,
+            memory_bytes: m.memory_bytes,
+        }
+    }
+}
+
+/// View-model for the toggleable In-Game Perf Analyzer HUD panel (Architecture Milestone 4a).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PerfAnalyzerPanel {
+    pub visible: bool,
+    pub tick: u64,
+    pub sample_count: usize,
+    pub last_tick_us: u64,
+    pub p50_tick_us: u64,
+    pub p95_tick_us: u64,
+    pub max_tick_us: u64,
+    pub last_tick_ms: f64,
+    pub p50_tick_ms: f64,
+    pub p95_tick_ms: f64,
+    pub max_tick_ms: f64,
+    pub active_entities: usize,
+    pub delta_counts: RenderDeltaMetrics,
+    pub render_perf: RenderPerfMetrics,
+    /// Per-slice execution timing rows sorted hottest-first.
+    pub slices: Vec<PerfAnalyzerSliceRow>,
+    /// Human-readable warnings for slices exceeding the `1.5 ms` soft warning budget.
+    pub soft_overrun_warnings: Vec<String>,
+}
+
+impl PerfAnalyzerPanel {
+    /// Projects a Thin Core [`PerfSnapshot`] and Shell [`RenderPerfMetrics`] into a HUD panel model.
+    pub fn from_snapshot(
+        visible: bool,
+        snapshot: &PerfSnapshot,
+        render_perf: RenderPerfMetrics,
+    ) -> Self {
+        let slices: Vec<PerfAnalyzerSliceRow> = snapshot
+            .slices
+            .iter()
+            .map(PerfAnalyzerSliceRow::from)
+            .collect();
+        let soft_warn_ms = SLICE_SOFT_WARN_US as f64 / 1_000.0;
+        let soft_overrun_warnings: Vec<String> = slices
+            .iter()
+            .filter(|row| row.soft_warning || row.soft_overrun_count > 0)
+            .map(|row| {
+                format!(
+                    "{}: p95={:.2}ms max={:.2}ms ({} overruns > {:.2}ms)",
+                    row.slice_id, row.p95_ms, row.max_ms, row.soft_overrun_count, soft_warn_ms
+                )
+            })
+            .collect();
+
+        Self {
+            visible,
+            tick: snapshot.tick,
+            sample_count: snapshot.sample_count,
+            last_tick_us: snapshot.last_us,
+            p50_tick_us: snapshot.p50_us,
+            p95_tick_us: snapshot.p95_us,
+            max_tick_us: snapshot.max_us,
+            last_tick_ms: snapshot.last_us as f64 / 1_000.0,
+            p50_tick_ms: snapshot.p50_us as f64 / 1_000.0,
+            p95_tick_ms: snapshot.p95_us as f64 / 1_000.0,
+            max_tick_ms: snapshot.max_us as f64 / 1_000.0,
+            active_entities: snapshot.active_entities(),
+            delta_counts: snapshot.delta_counts,
+            render_perf,
+            slices,
+            soft_overrun_warnings,
+        }
+    }
+}
+
 /// Immutable UI HUD snapshot read by the Thin Wrapper without mutating Core state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HudSnapshot {
@@ -181,4 +292,84 @@ pub struct HudSnapshot {
     pub renderable_count: usize,
     pub weather: Option<WeatherVisualState>,
     pub telemetry: HudTelemetry,
+    pub perf_analyzer: PerfAnalyzerPanel,
+}
+
+#[cfg(test)]
+mod tests {
+    use chromaturm_core::{PerfSnapshot, RenderDeltaMetrics, SLICE_SOFT_WARN_US, SlicePerfMetrics};
+
+    use super::*;
+
+    #[test]
+    fn perf_analyzer_panel_projects_hottest_slices_and_soft_overrun_warnings() {
+        let snap = PerfSnapshot {
+            tick: 42,
+            sample_count: 20,
+            window_capacity: 120,
+            last_us: 3_200,
+            p50_us: 2_100,
+            p95_us: 3_400,
+            max_us: 4_500,
+            delta_counts: RenderDeltaMetrics {
+                dirty_chunks: 2,
+                spawned: 0,
+                transforms: 205,
+                sparks: 1,
+                lights: 1,
+                active_entities: 210,
+                subpass_count: 1,
+            },
+            slices: vec![
+                SlicePerfMetrics {
+                    slice_id: "slice-needs".into(),
+                    last_us: 1_850,
+                    p95_us: 1_900,
+                    max_us: 2_100,
+                    soft_overrun_count: 3,
+                    soft_warning: true,
+                    fuel_used: 120_000,
+                    memory_bytes: 2_097_152,
+                },
+                SlicePerfMetrics {
+                    slice_id: "slice-movement".into(),
+                    last_us: 420,
+                    p95_us: 500,
+                    max_us: 650,
+                    soft_overrun_count: 0,
+                    soft_warning: false,
+                    fuel_used: 45_000,
+                    memory_bytes: 1_048_576,
+                },
+            ],
+        };
+        let render_perf = RenderPerfMetrics {
+            last_remesh_us: 850,
+            last_render_us: 4_100,
+            last_dirty_chunks: 2,
+            total_chunks_remeshed: 4,
+            last_triangles_submitted: 28_000,
+            last_dynamic_entities: 210,
+            last_active_lights: 64,
+        };
+
+        let panel = PerfAnalyzerPanel::from_snapshot(true, &snap, render_perf);
+        assert!(panel.visible);
+        assert_eq!(panel.tick, 42);
+        assert_eq!(panel.active_entities, 210);
+        assert!((panel.p50_tick_ms - 2.1).abs() < 1e-6);
+        assert!((panel.p95_tick_ms - 3.4).abs() < 1e-6);
+        assert!((panel.max_tick_ms - 4.5).abs() < 1e-6);
+        assert_eq!(panel.render_perf, render_perf);
+        assert_eq!(panel.slices.len(), 2);
+        assert_eq!(panel.slices[0].slice_id, "slice-needs");
+        assert!(panel.slices[0].soft_warning);
+        assert_eq!(panel.slices[0].fuel_used, 120_000);
+        assert_eq!(panel.soft_overrun_warnings.len(), 1);
+        assert!(panel.soft_overrun_warnings[0].contains("slice-needs"));
+        assert!(
+            panel.soft_overrun_warnings[0]
+                .contains(&format!("{:.2}ms", SLICE_SOFT_WARN_US as f64 / 1_000.0))
+        );
+    }
 }
