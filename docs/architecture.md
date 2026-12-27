@@ -8,9 +8,14 @@
 
 ## 1. The Vibe & Gameplay Pillars
 
-* **The Sims (Micro / Domesticity):** Pawns ("Tenants" or "Runners") have granular personal needs (caffeine, bandwidth, sleep, social, street cred), messy interpersonal drama, and care deeply about their apartment decor and comfort.
+* **The Sims (Micro / Domesticity):** Pawns ("Tenants" or "Runners") have granular personal needs (caffeine, mood, thirst, sleep, social, street cred), messy interpersonal drama, and care deeply about their apartment decor and comfort.
 * **RimWorld (Systemic Drama):** A **City Director** (e.g., *Megacorp Auditor*, *Blackout*, *Street Prophet*) drives emergent stories—corporate shakedowns, cyberpsychosis, black-market chrome harvesting, and faction beefs.
-* **Stonehearth (Tactile Vertical Building):** Voxel/modular block construction. Stack neon-lit shipping containers, rooftop ramen stalls, server farms, and catwalks into a vertical enclave with clear, readable job trees (Scavenger $\rightarrow$ Ripperdoc, Script Kiddie $\rightarrow$ Netrunner).
+* **Stonehearth / Fallout Shelter (Tactile 2.5D Vertical Building):** Voxel/modular block construction viewed in a 2.5D side-view cross-section. Stack neon-lit shipping containers, rooftop ramen stalls, server farms, and catwalks into a vertical tower with clear, readable job trees (Scavenger $\rightarrow$ Ripperdoc, Script Kiddie $\rightarrow$ Netrunner).
+* **3-Stat Baseline & Tradeoff Triangle (`Bandwidth` · `Tempo` · `Stability`):** Every pawn's core baseline is dictated by exactly three strictly typed stats (`StatKey<S>` in `lib-stat-contract`, owned by `slice-stat-baseline`):
+  * **`Bandwidth`** — cognitive/neural/tech/social throughput
+  * **`Tempo`** — physical pace, reflexes, work & movement cadence
+  * **`Stability`** — mental & physical resilience against stress, acid rain, withdrawal, and cyberpsychosis
+  * **Core Tradeoff Principle:** Many gameplay features, augments, and consumables that boost one baseline stat lower one or more others (e.g., canned coffee grants `+Tempo` at the cost of `-Stability`; nanomesh grants `+Stability` & health regen at the cost of `-Bandwidth`). All other stats—needs, health, injuries, cyber-augments, and toggleable addictions—are plug-in slices registered against the domain-agnostic `slice-pawn-stats` ledger.
 
 ---
 
