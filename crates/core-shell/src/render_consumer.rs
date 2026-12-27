@@ -13,6 +13,8 @@ use chromaturm_core::{
     SparkEffectEvent, Transform, VoxelChunk, VoxelMaterialId, VoxelPos, world_to_chunk_and_local,
 };
 
+use crate::renderer::FrameStats;
+
 /// Shell-owned read-only cache of copy-on-write [`VoxelChunk`] snapshots received via `RenderDelta`.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkSnapshotCache {
@@ -94,6 +96,25 @@ pub struct InterpolatedRenderable {
     pub expression_atlas_index: u32,
 }
 
+/// Shell-side rendering & chunk-remeshing performance telemetry wired into [`crate::ui::PerfAnalyzerPanel`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderPerfMetrics {
+    /// Duration of the most recent chunk remesh pass in microseconds.
+    pub last_remesh_us: u64,
+    /// Duration of the most recent rendered frame in microseconds.
+    pub last_render_us: u64,
+    /// Number of dirty chunks delivered in the most recent `RenderDelta`.
+    pub last_dirty_chunks: usize,
+    /// Cumulative number of dirty chunks remeshed across the session.
+    pub total_chunks_remeshed: u64,
+    /// Triangles submitted on the most recent frame.
+    pub last_triangles_submitted: usize,
+    /// Dynamic entities drawn on the most recent frame.
+    pub last_dynamic_entities: usize,
+    /// Active point lights uploaded on the most recent frame.
+    pub last_active_lights: usize,
+}
+
 /// Stateful Shell-side mirror driven exclusively by [`RenderDelta`] packets.
 #[derive(Debug, Default)]
 pub struct RenderDeltaConsumer {
@@ -105,6 +126,7 @@ pub struct RenderDeltaConsumer {
     recent_sparks: Vec<SparkEffectEvent>,
     active_lights: Vec<LightDelta>,
     total_deltas_consumed: u64,
+    render_perf: RenderPerfMetrics,
 }
 
 impl RenderDeltaConsumer {
@@ -159,10 +181,35 @@ impl RenderDeltaConsumer {
         &self.active_lights
     }
 
+    pub const fn render_perf(&self) -> RenderPerfMetrics {
+        self.render_perf
+    }
+
+    /// Records the measured CPU/GPU chunk remesh duration for `chunks_remeshed` dirty chunks.
+    pub fn record_remesh_us(&mut self, remesh_us: u64, chunks_remeshed: usize) {
+        self.render_perf.last_remesh_us = remesh_us;
+        self.render_perf.total_chunks_remeshed = self
+            .render_perf
+            .total_chunks_remeshed
+            .saturating_add(chunks_remeshed as u64);
+    }
+
+    /// Records frame render & remesh metrics from a [`RendererBackend::render_frame`] call.
+    pub fn record_frame_stats(&mut self, stats: FrameStats) {
+        self.render_perf.last_render_us = stats.render_us;
+        if stats.remesh_us > 0 {
+            self.render_perf.last_remesh_us = stats.remesh_us;
+        }
+        self.render_perf.last_triangles_submitted = stats.triangles_submitted;
+        self.render_perf.last_dynamic_entities = stats.dynamic_entities;
+        self.render_perf.last_active_lights = stats.active_lights;
+    }
+
     /// Consumes a single tick's typed [`RenderDelta`] with zero lock contention.
     pub fn consume(&mut self, delta: RenderDelta) {
         self.last_tick = Some(delta.tick);
         self.total_deltas_consumed += 1;
+        self.render_perf.last_dirty_chunks = delta.dirty_chunks.len();
 
         for dirty in delta.dirty_chunks {
             let coord = dirty.coord;

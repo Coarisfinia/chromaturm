@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::{Add, Sub};
+use std::time::Instant;
 
 use chromaturm_core::{ChunkCoord, VoxelMaterialId};
 use lib_render_desc::{MaterialPalette, SurfacePattern};
@@ -64,6 +65,7 @@ pub struct SoftwareRenderer {
     hdr_buffer: Vec<Vec3f>,
     depth_buffer: Vec<f32>,
     framebuffer: RgbaFramebuffer,
+    last_remesh_us: u64,
 }
 
 impl SoftwareRenderer {
@@ -84,6 +86,7 @@ impl SoftwareRenderer {
             hdr_buffer: vec![Vec3f::ZERO; pixel_count],
             depth_buffer: vec![f32::INFINITY; pixel_count],
             framebuffer: RgbaFramebuffer::new(w, h),
+            last_remesh_us: 0,
         }
     }
 
@@ -420,6 +423,10 @@ impl RendererBackend for SoftwareRenderer {
     }
 
     fn sync_dirty_chunks(&mut self, chunks: &ChunkSnapshotCache, dirty_chunks: &[ChunkCoord]) {
+        if dirty_chunks.is_empty() {
+            return;
+        }
+        let start = Instant::now();
         for &coord in dirty_chunks {
             let mesh = mesh_chunk_cutaway(chunks, coord, self.cutaway_y, &self.palette);
             if mesh.solid_voxels == 0 {
@@ -428,9 +435,11 @@ impl RendererBackend for SoftwareRenderer {
                 self.chunk_meshes.insert(coord, mesh);
             }
         }
+        self.last_remesh_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
     }
 
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats {
+        let render_start = Instant::now();
         let storm_intensity = frame.weather.map_or(0.0, |w| w.storm_intensity());
 
         self.paint_cyberpunk_backdrop(storm_intensity);
@@ -604,6 +613,8 @@ impl RendererBackend for SoftwareRenderer {
         }
 
         self.postprocess_bloom_and_tonemap();
+        stats.remesh_us = self.last_remesh_us;
+        stats.render_us = u64::try_from(render_start.elapsed().as_micros()).unwrap_or(u64::MAX);
         stats
     }
 

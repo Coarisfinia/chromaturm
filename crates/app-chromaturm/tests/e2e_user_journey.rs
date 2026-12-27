@@ -11,17 +11,22 @@ use app_chromaturm::catalog::{
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    Capability, ExpressionId, SliceChangeKind, SliceManifest, SlicesLock, TypedStore, Vec3,
-    VoxelPos,
+    Capability, CoreCommand, ExpressionId, PerfBudget, SLICE_SOFT_WARN_US, SliceChangeKind,
+    SliceManifest, SlicesLock, SpawnEntityCmd, Transform, TypedStore, Vec3, VoxelPos,
 };
 use chromaturm_shell::app_session::{
     ClickOutcome, SessionError, ShellAppSession, ShellSessionConfig,
 };
+use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
+use chromaturm_shell::renderer::math::Vec3f;
+use chromaturm_shell::renderer::software::SoftwareRenderer;
+use chromaturm_shell::renderer::{Camera, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::{AppScreen, UiClick};
 use chromaturm_shell::window::VisualScale;
 use lib_render_desc::WeatherVisualPhase;
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
+use slice_movement::SetMoveTarget;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 
@@ -489,9 +494,249 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         Some(1)
     );
     assert_eq!(hud.weather.unwrap().phase, WeatherVisualPhase::AcidDownpour);
+    assert!(
+        !hud.perf_analyzer.visible,
+        "Perf Analyzer HUD starts hidden until toggled by the player"
+    );
 
     // -------------------------------------------------------------------------
-    // 7. Click Quit -> verify clean exit state, persisted `SlicesLock` snapshot,
+    // 7. Perf Analyzer HUD + 200+ Pawn Multi-Block Stress Phase (Milestone 4a)
+    //    - Toggle Perf Analyzer HUD open via UiClick::TogglePerfAnalyzer
+    //    - Expand enclave across 2 voxel chunks & spawn 204 active runner pawns
+    //    - Drive all 5 slices (movement, needs, acid-rain, faulty-vending, voxel-build)
+    //      through active AcidDownpour + movement + dispensing ticks
+    //    - Assert >= 200 active pawns, sorted per-slice timings, RenderPerfMetrics,
+    //      and zero tick-time spikes exceeding PerfBudget
+    // -------------------------------------------------------------------------
+    let perf_toggle = session
+        .click(UiClick::TogglePerfAnalyzer)
+        .expect("click Perf Analyzer HUD toggle");
+    assert_eq!(
+        perf_toggle,
+        ClickOutcome::PerfAnalyzerToggled { visible: true }
+    );
+    assert!(session.hud_snapshot().perf_analyzer.visible);
+
+    // Build an 80-voxel multi-block enclave extension straddling chunks (0,0,0) and (1,0,0):
+    // 8x8 floor slab (x=28..=35, z=0..=7, y=0) + 4x4 shelter canopy (x=28..=31, z=0..=3, y=4).
+    for x in 28..=35 {
+        for z in 0..=7 {
+            let material = if x >= 32 {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            session
+                .click(UiClick::BuildVoxel {
+                    pos: VoxelPos::new(x, 0, z),
+                    material,
+                })
+                .expect("queue multi-block enclave floor build");
+        }
+    }
+    for x in 28..=31 {
+        for z in 0..=3 {
+            session
+                .click(UiClick::BuildVoxel {
+                    pos: VoxelPos::new(x, 4, z),
+                    material: MAT_NEON_CONCRETE,
+                })
+                .expect("queue multi-block enclave shelter canopy");
+        }
+    }
+
+    // Spawn 204 runner pawns across both sheltered and exposed zones (206 total runners, 207 entities).
+    const STRESS_PAWN_COUNT: usize = 204;
+    for i in 0..STRESS_PAWN_COUNT {
+        let gx = 28.0 + (i % 8) as f32 + 0.25 * ((i / 64) as f32);
+        let gz = ((i / 8) % 8) as f32 + 0.15 * ((i / 128) as f32);
+        session
+            .click(UiClick::DispatchCommand(CoreCommand::SpawnEntity(
+                SpawnEntityCmd {
+                    element_id: "slice_movement:runner_pawn".into(),
+                    transform: Transform::from_xyz(gx, 1.0, gz),
+                    mesh: None,
+                },
+            )))
+            .expect("spawn stress runner pawn");
+    }
+
+    // Step 1 frame to spawn all 204 pawns and register them in slice-movement & slice-needs.
+    let stress_spawn_step = match session
+        .click(UiClick::StepFrames {
+            frames: 1,
+            dt_seconds: 0.05,
+        })
+        .expect("step frame to materialize 204 stress pawns")
+    {
+        ClickOutcome::FramesStepped(summary) => summary,
+        other => panic!("expected FramesStepped, got {other:?}"),
+    };
+    let stress_pawn_ids: Vec<_> = stress_spawn_step
+        .deltas_consumed
+        .iter()
+        .flat_map(|d| d.spawned_renderables.iter().map(|s| s.entity))
+        .collect();
+    assert_eq!(stress_pawn_ids.len(), STRESS_PAWN_COUNT);
+
+    // Issue SetMoveTarget contracts for every stress pawn so slice-movement steps all 204 pawns.
+    for (idx, &pawn_id) in stress_pawn_ids.iter().enumerate() {
+        let tx = 28.0 + ((idx + 3) % 8) as f32 + 0.5;
+        let tz = (((idx / 8) + 4) % 8) as f32 + 0.5;
+        session
+            .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+                &SetMoveTarget {
+                    entity: pawn_id,
+                    target: Vec3::new(tx, 1.0, tz),
+                },
+            )))
+            .expect("dispatch SetMoveTarget for stress pawn");
+    }
+
+    // Also dispense synth-noodles for two stress pawns so slice-faulty-vending fires during stress.
+    for &recipient in stress_pawn_ids.iter().take(2) {
+        session
+            .click(UiClick::DispenseItem {
+                dispenser: actors.vending_machine,
+                recipient,
+                item_element_id: "slice_faulty_vending:synth_noodles".into(),
+            })
+            .expect("queue vending dispense during stress phase");
+    }
+
+    // Advance 20 ticks (covers full Clear -> NeonDrizzle -> AcidDownpour cycle under 206 pawns).
+    let stress_step = match session
+        .click(UiClick::StepFrames {
+            frames: 20,
+            dt_seconds: 0.05,
+        })
+        .expect("step 20 frames during 200+ pawn stress phase")
+    {
+        ClickOutcome::FramesStepped(summary) => summary,
+        other => panic!("expected FramesStepped, got {other:?}"),
+    };
+    assert_eq!(stress_step.ticks_executed, 20);
+    assert!(
+        stress_step
+            .deltas_consumed
+            .iter()
+            .any(|d| d.transform_updates.len() >= 150),
+        "slice-movement must actively update transforms for 200+ stress pawns"
+    );
+
+    // Exercise real chunk remeshing + frame stats wiring into RenderPerfMetrics / HudSnapshot.
+    let dirty_stress_chunks = session.render_consumer_mut().drain_remesh_queue();
+    assert!(
+        dirty_stress_chunks.len() >= 2,
+        "multi-block enclave build must dirty at least 2 voxel chunks, got {}",
+        dirty_stress_chunks.len()
+    );
+    let mut mini_renderer =
+        SoftwareRenderer::with_palette(64, 36, session.material_palette().clone());
+    mini_renderer.set_cutaway_y(16);
+    mini_renderer.sync_dirty_chunks(session.render_consumer().chunks(), &dirty_stress_chunks);
+    let stress_dynamic = build_dynamic_voxel_mesh(
+        session.render_consumer(),
+        session.prefab_registry(),
+        session.material_palette(),
+        0.5,
+        16,
+        session.hud_snapshot().weather,
+    );
+    let stress_camera = Camera {
+        position: Vec3f::new(42.0, 14.0, 18.0),
+        target: Vec3f::new(31.5, 1.5, 3.5),
+        up: Vec3f::Y,
+        fov_y_degrees: 40.0,
+        near: 0.25,
+        far: 120.0,
+    };
+    let stress_frame_stats = mini_renderer.render_frame(&RenderFrameInput {
+        camera: &stress_camera,
+        lights: &[],
+        cutaway_y: 16,
+        dynamic_mesh: Some(&stress_dynamic),
+        weather: session.hud_snapshot().weather,
+    });
+    session.record_remesh_us(stress_frame_stats.remesh_us, dirty_stress_chunks.len());
+    session.record_frame_stats(stress_frame_stats);
+
+    let perf = session.perf_snapshot();
+    let stress_hud = session.hud_snapshot();
+    assert!(stress_hud.perf_analyzer.visible);
+    assert!(
+        stress_hud.perf_analyzer.active_entities >= 207,
+        "Perf Analyzer HUD must report >= 200 active pawns (got {} entities)",
+        stress_hud.perf_analyzer.active_entities
+    );
+    assert_eq!(stress_hud.renderable_count, 207);
+    assert_eq!(stress_hud.solid_voxel_count, 101);
+    assert_eq!(
+        stress_hud.perf_analyzer.slices.len(),
+        WORKSPACE_SLICE_IDS.len(),
+        "Perf Analyzer HUD must report timing rows for all 5 mounted slices"
+    );
+    for slice_id in WORKSPACE_SLICE_IDS {
+        assert!(
+            stress_hud
+                .perf_analyzer
+                .slices
+                .iter()
+                .any(|row| row.slice_id == slice_id),
+            "Perf Analyzer missing timing row for {slice_id}"
+        );
+    }
+    assert!(
+        stress_hud
+            .perf_analyzer
+            .slices
+            .windows(2)
+            .all(|w| w[0].p95_us >= w[1].p95_us),
+        "Perf Analyzer slice rows must be sorted hottest-first by p95_us"
+    );
+    assert!(
+        stress_hud.perf_analyzer.render_perf.total_chunks_remeshed
+            >= dirty_stress_chunks.len() as u64
+    );
+    assert!(stress_hud.perf_analyzer.render_perf.last_dynamic_entities >= 200);
+
+    // Log actual observed microsecond timings (debug or release) for CI & benchmark visibility.
+    eprintln!(
+        "[perf-e2e-200pawns] ticks={} samples={} entities={} p50={}us p95={}us max={}us last={}us remesh={}us render={}us",
+        perf.tick,
+        perf.sample_count,
+        perf.active_entities(),
+        perf.p50_us,
+        perf.p95_us,
+        perf.max_us,
+        perf.last_us,
+        stress_hud.perf_analyzer.render_perf.last_remesh_us,
+        stress_hud.perf_analyzer.render_perf.last_render_us,
+    );
+    for row in &perf.slices {
+        eprintln!(
+            "  [slice] {:22} last={:5}us p95={:5}us max={:5}us overruns={} warn={}",
+            row.slice_id,
+            row.last_us,
+            row.p95_us,
+            row.max_us,
+            row.soft_overrun_count,
+            row.soft_warning,
+        );
+    }
+
+    let stress_budget = PerfBudget {
+        max_p95_tick_us: 25_000,
+        max_single_tick_us: 50_000,
+        slice_soft_warn_us: SLICE_SOFT_WARN_US,
+    };
+    perf.check_budget(&stress_budget)
+        .unwrap_or_else(|violation| {
+            panic!("200+ pawn stress phase exceeded perf budget: {violation}")
+        });
+
+    // -------------------------------------------------------------------------
+    // 8. Click Quit -> verify clean exit state, persisted `SlicesLock` snapshot,
     //    and zero errors
     // -------------------------------------------------------------------------
     let exit_report = match session.click(UiClick::Quit).expect("clean Quit succeeds") {
@@ -502,13 +747,13 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(session.screen(), AppScreen::Exited);
     assert_eq!(exit_report.final_screen, AppScreen::Exited);
     assert_eq!(exit_report.active_slices, WORKSPACE_SLICE_IDS);
-    assert_eq!(exit_report.solid_voxel_count, 21);
-    assert_eq!(exit_report.renderable_count, 3);
+    assert_eq!(exit_report.solid_voxel_count, 101);
+    assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 11);
-    assert_eq!(exit_report.total_ticks, 12);
-    assert_eq!(exit_report.total_deltas_consumed, 12);
+    assert_eq!(exit_report.total_frames, 32);
+    assert_eq!(exit_report.total_ticks, 33);
+    assert_eq!(exit_report.total_deltas_consumed, 33);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");

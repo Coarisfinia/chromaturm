@@ -119,6 +119,10 @@ pub struct FrameStats {
     pub triangles_rasterized: usize,
     pub active_lights: usize,
     pub pixels_shaded: usize,
+    /// Duration of the most recent dirty-chunk remesh pass in microseconds.
+    pub remesh_us: u64,
+    /// Total frame render duration (encode + raster/readback) in microseconds.
+    pub render_us: u64,
 }
 
 /// Pluggable renderer backend interface (`SoftwareRenderer` in v1, `wgpu` in Step 2).

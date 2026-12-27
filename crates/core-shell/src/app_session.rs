@@ -10,16 +10,18 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use chromaturm_core::{
-    Capability, CoreCommand, DispenseItemCmd, EntityId, LockedSliceEntry, RenderDelta, SetVoxelCmd,
-    Simulation, SimulationConfig, SliceManifest, SlicesLock, VoxelMaterialId, VoxelPos,
-    assess_slice_change,
+    Capability, CoreCommand, DispenseItemCmd, EntityId, LockedSliceEntry, PerfSnapshot,
+    RenderDelta, SetVoxelCmd, Simulation, SimulationConfig, SliceManifest, SlicesLock,
+    VoxelMaterialId, VoxelPos, assess_slice_change,
 };
 use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry};
 
 use crate::catalog::SliceCatalog;
 use crate::render_consumer::RenderDeltaConsumer;
+use crate::renderer::FrameStats;
 use crate::ui::{
-    AppScreen, FloorCutawayControl, HudSnapshot, SliceModalRow, SliceModalState, UiClick,
+    AppScreen, FloorCutawayControl, HudSnapshot, PerfAnalyzerPanel, SliceModalRow, SliceModalState,
+    UiClick,
 };
 use crate::window::{ShellWindowConfig, VisualScale};
 
@@ -97,6 +99,10 @@ pub enum ClickOutcome {
         distance: f32,
         visual_scale: VisualScale,
     },
+    PerfAnalyzerToggled {
+        visible: bool,
+    },
+    CommandQueued,
     FramesStepped(FrameStepSummary),
     Exited(SessionExitReport),
 }
@@ -163,6 +169,7 @@ pub struct ShellAppSession {
     cutaway: FloorCutawayControl,
     camera_distance: f32,
     visual_scale: VisualScale,
+    perf_analyzer_visible: bool,
     slices_lock: SlicesLock,
     pending_candidates: Vec<CandidateMeta>,
     slice_modal: SliceModalState,
@@ -191,6 +198,7 @@ impl ShellAppSession {
             cutaway,
             camera_distance,
             visual_scale,
+            perf_analyzer_visible: false,
             slices_lock: SlicesLock::new(),
             pending_candidates: Vec::new(),
             slice_modal: SliceModalState::default(),
@@ -252,6 +260,25 @@ impl ShellAppSession {
         self.cutaway
     }
 
+    pub const fn perf_analyzer_visible(&self) -> bool {
+        self.perf_analyzer_visible
+    }
+
+    /// Returns the Thin Core's latest rolling [`PerfSnapshot`].
+    pub fn perf_snapshot(&self) -> PerfSnapshot {
+        self.sim.perf_snapshot()
+    }
+
+    /// Records frame render & remesh metrics from a renderer backend into `RenderDeltaConsumer`.
+    pub fn record_frame_stats(&mut self, stats: FrameStats) {
+        self.consumer.record_frame_stats(stats);
+    }
+
+    /// Records chunk remesh timing into `RenderDeltaConsumer`.
+    pub fn record_remesh_us(&mut self, remesh_us: u64, chunks_remeshed: usize) {
+        self.consumer.record_remesh_us(remesh_us, chunks_remeshed);
+    }
+
     pub fn exit_report(&self) -> Option<&SessionExitReport> {
         self.exit_report.as_ref()
     }
@@ -260,6 +287,7 @@ impl ShellAppSession {
     /// injected telemetry/weather readers (never touching `Simulation::voxels()`).
     pub fn hud_snapshot(&self) -> HudSnapshot {
         let store = self.sim.store();
+        let perf_snapshot = self.sim.perf_snapshot();
         HudSnapshot {
             screen: self.screen,
             sim_tick: self.sim.tick(),
@@ -271,6 +299,11 @@ impl ShellAppSession {
             renderable_count: self.consumer.renderable_count(),
             weather: self.catalog.read_weather(store),
             telemetry: self.catalog.read_telemetry(store),
+            perf_analyzer: PerfAnalyzerPanel::from_snapshot(
+                self.perf_analyzer_visible,
+                &perf_snapshot,
+                self.consumer.render_perf(),
+            ),
         }
     }
 
@@ -288,6 +321,8 @@ impl ShellAppSession {
             } => self.handle_dispense_item(dispenser, recipient, item_element_id),
             UiClick::SetCutawayFloor(y) => self.handle_set_cutaway_floor(y),
             UiClick::SetCameraDistance(distance) => self.handle_set_camera_distance(distance),
+            UiClick::TogglePerfAnalyzer => self.handle_toggle_perf_analyzer(),
+            UiClick::DispatchCommand(cmd) => self.handle_dispatch_command(cmd),
             UiClick::StepFrames { frames, dt_seconds } => {
                 self.handle_step_frames(frames, dt_seconds)
             }
@@ -468,6 +503,20 @@ impl ShellAppSession {
         })
     }
 
+    fn handle_toggle_perf_analyzer(&mut self) -> Result<ClickOutcome, SessionError> {
+        self.require_screen("TogglePerfAnalyzer", AppScreen::InGameHud)?;
+        self.perf_analyzer_visible = !self.perf_analyzer_visible;
+        Ok(ClickOutcome::PerfAnalyzerToggled {
+            visible: self.perf_analyzer_visible,
+        })
+    }
+
+    fn handle_dispatch_command(&mut self, cmd: CoreCommand) -> Result<ClickOutcome, SessionError> {
+        self.require_screen("DispatchCommand", AppScreen::InGameHud)?;
+        self.sim.enqueue_command(cmd);
+        Ok(ClickOutcome::CommandQueued)
+    }
+
     fn handle_step_frames(
         &mut self,
         frames: u32,
@@ -560,5 +609,44 @@ mod tests {
             session.click(UiClick::Quit),
             Err(SessionError::AlreadyExited)
         );
+    }
+
+    #[test]
+    fn toggle_perf_analyzer_and_render_perf_flow_into_hud_snapshot() {
+        let mut session =
+            ShellAppSession::launch(ShellSessionConfig::default(), SliceCatalog::new());
+        session.click(UiClick::StartNewEnclave).unwrap();
+        session.click(UiClick::ConfirmSliceModal).unwrap();
+
+        assert!(!session.perf_analyzer_visible());
+        assert!(!session.hud_snapshot().perf_analyzer.visible);
+
+        let on = session.click(UiClick::TogglePerfAnalyzer).unwrap();
+        assert_eq!(on, ClickOutcome::PerfAnalyzerToggled { visible: true });
+        assert!(session.perf_analyzer_visible());
+
+        session.record_remesh_us(720, 2);
+        session.record_frame_stats(FrameStats {
+            triangles_submitted: 1_234,
+            dynamic_entities: 12,
+            active_lights: 8,
+            remesh_us: 720,
+            render_us: 2_400,
+            ..FrameStats::default()
+        });
+
+        let hud = session.hud_snapshot();
+        assert!(hud.perf_analyzer.visible);
+        assert_eq!(hud.perf_analyzer.render_perf.last_remesh_us, 720);
+        assert_eq!(hud.perf_analyzer.render_perf.last_render_us, 2_400);
+        assert_eq!(hud.perf_analyzer.render_perf.total_chunks_remeshed, 2);
+        assert_eq!(
+            hud.perf_analyzer.render_perf.last_triangles_submitted,
+            1_234
+        );
+
+        let off = session.click(UiClick::TogglePerfAnalyzer).unwrap();
+        assert_eq!(off, ClickOutcome::PerfAnalyzerToggled { visible: false });
+        assert!(!session.hud_snapshot().perf_analyzer.visible);
     }
 }

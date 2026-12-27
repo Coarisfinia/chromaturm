@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::fmt;
 use std::sync::mpsc;
+use std::time::Instant;
 
 use chromaturm_core::{ChunkCoord, VoxelMaterialId};
 use lib_render_desc::{MaterialDef, MaterialPalette, SurfacePattern};
@@ -144,6 +145,7 @@ pub struct WgpuBackend {
     dynamic_gpu: Option<DynamicGpuBuffer>,
     framebuffer: RgbaFramebuffer,
     frame_counter: u32,
+    last_remesh_us: u64,
 }
 
 impl fmt::Debug for WgpuBackend {
@@ -550,6 +552,7 @@ impl WgpuBackend {
             dynamic_gpu: None,
             framebuffer: RgbaFramebuffer::new(w, h),
             frame_counter: 0,
+            last_remesh_us: 0,
         }
     }
 
@@ -813,6 +816,7 @@ impl WgpuBackend {
         surface_target: Option<(&wgpu::TextureView, wgpu::TextureFormat)>,
         readback_to_cpu: bool,
     ) -> FrameStats {
+        let render_start = Instant::now();
         let storm_intensity = frame.weather.map_or(0.0, |w| w.storm_intensity());
         let aspect = (self.width as f32) / (self.height.max(1) as f32);
         let vp = frame.camera.view_projection(aspect);
@@ -1060,6 +1064,8 @@ impl WgpuBackend {
         }
 
         self.frame_counter = self.frame_counter.wrapping_add(1);
+        stats.remesh_us = self.last_remesh_us;
+        stats.render_us = u64::try_from(render_start.elapsed().as_micros()).unwrap_or(u64::MAX);
         stats
     }
 
@@ -1142,6 +1148,10 @@ impl RendererBackend for WgpuBackend {
     }
 
     fn sync_dirty_chunks(&mut self, chunks: &ChunkSnapshotCache, dirty_chunks: &[ChunkCoord]) {
+        if dirty_chunks.is_empty() {
+            return;
+        }
+        let start = Instant::now();
         for &coord in dirty_chunks {
             let mesh = mesh_chunk_cutaway(chunks, coord, self.cutaway_y, &self.palette);
             if mesh.solid_voxels == 0 {
@@ -1152,6 +1162,7 @@ impl RendererBackend for WgpuBackend {
                 self.cpu_chunks.insert(coord, mesh);
             }
         }
+        self.last_remesh_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
     }
 
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats {
