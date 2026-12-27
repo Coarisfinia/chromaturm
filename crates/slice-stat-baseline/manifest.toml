@@ -1,0 +1,10 @@
+id = "slice-stat-baseline"
+version = "0.1.0"
+description = "Authoritative owner of Chromaturm's 3-stat baseline triangle (Bandwidth, Tempo, Stability) registered with slice-pawn-stats"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_stat_baseline:pawn_baseline"
+tags = ["stat_baseline", "pawn_profile"]
+fallbacks = ["core:prop_static"]

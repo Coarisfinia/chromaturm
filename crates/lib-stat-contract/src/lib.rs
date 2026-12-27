@@ -178,15 +178,21 @@ pub mod tags {
     );
 
     define_stat_tag!(
-        /// Colonist dexterity / reflex attribute tag (`"stat:dex"`).
-        pub struct Dex = "stat:dex",
-        const DEX
+        /// Colonist cognitive/neural/tech/social throughput (`"slice_stat_baseline:bandwidth"`).
+        pub struct Bandwidth = "slice_stat_baseline:bandwidth",
+        const BANDWIDTH
     );
 
     define_stat_tag!(
-        /// Colonist physical strength attribute tag (`"stat:str"`).
-        pub struct Str = "stat:str",
-        const STR
+        /// Colonist physical pace, reflexes, work & movement cadence (`"slice_stat_baseline:tempo"`).
+        pub struct Tempo = "slice_stat_baseline:tempo",
+        const TEMPO
+    );
+
+    define_stat_tag!(
+        /// Colonist mental & physical resilience against stress, acid rain, and withdrawal (`"slice_stat_baseline:stability"`).
+        pub struct Stability = "slice_stat_baseline:stability",
+        const STABILITY
     );
 }
 
@@ -645,7 +651,10 @@ impl SliceContractCommand for SetStatCmd {
 
 /// Applies or updates a named modifier on `(entity, stat_id)` owned by `owner_slice`.
 ///
-/// Effective stat value = `(base_value + sum(modifiers.flat_delta)).clamp(min_value, max_value)`.
+/// Effective ceiling = `(max_value + sum(modifiers.max_delta)).max(min_value)`.
+/// Effective stat value = `(base_value + sum(modifiers.flat_delta)).clamp(min_value, effective_max)`.
+/// - `max_delta: 0.0` (default) preserves the stat's base `max_value` ceiling.
+/// - `max_delta > 0.0` raises the ceiling (e.g. enabling 30+ values on a `0..=30` baseline).
 /// - `ttl_ticks: None` creates a permanent modifier until explicitly removed or `owner_slice` is unmounted.
 /// - `ttl_ticks: Some(n)` expires automatically after `n` simulation ticks.
 #[derive(Debug, Clone, PartialEq)]
@@ -654,12 +663,13 @@ pub struct ApplyStatModifierCmd {
     pub stat_id: StatId,
     pub modifier_id: String,
     pub flat_delta: f32,
+    pub max_delta: f32,
     pub ttl_ticks: Option<u32>,
     pub owner_slice: String,
 }
 
 impl ApplyStatModifierCmd {
-    /// Strongly typed constructor bound to `key`.
+    /// Strongly typed constructor bound to `key` (defaults `max_delta` to `0.0`).
     pub fn new<S: StatTag>(
         entity: EntityId,
         key: StatKey<S>,
@@ -673,24 +683,33 @@ impl ApplyStatModifierCmd {
             stat_id: key.id(),
             modifier_id: modifier_id.into(),
             flat_delta,
+            max_delta: 0.0,
             ttl_ticks,
             owner_slice: owner_slice.into(),
         }
+    }
+
+    /// Configures an additive ceiling adjustment (`max_delta`) applied to the stat's `max_value`
+    /// while this modifier is active.
+    pub const fn with_max_delta(mut self, max_delta: f32) -> Self {
+        self.max_delta = max_delta;
+        self
     }
 }
 
 impl SliceContractCommand for ApplyStatModifierCmd {
     const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/apply-stat-modifier@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/apply-stat-modifier@0.2.0|ApplyStatModifierCmd(entity:u64,stat_id:u64,modifier_id:str,flat_delta:f32,ttl_ticks:opt_u32,owner_slice:str)",
+        "chromaturm:pawn-stats/apply-stat-modifier@0.2.0|ApplyStatModifierCmd(entity:u64,stat_id:u64,modifier_id:str,flat_delta:f32,max_delta:f32,ttl_ticks:opt_u32,owner_slice:str)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32 + self.modifier_id.len() + self.owner_slice.len());
+        let mut out = Vec::with_capacity(36 + self.modifier_id.len() + self.owner_slice.len());
         write_entity(&mut out, self.entity);
         write_stat_id(&mut out, self.stat_id);
         write_str(&mut out, &self.modifier_id);
         write_f32(&mut out, self.flat_delta);
+        write_f32(&mut out, self.max_delta);
         write_opt_u32(&mut out, self.ttl_ticks);
         write_str(&mut out, &self.owner_slice);
         out
@@ -702,6 +721,7 @@ impl SliceContractCommand for ApplyStatModifierCmd {
         let stat_id = reader.read_stat_id()?;
         let modifier_id = reader.read_non_empty_str()?;
         let flat_delta = reader.read_finite_f32()?;
+        let max_delta = reader.read_finite_f32()?;
         let ttl_ticks = reader.read_opt_u32()?;
         let owner_slice = reader.read_non_empty_str()?;
         reader.finish()?;
@@ -710,6 +730,7 @@ impl SliceContractCommand for ApplyStatModifierCmd {
             stat_id,
             modifier_id,
             flat_delta,
+            max_delta,
             ttl_ticks,
             owner_slice,
         })
@@ -1144,8 +1165,10 @@ mod tests {
             StatId::from_canonical_name("slice_alpha:metric")
         );
         assert_ne!(tags::MOOD.id(), tags::THIRST.id());
-        assert_ne!(tags::HEALTH.id(), tags::DEX.id());
-        assert_ne!(tags::DEX.id(), tags::STR.id());
+        assert_ne!(tags::HEALTH.id(), tags::BANDWIDTH.id());
+        assert_ne!(tags::BANDWIDTH.id(), tags::TEMPO.id());
+        assert_ne!(tags::TEMPO.id(), tags::STABILITY.id());
+        assert_ne!(tags::BANDWIDTH.id(), tags::STABILITY.id());
     }
 
     #[test]
@@ -1195,12 +1218,13 @@ mod tests {
 
         let apply = ApplyStatModifierCmd::new(
             pawn,
-            tags::DEX,
-            "caffeine_jolt",
-            2.0,
+            tags::TEMPO,
+            "caffeine_tempo_jolt",
+            4.0,
             Some(20),
             "slice-coffee",
-        );
+        )
+        .with_max_delta(10.0);
         assert_eq!(
             apply
                 .to_envelope()
@@ -1208,8 +1232,10 @@ mod tests {
                 .unwrap(),
             apply
         );
+        assert_eq!(apply.max_delta, 10.0);
 
-        let remove = RemoveStatModifierCmd::new(pawn, tags::DEX, "caffeine_jolt", "slice-coffee");
+        let remove =
+            RemoveStatModifierCmd::new(pawn, tags::TEMPO, "caffeine_tempo_jolt", "slice-coffee");
         assert_eq!(
             remove
                 .to_envelope()
@@ -1263,18 +1289,19 @@ mod tests {
 
         let snap = StatTableSnapshot {
             entries: vec![StatEntrySnapshot {
-                stat_id: tags::DEX.id(),
-                base_value: 10.0,
-                effective_value: 12.0,
-                normalized: 0.5789,
+                stat_id: tags::TEMPO.id(),
+                base_value: 15.0,
+                effective_value: 19.0,
+                normalized: 19.0 / 30.0,
                 active_modifier_count: 1,
             }],
         };
         let encoded = snap.encode();
         let decoded = StatTableSnapshot::decode(&encoded).unwrap();
         assert_eq!(decoded, snap);
-        assert_eq!(decoded.effective(tags::DEX), Some(12.0));
-        assert_eq!(decoded.base(tags::DEX), Some(10.0));
-        assert_eq!(decoded.effective(tags::STR), None);
+        assert_eq!(decoded.effective(tags::TEMPO), Some(19.0));
+        assert_eq!(decoded.base(tags::TEMPO), Some(15.0));
+        assert_eq!(decoded.effective(tags::BANDWIDTH), None);
+        assert_eq!(decoded.effective(tags::STABILITY), None);
     }
 }

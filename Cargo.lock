@@ -96,6 +96,7 @@ dependencies = [
  "slice-nanomesh",
  "slice-needs",
  "slice-pawn-stats",
+ "slice-stat-baseline",
  "slice-stat-mood",
  "slice-stat-thirst",
  "slice-voxel-build",
@@ -2434,6 +2435,15 @@ dependencies = [
 
 [[package]]
 name = "slice-pawn-stats"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-stat-baseline"
 version = "0.1.0"
 dependencies = [
  "chromaturm-core",

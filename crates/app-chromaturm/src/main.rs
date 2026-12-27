@@ -446,6 +446,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-faulty-vending/manifest.toml",
         "crates/slice-acid-rain/manifest.toml",
         "crates/slice-pawn-stats/manifest.toml",
+        "crates/slice-stat-baseline/manifest.toml",
         "crates/slice-stat-mood/manifest.toml",
         "crates/slice-stat-thirst/manifest.toml",
         "crates/slice-nanomesh/manifest.toml",

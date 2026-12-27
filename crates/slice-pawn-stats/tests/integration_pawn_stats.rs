@@ -1,10 +1,10 @@
 //! Headless integration tests for `slice-pawn-stats` proving:
 //! 1. Compile-time strictly typed `StatKey<S>` + `define_stat_tag!` registration of arbitrary stats
-//!    (`MOOD`, `THIRST`, RPG attributes `STR`/`DEX`, regenerating `HEALTH`, and custom stats)
+//!    (`MOOD`, `THIRST`, 3-stat baseline `BANDWIDTH`/`TEMPO`/`STABILITY`, regenerating `HEALTH`, and custom stats)
 //! 2. Same-tick intra-tick cascade (`THIRST` decays -> `StatThresholdCrossed(Low)` ->
 //!    thirst plugin penalizes `MOOD` -> mood driver sets `ExpressionId::Annoyed` in 1 tick!)
 //! 3. Hash-collision rejection when two different `canonical_name`s map to the same `StatId`
-//! 4. RPG attributes + permanent/temporary TTL modifier expiration + automatic cleanup on `SliceUnmounted`
+//! 4. Baseline stats + permanent/temporary TTL tradeoff modifiers + automatic cleanup on `SliceUnmounted`
 //! 5. Cleanly disabling/unmounting a stat slice stops its decay without harming other slices
 //! 6. Lossless `save()`/`load()` round-trip + mid-game hot-mount discovery via `WorldQuery`
 
@@ -13,7 +13,7 @@ use chromaturm_core::{
     ExpressionId, RawTypedStore, SetExpressionCmd, Simulation, SimulationConfig, Slice,
     SpawnEntityCmd, TickOutput, Transform, TypedStore, WorldQuery, decode_contract_events,
 };
-use lib_stat_contract::tags::{DEX, HEALTH, MOOD, STR, THIRST};
+use lib_stat_contract::tags::{BANDWIDTH, HEALTH, MOOD, STABILITY, TEMPO, THIRST};
 use lib_stat_contract::{
     ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, RemoveStatModifierCmd, SetStatCmd,
     StatChangedEvent, StatDefinition, StatThresholdCrossedEvent, StatThresholdKind,
@@ -194,19 +194,27 @@ impl Slice for TestStimSlice {
                     .next()
             });
             if let Some(entity) = pawn {
-                // Permanent +5 STR cyberware modifier owned by this slice.
+                // Permanent +5 STABILITY / -3 BANDWIDTH cyberware tradeoff owned by this slice.
                 out.push_contract_command(&ApplyStatModifierCmd::new(
                     entity,
-                    STR,
-                    "gorilla_arms",
+                    STABILITY,
+                    "dermal_plating",
                     5.0,
                     None,
                     self.id(),
                 ));
-                // Temporary +4 DEX stim modifier lasting 3 ticks.
                 out.push_contract_command(&ApplyStatModifierCmd::new(
                     entity,
-                    DEX,
+                    BANDWIDTH,
+                    "dermal_load",
+                    -3.0,
+                    None,
+                    self.id(),
+                ));
+                // Temporary +4 TEMPO stim modifier lasting 3 ticks.
+                out.push_contract_command(&ApplyStatModifierCmd::new(
+                    entity,
+                    TEMPO,
                     "yayo_reflex",
                     4.0,
                     Some(3),
@@ -358,18 +366,36 @@ fn stat_id_hash_collision_with_different_canonical_name_is_rejected() {
 }
 
 #[test]
-fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
+fn baseline_stats_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
     let mut sim = Simulation::new(SimulationConfig::default());
     sim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
 
-    // Register RPG attributes (`STR`, `DEX`, static decay=0.0) and a regenerating `HEALTH`
-    // stat (negative decay_per_tick = -2.0 -> regenerates +2.0/tick up to max_value).
+    // Register 3-stat baseline (`BANDWIDTH`, `TEMPO`, `STABILITY`, 0..=30 default 15.0, static decay=0.0)
+    // and a regenerating `HEALTH` stat (negative decay_per_tick = -2.0 -> regenerates +2.0/tick).
     for cmd in [
-        RegisterStatCmd::for_key(STR, "Strength", 1.0, 20.0, 10.0, 0.0, "slice-rpg")
-            .with_tags(["attribute"]),
-        RegisterStatCmd::for_key(DEX, "Dexterity", 1.0, 20.0, 10.0, 0.0, "slice-rpg")
-            .with_tags(["attribute"]),
-        RegisterStatCmd::for_key(HEALTH, "Health", 0.0, 100.0, 80.0, -2.0, "slice-rpg")
+        RegisterStatCmd::for_key(
+            BANDWIDTH,
+            "Bandwidth",
+            0.0,
+            30.0,
+            15.0,
+            0.0,
+            "slice-stat-baseline",
+        )
+        .with_tags(["baseline"]),
+        RegisterStatCmd::for_key(TEMPO, "Tempo", 0.0, 30.0, 15.0, 0.0, "slice-stat-baseline")
+            .with_tags(["baseline"]),
+        RegisterStatCmd::for_key(
+            STABILITY,
+            "Stability",
+            0.0,
+            30.0,
+            15.0,
+            0.0,
+            "slice-stat-baseline",
+        )
+        .with_tags(["baseline"]),
+        RegisterStatCmd::for_key(HEALTH, "Health", 0.0, 100.0, 80.0, -2.0, "slice-vitals")
             .with_thresholds(Some(25.0), Some(10.0), None)
             .with_tags(["vital"]),
     ] {
@@ -377,7 +403,7 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
     }
 
     let pawn = spawn_pawn(&mut sim);
-    // Mount TestStimSlice to apply permanent +5 STR and temporary 3-tick +4 DEX.
+    // Mount TestStimSlice to apply permanent +5 STABILITY / -3 BANDWIDTH and temporary 3-tick +4 TEMPO.
     sim.mount_slice(Box::new(TestStimSlice::new())).unwrap();
     sim.sim_tick(); // Tick 1: modifiers applied, health regenerates 80 -> 82.
 
@@ -386,16 +412,19 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
         .get(entity_stat_snapshot_key(pawn))
         .unwrap()
         .unwrap();
-    assert_eq!(snap.base(STR), Some(10.0));
-    assert_eq!(snap.effective(STR), Some(15.0));
-    assert_eq!(snap.get(STR).unwrap().active_modifier_count, 1);
-    assert_eq!(snap.base(DEX), Some(10.0));
-    assert_eq!(snap.effective(DEX), Some(14.0));
-    assert_eq!(snap.get(DEX).unwrap().active_modifier_count, 1);
+    assert_eq!(snap.base(STABILITY), Some(15.0));
+    assert_eq!(snap.effective(STABILITY), Some(20.0));
+    assert_eq!(snap.get(STABILITY).unwrap().active_modifier_count, 1);
+    assert_eq!(snap.base(BANDWIDTH), Some(15.0));
+    assert_eq!(snap.effective(BANDWIDTH), Some(12.0));
+    assert_eq!(snap.get(BANDWIDTH).unwrap().active_modifier_count, 1);
+    assert_eq!(snap.base(TEMPO), Some(15.0));
+    assert_eq!(snap.effective(TEMPO), Some(19.0));
+    assert_eq!(snap.get(TEMPO).unwrap().active_modifier_count, 1);
     assert_eq!(snap.effective(HEALTH), Some(82.0));
 
-    // Advance 3 ticks: temporary +4 DEX (ttl=3) expires cleanly while permanent +5 STR remains,
-    // and health keeps regenerating (+2/tick -> 88.0).
+    // Advance 3 ticks: temporary +4 TEMPO (ttl=3) expires cleanly while permanent +5 STABILITY
+    // and -3 BANDWIDTH remain, and health keeps regenerating (+2/tick -> 88.0).
     for _ in 0..3 {
         sim.sim_tick();
     }
@@ -404,12 +433,14 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
         .get(entity_stat_snapshot_key(pawn))
         .unwrap()
         .unwrap();
-    assert_eq!(snap_expired.effective(DEX), Some(10.0));
-    assert_eq!(snap_expired.get(DEX).unwrap().active_modifier_count, 0);
-    assert_eq!(snap_expired.effective(STR), Some(15.0));
+    assert_eq!(snap_expired.effective(TEMPO), Some(15.0));
+    assert_eq!(snap_expired.get(TEMPO).unwrap().active_modifier_count, 0);
+    assert_eq!(snap_expired.effective(STABILITY), Some(20.0));
+    assert_eq!(snap_expired.effective(BANDWIDTH), Some(12.0));
     assert_eq!(snap_expired.effective(HEALTH), Some(88.0));
 
-    // Unmount `slice-test-stims`: permanent +5 STR modifier owned by that slice is stripped automatically!
+    // Unmount `slice-test-stims`: permanent STABILITY & BANDWIDTH modifiers owned by that slice
+    // are stripped automatically!
     sim.queue_unmount_slice("slice-test-stims");
     sim.sim_tick();
     let snap_unmounted = sim
@@ -417,13 +448,21 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
         .get(entity_stat_snapshot_key(pawn))
         .unwrap()
         .unwrap();
-    assert_eq!(snap_unmounted.effective(STR), Some(10.0));
-    assert_eq!(snap_unmounted.get(STR).unwrap().active_modifier_count, 0);
+    assert_eq!(snap_unmounted.effective(STABILITY), Some(15.0));
+    assert_eq!(
+        snap_unmounted.get(STABILITY).unwrap().active_modifier_count,
+        0
+    );
+    assert_eq!(snap_unmounted.effective(BANDWIDTH), Some(15.0));
+    assert_eq!(
+        snap_unmounted.get(BANDWIDTH).unwrap().active_modifier_count,
+        0
+    );
 
     // Explicit RemoveStatModifierCmd also works for manual removal.
     sim.dispatch_contract_command(&ApplyStatModifierCmd::new(
         pawn,
-        STR,
+        STABILITY,
         "exosuit",
         6.0,
         None,
@@ -435,12 +474,12 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
             .get(entity_stat_snapshot_key(pawn))
             .unwrap()
             .unwrap()
-            .effective(STR),
-        Some(16.0)
+            .effective(STABILITY),
+        Some(21.0)
     );
     sim.dispatch_contract_command(&RemoveStatModifierCmd::new(
         pawn,
-        STR,
+        STABILITY,
         "exosuit",
         "slice-gear",
     ));
@@ -450,8 +489,157 @@ fn rpg_attributes_signed_regeneration_ttl_modifiers_and_unmount_cleanup() {
             .get(entity_stat_snapshot_key(pawn))
             .unwrap()
             .unwrap()
-            .effective(STR),
-        Some(10.0)
+            .effective(STABILITY),
+        Some(15.0)
+    );
+}
+
+#[test]
+fn ceiling_raising_modifier_enables_thirty_plus_and_clamps_back_on_removal_and_expiry() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
+
+    sim.dispatch_contract_command(
+        &RegisterStatCmd::for_key(
+            BANDWIDTH,
+            "Bandwidth",
+            0.0,
+            30.0,
+            15.0,
+            0.0,
+            "slice-stat-baseline",
+        )
+        .with_tags(["baseline"]),
+    );
+
+    let pawn = spawn_pawn(&mut sim);
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(15.0)
+    );
+
+    // (a) A normal +20.0 buff on a 15.0 baseline (0..=30) clamps at 30.0.
+    sim.dispatch_contract_command(&ApplyStatModifierCmd::new(
+        pawn,
+        BANDWIDTH,
+        "neural_overclock",
+        20.0,
+        None,
+        "slice-augments",
+    ));
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(30.0)
+    );
+
+    // (b) Adding a ceiling-raising modifier (`max_delta: +10.0, flat_delta: 0.0`) lets the
+    // existing 15 + 20 = 35.0 reach 35.0 (30+!), and adding `+5.0` flat_delta pushes it to 40.0.
+    sim.dispatch_contract_command(
+        &ApplyStatModifierCmd::new(
+            pawn,
+            BANDWIDTH,
+            "blackwall_shunt",
+            0.0,
+            Some(2),
+            "slice-endgame",
+        )
+        .with_max_delta(10.0),
+    );
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(35.0)
+    );
+
+    // Updating the ceiling-raising modifier with `flat_delta: +5.0` reaches 40.0 (clamped at 30 + 10).
+    sim.dispatch_contract_command(
+        &ApplyStatModifierCmd::new(
+            pawn,
+            BANDWIDTH,
+            "blackwall_shunt",
+            5.0,
+            Some(2),
+            "slice-endgame",
+        )
+        .with_max_delta(10.0),
+    );
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(40.0)
+    );
+
+    // Lossless save()/load() preserves `max_delta` and the 40.0 effective value across reload!
+    sim.queue_unmount_slice("slice-pawn-stats");
+    sim.sim_tick();
+    sim.queue_mount_slice(Box::new(PawnStatsSlice::new()));
+    sim.sim_tick(); // TTL ticks 2 -> 1
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(40.0)
+    );
+
+    // (c) Expiring the ceiling-raising modifier (TTL 1 -> 0) clamps effective value cleanly back to 30.0!
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(30.0)
+    );
+
+    // Also verify explicit removal of a permanent ceiling-raising modifier clamps back to 30.0.
+    sim.dispatch_contract_command(
+        &ApplyStatModifierCmd::new(pawn, BANDWIDTH, "archon_deck", 5.0, None, "slice-endgame")
+            .with_max_delta(10.0),
+    );
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(40.0)
+    );
+    sim.dispatch_contract_command(&RemoveStatModifierCmd::new(
+        pawn,
+        BANDWIDTH,
+        "archon_deck",
+        "slice-endgame",
+    ));
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(entity_stat_snapshot_key(pawn))
+            .unwrap()
+            .unwrap()
+            .effective(BANDWIDTH),
+        Some(30.0)
     );
 }
 

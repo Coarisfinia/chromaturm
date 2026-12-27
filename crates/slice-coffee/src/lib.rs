@@ -8,7 +8,7 @@
 //!   asset `"assets/canned_coffee.glb"`).
 //! - On `CoreEvent::ItemDispensed` for `slice_coffee:canned_coffee`:
 //!   - Adds `+60.0` to `CAFFEINATED`
-//!   - Applies temporary TTL modifiers `+2.0` `DEX` and `+12.0` `MOOD`
+//!   - Applies temporary TTL tradeoff modifiers: `+4.0` `TEMPO`, `-3.0` `STABILITY`, and `+12.0` `MOOD`
 //!   - Sets `ExpressionId::Caffeinated`
 //! - Cleanly unregisters `CAFFEINATED` and strips modifiers when `slice-coffee` is disabled/unmounted.
 
@@ -17,7 +17,7 @@ use chromaturm_slice_sdk::{
     EntrySpec, EventTopic, ExpressionId, FallbackChain, RawTypedStore, SetExpressionCmd,
     SliceBuilder, SliceError, Snapshot, TickOutput, WorldQuery,
 };
-use lib_stat_contract::tags::{DEX, MOOD};
+use lib_stat_contract::tags::{MOOD, STABILITY, TEMPO};
 use lib_stat_contract::{
     ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, StatKey, StatTag, UnregisterStatCmd,
     define_stat_tag,
@@ -27,7 +27,8 @@ pub const SLICE_ID: &str = "slice-coffee";
 pub const ELEMENT_CANNED_COFFEE: &str = "slice_coffee:canned_coffee";
 pub const ASSET_CANNED_COFFEE: &str = "assets/canned_coffee.glb";
 
-pub const MODIFIER_CAFFEINE_DEX: &str = "caffeine_jolt";
+pub const MODIFIER_CAFFEINE_TEMPO: &str = "caffeine_tempo_jolt";
+pub const MODIFIER_CAFFEINE_STABILITY: &str = "caffeine_jitter";
 pub const MODIFIER_CAFFEINE_MOOD: &str = "caffeine_buzz";
 
 pub const CAFFEINATED_MIN: f32 = 0.0;
@@ -38,7 +39,8 @@ pub const CAFFEINATED_LOW_THRESHOLD: f32 = 15.0;
 pub const CAFFEINATED_HIGH_THRESHOLD: f32 = 50.0;
 
 pub const COFFEE_CAFFEINE_SPIKE: f32 = 60.0;
-pub const COFFEE_DEX_BONUS: f32 = 2.0;
+pub const COFFEE_TEMPO_BONUS: f32 = 4.0;
+pub const COFFEE_STABILITY_PENALTY: f32 = -3.0;
 pub const COFFEE_MOOD_BONUS: f32 = 12.0;
 pub const COFFEE_MODIFIER_TTL_TICKS: u32 = 20;
 pub const COFFEE_EXPRESSION_TTL_TICKS: u32 = 20;
@@ -87,12 +89,6 @@ impl CannedCoffeeEntry {
                 Some(CAFFEINATED_HIGH_THRESHOLD),
             )
             .with_tags(["stimulant"]),
-        );
-        // Ensure `DEX` exists even if `slice-coffee` is mounted without `slice-nanomesh`
-        // (safely ignored by `slice-pawn-stats` if another slice already owns `DEX`).
-        out.push_contract_command(
-            &RegisterStatCmd::for_key(DEX, "Dexterity", 1.0, 20.0, 10.0, 0.0, SLICE_ID)
-                .with_tags(["attribute"]),
         );
     }
 }
@@ -145,9 +141,17 @@ impl ContentEntry for CannedCoffeeEntry {
                 ));
                 out.push_contract_command(&ApplyStatModifierCmd::new(
                     pawn,
-                    DEX,
-                    MODIFIER_CAFFEINE_DEX,
-                    COFFEE_DEX_BONUS,
+                    TEMPO,
+                    MODIFIER_CAFFEINE_TEMPO,
+                    COFFEE_TEMPO_BONUS,
+                    Some(COFFEE_MODIFIER_TTL_TICKS),
+                    SLICE_ID,
+                ));
+                out.push_contract_command(&ApplyStatModifierCmd::new(
+                    pawn,
+                    STABILITY,
+                    MODIFIER_CAFFEINE_STABILITY,
+                    COFFEE_STABILITY_PENALTY,
                     Some(COFFEE_MODIFIER_TTL_TICKS),
                     SLICE_ID,
                 ));

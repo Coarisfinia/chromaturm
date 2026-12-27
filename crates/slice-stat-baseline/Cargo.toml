@@ -1,0 +1,23 @@
+[package]
+name = "slice-stat-baseline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Authoritative owner of Chromaturm's 3-stat baseline triangle (Bandwidth, Tempo, Stability) built with ContentEntry + SliceBuilder + StatKey<S>"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_stat_baseline"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-stat-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
