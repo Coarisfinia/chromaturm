@@ -21,10 +21,11 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use chromaturm_core::sdk::{ContractCommandEnvelope, fnv1a_64_str};
+use chromaturm_core::sdk::{ContractCommandEnvelope, ContractEventEnvelope, fnv1a_64_str};
 use chromaturm_core::{
-    Capability, CoreCommand, DEFAULT_FUEL_PER_TICK, DEFAULT_MAX_MEMORY_BYTES, DispenseItemCmd,
-    ExpressionId, Simulation, SimulationConfig, SliceKind, SliceResourceLimits, SliceRuntimeHost,
+    Capability, CoreCommand, CoreEvent, DEFAULT_FUEL_PER_TICK, DEFAULT_MAX_MEMORY_BYTES,
+    DispenseItemCmd, EmptyWorldQuery, ExpressionId, InMemoryTypedStore, Simulation,
+    SimulationConfig, SliceKind, SliceManifest, SliceResourceLimits, SliceRuntimeHost,
     SpawnEntityCmd, Transform, TypedKey, TypedStore, VoxelPos, WasiCapabilityScope, WasmHostError,
     WasmtimeSliceHost, discover_slices, prepare_discovered_slice_op, save_slices_lock,
     scan_and_diff_slices, sha256_file,
@@ -66,9 +67,7 @@ fn ensure_real_wasip3_slices_built() -> PathBuf {
             ];
             for (pkg, bin) in targets {
                 let wasm = out_dir.join(format!("{bin}.wasm"));
-                if wasm.is_file() {
-                    continue;
-                }
+                // Always run incremental `cargo build --offline` so tests never execute stale `.wasm` binaries.
                 let status = Command::new("cargo")
                     .arg("build")
                     .arg("--manifest-path")
@@ -468,6 +467,120 @@ capabilities = ["fs:isolated"]
     let opt_in_limits = default_limits.with_opt_in_memory(192 * 1024 * 1024);
     host.execute_component_export(&artifact, &scope, "run", opt_in_limits)
         .expect("opted-in 192 MiB limit should permit 128 MiB allocation");
+
+    let _ = fs::remove_dir_all(&work_dir);
+}
+
+#[test]
+fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_impersonation() {
+    let wasm_dir = ensure_real_wasip3_slices_built();
+    let work_dir = temp_test_dir("large_frame_and_id_check");
+    let isolated_root = work_dir.join("isolated");
+
+    let wasm_path = wasm_dir.join("slice_voxel_build.wasm");
+    let wasm_bytes = fs::read(&wasm_path).expect("read slice_voxel_build.wasm");
+    let sha = sha256_file(&wasm_path).unwrap();
+
+    // 1. Verify guest-reported `meta.id` mismatch is rejected during instantiation
+    // (prevents a rogue binary from impersonating another slice's KV namespace).
+    let limits = SliceResourceLimits::default().with_epoch_timeout_ms(500);
+    let host = WasmtimeSliceHost::with_limits(limits).unwrap();
+    let spoofed_manifest = SliceManifest {
+        id: "slice-impersonated".into(),
+        version: "0.1.0".into(),
+        description: String::new(),
+        wasm_entry: Some("slice.wasm".into()),
+        capabilities: vec![Capability::FsIsolated],
+        elements: Vec::new(),
+    };
+    let spoofed_artifact = host
+        .compile_slice(&spoofed_manifest, Some(&wasm_bytes), &sha)
+        .unwrap();
+    let spoofed_scope = WasiCapabilityScope::from_approved(
+        "slice-impersonated",
+        isolated_root.join("slice-impersonated"),
+        &BTreeSet::from([Capability::FsIsolated]),
+    );
+    let err = host
+        .instantiate_slice(&spoofed_artifact, spoofed_scope)
+        .expect_err("host MUST reject WASI guest reporting mismatched slice id");
+    assert!(
+        matches!(err, WasmHostError::InstantiationFailed { ref reason, .. } if reason.contains("mismatched slice id")),
+        "expected mismatched slice id error, got {err:?}"
+    );
+
+    // 2. Regression test for HIGH-1: stream an RPC frame > 256 KiB (320 KiB event payload)
+    // concurrently with guest execution — must complete cleanly with zero pipe deadlock.
+    let valid_manifest = SliceManifest {
+        id: "slice-voxel-build".into(),
+        ..spoofed_manifest
+    };
+    let artifact = host
+        .compile_slice(&valid_manifest, Some(&wasm_bytes), &sha)
+        .unwrap();
+    let scope = WasiCapabilityScope::from_approved(
+        "slice-voxel-build",
+        isolated_root.join("slice-voxel-build"),
+        &BTreeSet::from([Capability::FsIsolated]),
+    );
+    let mut wasm_slice = host.instantiate_wasm_slice(&artifact, scope).unwrap();
+
+    let bulk_events = vec![
+        CoreEvent::TickStarted(1),
+        CoreEvent::Contract(ContractEventEnvelope::new(
+            "chromaturm:test/bulk@0.1.0",
+            1,
+            vec![0xAB; 320 * 1024],
+        )),
+        CoreEvent::ContractCommand(encode_designate_build_envelope(VoxelPos::new(9, 1, 2), 3)),
+    ];
+
+    let start = Instant::now();
+    let mut store = InMemoryTypedStore::new();
+    let mut scoped = store.scoped("slice-voxel-build");
+    let tick_out = wasm_slice
+        .invoke_tick_checked(1, &bulk_events, &EmptyWorldQuery, &mut scoped)
+        .expect("on_tick with >256 KiB RPC frame must stream concurrently without deadlock");
+    assert_eq!(
+        tick_out.commands.len(),
+        1,
+        "slice-voxel-build must still decode and emit SetVoxel after streaming >256 KiB frame"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "large-frame streaming completed cleanly without hanging"
+    );
+
+    // 3. Also test real slice execution directly under default Section 7.A limits (10M fuel, 4ms epoch, 64 MiB).
+    let default_host = WasmtimeSliceHost::new().expect("default WasmtimeSliceHost");
+    assert_eq!(default_host.limits(), SliceResourceLimits::default());
+    let def_artifact = default_host
+        .compile_slice(&valid_manifest, Some(&wasm_bytes), &sha)
+        .unwrap();
+    let def_scope = WasiCapabilityScope::from_approved(
+        "slice-voxel-build",
+        isolated_root.join("slice-voxel-build-default"),
+        &BTreeSet::from([Capability::FsIsolated]),
+    );
+    let mut def_slice = default_host
+        .instantiate_wasm_slice(&def_artifact, def_scope)
+        .expect("real wasm32-wasip3 slice must instantiate under default Section 7.A limits");
+    let mut def_store = InMemoryTypedStore::new();
+    let mut def_scoped = def_store.scoped("slice-voxel-build");
+    def_slice
+        .invoke_tick_checked(
+            0,
+            &[CoreEvent::TickStarted(0)],
+            &EmptyWorldQuery,
+            &mut def_scoped,
+        )
+        .expect("real wasm32-wasip3 slice on_tick must complete within default Section 7.A limits");
+    assert!(
+        def_slice.last_fuel_consumed() > 0
+            && def_slice.last_fuel_consumed() < DEFAULT_FUEL_PER_TICK,
+        "default tick fuel ({}) must be non-zero and below 10M cap",
+        def_slice.last_fuel_consumed()
+    );
 
     let _ = fs::remove_dir_all(&work_dir);
 }

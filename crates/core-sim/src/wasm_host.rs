@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chromaturm_slice_sdk::wasi_protocol::{
     GuestToHost, HostToGuest, MAX_WIRE_FRAME_BYTES, OwnedContractTopic, SliceWireMetadata,
@@ -31,8 +31,8 @@ use chromaturm_slice_sdk::wasi_protocol::{
     WorldQueryResponse,
 };
 use chromaturm_slice_sdk::{
-    ContractTopic, CoreEvent, ElementRegistration, EventTopic, RawTypedStore, Slice, SliceError,
-    Snapshot, TickOutput, WorldQuery,
+    ContractTopic, CoreEvent, ElementRegistration, EmptyWorldQuery, EventTopic, RawTypedStore,
+    Slice, SliceError, Snapshot, TickOutput, WorldQuery,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use wasmtime::component::{Component as WasmComponent, InstancePre, Linker, ResourceTable};
@@ -48,6 +48,8 @@ pub const WASM_MAGIC: [u8; 4] = *b"\0asm";
 
 /// Section 7.A default per-tick CPU fuel budget per slice (`10_000_000` instructions).
 pub const DEFAULT_FUEL_PER_TICK: u64 = 10_000_000;
+/// Section 7.A soft per-tick warning threshold in microseconds (`1.5 ms`).
+pub const DEFAULT_SOFT_TICK_WARNING_US: u64 = 1_500;
 /// Section 7.A default per-tick epoch timeout per slice (`4 ms`).
 pub const DEFAULT_EPOCH_TIMEOUT_MS: u64 = 4;
 /// Section 7.A default linear memory cap per slice (`64 MiB`).
@@ -598,7 +600,8 @@ impl WasiCapabilityScope {
     }
 }
 
-/// Validates the 8-byte WebAssembly binary magic + version header (`\0asm` + 4-byte version).
+/// Validates that `bytes` is at least 8 bytes long and begins with the 4-byte
+/// WebAssembly binary magic header (`\0asm`).
 pub fn validate_wasm_header(slice_id: &str, bytes: &[u8]) -> Result<(), HostError> {
     if bytes.len() < 8 {
         return Err(HostError::InvalidWasmBinary {
@@ -679,7 +682,7 @@ struct EpochTickerState {
 }
 
 impl EpochTicker {
-    fn start(engine: Engine) -> Arc<Self> {
+    fn start(engine: Engine) -> Result<Arc<Self>, HostError> {
         let state = Arc::new((
             Mutex::new(EpochTickerState { active_calls: 0 }),
             Condvar::new(),
@@ -714,13 +717,16 @@ impl EpochTicker {
                     }
                 }
             })
-            .ok();
+            .map_err(|err| HostError::InstantiationFailed {
+                slice_id: "<epoch-ticker>".to_string(),
+                reason: format!("failed to spawn Wasmtime epoch ticker thread: {err}"),
+            })?;
 
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             state,
             shutdown,
-            handle: Mutex::new(handle),
-        })
+            handle: Mutex::new(Some(handle)),
+        }))
     }
 
     fn begin_call(self: &Arc<Self>) -> EpochCallGuard {
@@ -762,17 +768,22 @@ impl Drop for EpochCallGuard {
     }
 }
 
-/// Shared in-memory duplex stream adapter implementing WASI `StdinStream`.
+/// Shared in-memory duplex stream adapter implementing WASI `StdinStream` with
+/// an explicit close handle so trapped guests immediately unblock pending host writes.
 #[derive(Clone)]
 struct DuplexStdin {
     inner: Arc<Mutex<Option<DuplexStream>>>,
 }
 
 impl DuplexStdin {
-    fn new(stream: DuplexStream) -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(Some(stream))),
-        }
+    fn new(stream: DuplexStream) -> (Self, DuplexCloser) {
+        let inner = Arc::new(Mutex::new(Some(stream)));
+        (
+            Self {
+                inner: Arc::clone(&inner),
+            },
+            DuplexCloser { inner },
+        )
     }
 }
 
@@ -940,13 +951,17 @@ fn build_scoped_wasi_ctx(
 
     // 1. Implicit fs:isolated sandbox directory
     if !scope.isolated_dir.as_os_str().is_empty() && !has_parent_traversal(&scope.isolated_dir) {
-        fs::create_dir_all(&scope.isolated_dir).map_err(|err| HostError::InstantiationFailed {
-            slice_id: scope.slice_id.clone(),
-            reason: format!(
-                "failed to create fs:isolated directory '{}': {err}",
-                scope.isolated_dir.display()
-            ),
-        })?;
+        if !scope.isolated_dir.is_dir() {
+            fs::create_dir_all(&scope.isolated_dir).map_err(|err| {
+                HostError::InstantiationFailed {
+                    slice_id: scope.slice_id.clone(),
+                    reason: format!(
+                        "failed to create fs:isolated directory '{}': {err}",
+                        scope.isolated_dir.display()
+                    ),
+                }
+            })?;
+        }
         builder
             .preopened_dir(&scope.isolated_dir, "/isolated", FsPerms::ReadWrite)
             .map_err(|err| HostError::InstantiationFailed {
@@ -982,7 +997,10 @@ fn build_scoped_wasi_ctx(
         }
     }
 
-    // 4. Outbound network policy (deny-by-default unless approved)
+    // 4. Outbound network policy (deny-by-default unless approved).
+    // Literal `ip:port` entries in `network:domains` are enforced via `socket_addr_check`;
+    // unpinned hostnames fail closed and DNS lookup stays disabled unless `network:full`
+    // is explicitly approved so guests have no covert DNS exfiltration channel.
     if scope.allow_network_full {
         builder.inherit_network();
         builder.allow_ip_name_lookup(true);
@@ -992,7 +1010,7 @@ fn build_scoped_wasi_ctx(
             .iter()
             .filter_map(|entry| entry.parse::<SocketAddr>().ok())
             .collect();
-        builder.allow_ip_name_lookup(true);
+        builder.allow_ip_name_lookup(false);
         builder.socket_addr_check(move |addr, _use| {
             let permitted = allowed_addrs.contains(&addr);
             Box::pin(async move { permitted })
@@ -1228,14 +1246,14 @@ impl WasmSliceEngineCtx {
         request: &HostToGuest,
         query: Option<&dyn WorldQuery>,
         mut typed_store: Option<&mut dyn RawTypedStore>,
-    ) -> Result<(GuestToHost, u64), HostError> {
+    ) -> Result<(GuestToHost, u64, Duration), HostError> {
         let slice_id = self.scope.slice_id.clone();
         let limits = self.limits;
 
         let (mut host_to_guest_tx, guest_stdin_rx) = tokio::io::duplex(RPC_PIPE_CAPACITY_BYTES);
         let (guest_stdout_tx, mut guest_to_host_rx) = tokio::io::duplex(RPC_PIPE_CAPACITY_BYTES);
 
-        let stdin = DuplexStdin::new(guest_stdin_rx);
+        let (stdin, stdin_closer) = DuplexStdin::new(guest_stdin_rx);
         let (stdout, stdout_closer) = DuplexStdout::new(guest_stdout_tx);
         let wasi = build_scoped_wasi_ctx(&self.scope, Some(stdin), Some(stdout))?;
 
@@ -1262,13 +1280,6 @@ impl WasmSliceEngineCtx {
         let epoch_ticker = &self.epoch_ticker;
 
         self.runtime.block_on(async move {
-            write_async_frame(&mut host_to_guest_tx, &initial_payload)
-                .await
-                .map_err(|err| HostError::ExecutionFailed {
-                    slice_id: slice_id.clone(),
-                    reason: format!("failed to enqueue initial RPC frame: {err}"),
-                })?;
-
             // Instantiate pre-linked component under ResourceLimiter + fuel + epoch guardrails.
             let command = match command_pre.instantiate_async(&mut store).await {
                 Ok(cmd) => cmd,
@@ -1284,6 +1295,7 @@ impl WasmSliceEngineCtx {
 
             // Refresh epoch deadline immediately before executing guest code and start ticker.
             store.set_epoch_deadline(limits.epoch_timeout_ms.max(1));
+            let exec_start = Instant::now();
             let _epoch_guard = epoch_ticker.begin_call();
 
             let guest_fut = async {
@@ -1292,14 +1304,28 @@ impl WasmSliceEngineCtx {
                         command.wasi_cli_run().call_run(accessor).await
                     })
                     .await;
-                // Always close guest stdout pipe as soon as guest completes or traps so the
-                // host RPC reader terminates immediately instead of deadlocking.
+                // Close both guest pipe ends as soon as the guest finishes or traps so neither
+                // pending host reads nor pending host writes can ever stall `join2`.
                 stdout_closer.close();
+                stdin_closer.close();
                 res
             };
 
             let host_rpc_fut = async {
+                // Stream the initial request frame concurrently with guest execution so
+                // payloads larger than the 256 KiB duplex buffer (up to 16 MiB) never deadlock.
+                if let Err(err) = write_async_frame(&mut host_to_guest_tx, &initial_payload).await {
+                    if err.kind() == std::io::ErrorKind::BrokenPipe {
+                        return Ok(None);
+                    }
+                    return Err(HostError::ExecutionFailed {
+                        slice_id: slice_id.clone(),
+                        reason: format!("failed to write initial RPC frame: {err}"),
+                    });
+                }
+
                 let mut terminal: Option<GuestToHost> = None;
+                let fallback_query = EmptyWorldQuery;
                 while let Some(frame) =
                     read_async_frame(&mut guest_to_host_rx).await.map_err(|e| {
                         HostError::ExecutionFailed {
@@ -1315,17 +1341,19 @@ impl WasmSliceEngineCtx {
                         })?;
                     match msg {
                         GuestToHost::QueryRequest(req) => {
-                            let resp = match query {
-                                Some(q) => dispatch_world_query(q, req),
-                                None => WorldQueryResponse::Voxel(0),
-                            };
+                            let active_query: &dyn WorldQuery = query.unwrap_or(&fallback_query);
+                            let resp = dispatch_world_query(active_query, req);
                             let encoded = HostToGuest::QueryResponse(resp).encode();
-                            write_async_frame(&mut host_to_guest_tx, &encoded)
-                                .await
-                                .map_err(|e| HostError::ExecutionFailed {
+                            if let Err(e) = write_async_frame(&mut host_to_guest_tx, &encoded).await
+                            {
+                                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                                    break;
+                                }
+                                return Err(HostError::ExecutionFailed {
                                     slice_id: slice_id.clone(),
                                     reason: format!("failed to write query response: {e}"),
-                                })?;
+                                });
+                            }
                         }
                         GuestToHost::StoreRequest(req) => {
                             let resp = match typed_store.as_deref_mut() {
@@ -1335,12 +1363,16 @@ impl WasmSliceEngineCtx {
                                 }
                             };
                             let encoded = HostToGuest::StoreResponse(resp).encode();
-                            write_async_frame(&mut host_to_guest_tx, &encoded)
-                                .await
-                                .map_err(|e| HostError::ExecutionFailed {
+                            if let Err(e) = write_async_frame(&mut host_to_guest_tx, &encoded).await
+                            {
+                                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                                    break;
+                                }
+                                return Err(HostError::ExecutionFailed {
                                     slice_id: slice_id.clone(),
                                     reason: format!("failed to write store response: {e}"),
-                                })?;
+                                });
+                            }
                         }
                         other => {
                             terminal = Some(other);
@@ -1353,6 +1385,7 @@ impl WasmSliceEngineCtx {
             };
 
             let (guest_res, host_res) = join2(guest_fut, host_rpc_fut).await;
+            let exec_elapsed = exec_start.elapsed();
 
             let remaining_fuel = store.get_fuel().unwrap_or(0);
             let fuel_consumed = limits.fuel_per_tick.saturating_sub(remaining_fuel);
@@ -1387,7 +1420,7 @@ impl WasmSliceEngineCtx {
                 reason: "WASI 0.3 guest exited without returning an RPC response".to_string(),
             })?;
 
-            Ok((terminal, fuel_consumed))
+            Ok((terminal, fuel_consumed, exec_elapsed))
         })
     }
 }
@@ -1413,6 +1446,8 @@ struct WasmSliceRuntimeState {
     snapshot: Snapshot,
     last_fuel_consumed: u64,
     total_fuel_consumed: u64,
+    last_tick_duration: Duration,
+    soft_overrun_warnings: u64,
     last_error: Option<HostError>,
     disabled: bool,
 }
@@ -1436,14 +1471,24 @@ impl fmt::Debug for WasmtimeSlice {
 impl WasmtimeSlice {
     fn from_metadata(
         ctx: Arc<WasmSliceEngineCtx>,
+        expected_slice_id: &str,
         meta: SliceWireMetadata,
     ) -> Result<Self, HostError> {
         if meta.protocol_version != WIRE_PROTOCOL_VERSION {
             return Err(HostError::InstantiationFailed {
-                slice_id: ctx.scope.slice_id.clone(),
+                slice_id: expected_slice_id.to_string(),
                 reason: format!(
                     "unsupported WASI slice wire protocol version {} (expected {})",
                     meta.protocol_version, WIRE_PROTOCOL_VERSION
+                ),
+            });
+        }
+        if meta.id != expected_slice_id {
+            return Err(HostError::InstantiationFailed {
+                slice_id: expected_slice_id.to_string(),
+                reason: format!(
+                    "WASI guest reported mismatched slice id '{}' (expected '{}')",
+                    meta.id, expected_slice_id
                 ),
             });
         }
@@ -1454,7 +1499,7 @@ impl WasmtimeSlice {
         };
 
         Ok(Self {
-            id: intern_static_str(&meta.id),
+            id: intern_static_str(expected_slice_id),
             subscriptions: meta.subscriptions,
             published_contracts: intern_topics(meta.published_contracts),
             contract_subscriptions: intern_topics(meta.contract_subscriptions),
@@ -1465,6 +1510,8 @@ impl WasmtimeSlice {
                 snapshot: meta.initial_snapshot,
                 last_fuel_consumed: 0,
                 total_fuel_consumed: 0,
+                last_tick_duration: Duration::ZERO,
+                soft_overrun_warnings: 0,
                 last_error: None,
                 disabled: false,
             }),
@@ -1481,14 +1528,34 @@ impl WasmtimeSlice {
         self.state.lock().map_or(0, |s| s.total_fuel_consumed)
     }
 
+    /// Wall-clock duration of the most recent `on_tick` execution.
+    pub fn last_tick_duration(&self) -> Duration {
+        self.state
+            .lock()
+            .map_or(Duration::ZERO, |s| s.last_tick_duration)
+    }
+
+    /// Number of ticks that exceeded the Section 7.A `1.5 ms` soft-overrun warning threshold.
+    pub fn soft_overrun_warnings(&self) -> u64 {
+        self.state.lock().map_or(0, |s| s.soft_overrun_warnings)
+    }
+
     /// Returns the most recent host trap/limit error if the slice tripped a guardrail.
     pub fn last_error(&self) -> Option<HostError> {
         self.state.lock().ok().and_then(|s| s.last_error.clone())
     }
 
-    /// Returns `true` if the slice was auto-disabled after exceeding fuel/epoch/memory caps.
+    /// Returns `true` if the slice was auto-disabled after tripping a guardrail or execution fault.
     pub fn is_disabled(&self) -> bool {
         self.state.lock().is_ok_and(|s| s.disabled)
+    }
+
+    /// Explicitly re-enables a previously auto-disabled slice and clears `last_error`.
+    pub fn re_enable(&mut self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.disabled = false;
+            guard.last_error = None;
+        }
     }
 
     /// Invokes the guest `on_tick` inside Wasmtime and returns a typed [`HostError`]
@@ -1522,42 +1589,51 @@ impl WasmtimeSlice {
             events: events.to_vec(),
         };
 
-        match self.ctx.execute_rpc(&req, Some(query), Some(store)) {
+        let rpc_res = self.ctx.execute_rpc(&req, Some(query), Some(store));
+
+        match rpc_res {
             Ok((
                 GuestToHost::OnTickResult {
                     output,
                     state_snapshot,
                 },
                 fuel,
+                elapsed,
             )) => {
                 if let Ok(mut guard) = self.state.lock() {
                     guard.snapshot = state_snapshot;
                     guard.last_fuel_consumed = fuel;
                     guard.total_fuel_consumed = guard.total_fuel_consumed.saturating_add(fuel);
+                    guard.last_tick_duration = elapsed;
+                    if elapsed > Duration::from_micros(DEFAULT_SOFT_TICK_WARNING_US) {
+                        guard.soft_overrun_warnings = guard.soft_overrun_warnings.saturating_add(1);
+                        eprintln!(
+                            "[chromaturm:wasm-host] WARN slice '{}' tick {} exceeded 1.5 ms soft budget ({:.2} ms, fuel={})",
+                            self.id,
+                            tick,
+                            elapsed.as_secs_f64() * 1_000.0,
+                            fuel
+                        );
+                    }
                 }
                 Ok(output)
             }
-            Ok((other, _)) => {
+            Ok((other, _, elapsed)) => {
                 let err = HostError::ExecutionFailed {
                     slice_id: self.id.to_string(),
                     reason: format!("unexpected guest RPC response for OnTick: {other:?}"),
                 };
                 if let Ok(mut guard) = self.state.lock() {
+                    guard.last_tick_duration = elapsed;
                     guard.last_error = Some(err.clone());
+                    guard.disabled = true;
                 }
                 Err(err)
             }
             Err(err) => {
                 if let Ok(mut guard) = self.state.lock() {
                     guard.last_error = Some(err.clone());
-                    if matches!(
-                        err,
-                        HostError::FuelExhausted { .. }
-                            | HostError::EpochTimeout { .. }
-                            | HostError::MemoryLimitExceeded { .. }
-                    ) {
-                        guard.disabled = true;
-                    }
+                    guard.disabled = true;
                 }
                 Err(err)
             }
@@ -1600,7 +1676,7 @@ impl Slice for WasmtimeSlice {
         let req = HostToGuest::OnLoad {
             state_snapshot: current_snapshot,
         };
-        let (resp, fuel) = self
+        let (resp, fuel, _) = self
             .ctx
             .execute_rpc(&req, None, Some(store))
             .map_err(|e| SliceError::new(e.to_string()))?;
@@ -1639,10 +1715,21 @@ impl Slice for WasmtimeSlice {
         query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
-        // Section 7.A: hard trap + auto-disable on overrun so a misbehaving slice
-        // can never panic or hang the simulation tick loop.
-        self.invoke_tick_checked(tick, events, query, store)
-            .unwrap_or_default()
+        // Section 7.A: hard trap + auto-disable on overrun or execution fault so a
+        // misbehaving slice can never panic or hang the simulation tick loop.
+        let was_disabled = self.is_disabled();
+        match self.invoke_tick_checked(tick, events, query, store) {
+            Ok(out) => out,
+            Err(err) => {
+                if !was_disabled {
+                    eprintln!(
+                        "[chromaturm:wasm-host] ERROR disabling slice '{}' after tick {} failure: {err}",
+                        self.id, tick
+                    );
+                }
+                TickOutput::new()
+            }
+        }
     }
 
     fn save(&self) -> Result<Snapshot, SliceError> {
@@ -1655,7 +1742,7 @@ impl Slice for WasmtimeSlice {
         let req = HostToGuest::Save {
             state_snapshot: current_snapshot,
         };
-        let (resp, fuel) = self
+        let (resp, fuel, _) = self
             .ctx
             .execute_rpc(&req, None, None)
             .map_err(|e| SliceError::new(e.to_string()))?;
@@ -1682,7 +1769,7 @@ impl Slice for WasmtimeSlice {
             state_snapshot: current_snapshot,
             incoming: snapshot,
         };
-        let (resp, fuel) = self
+        let (resp, fuel, _) = self
             .ctx
             .execute_rpc(&req, None, None)
             .map_err(|e| SliceError::new(e.to_string()))?;
@@ -1767,7 +1854,7 @@ impl WasmtimeSliceHost {
                 reason: format!("failed to initialize Tokio runtime for WASI 0.3: {err}"),
             })?;
 
-        let epoch_ticker = EpochTicker::start(engine.clone());
+        let epoch_ticker = EpochTicker::start(engine.clone())?;
 
         Ok(Self {
             engine,
@@ -1828,7 +1915,7 @@ impl WasmtimeSliceHost {
             limits,
         });
 
-        let (resp, fuel) = ctx.execute_rpc(&HostToGuest::Describe, None, None)?;
+        let (resp, fuel, _) = ctx.execute_rpc(&HostToGuest::Describe, None, None)?;
         let meta = match resp {
             GuestToHost::Metadata(meta) => meta,
             other => {
@@ -1839,7 +1926,7 @@ impl WasmtimeSliceHost {
             }
         };
 
-        let slice = WasmtimeSlice::from_metadata(ctx, meta)?;
+        let slice = WasmtimeSlice::from_metadata(ctx, &artifact.slice_id, meta)?;
         if let Ok(mut guard) = slice.state.lock() {
             guard.last_fuel_consumed = fuel;
             guard.total_fuel_consumed = fuel;

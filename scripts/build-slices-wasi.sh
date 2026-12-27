@@ -146,14 +146,14 @@ for dir in "${SLICE_DIRS[@]}"; do
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
         if [[ -n "$wasm_entry" ]]; then
-            local_cmd="cargo build --package ${crate_dir_name} --bin ${crate_snake} --target ${TARGET}"
+            dry_run_cmd="cargo build --package ${crate_dir_name} --bin ${crate_snake} --target ${TARGET}"
             if [[ "$PROFILE" == "release" ]]; then
-                local_cmd="${local_cmd} --release"
+                dry_run_cmd="${dry_run_cmd} --release"
             fi
             if [[ "$OFFLINE" -eq 1 ]]; then
-                local_cmd="${local_cmd} --offline"
+                dry_run_cmd="${dry_run_cmd} --offline"
             fi
-            echo "  [dry-run] ${local_cmd}"
+            echo "  [dry-run] ${dry_run_cmd}"
             echo "  [dry-run] stage ${stage_dir}/{manifest.toml, ${wasm_entry}}"
         else
             echo "  [dry-run] data-only slice -> stage ${stage_dir}/manifest.toml"
