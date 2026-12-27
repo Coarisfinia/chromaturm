@@ -59,8 +59,31 @@ pub fn build_dynamic_voxel_mesh(
     cutaway_y: i32,
     weather: Option<WeatherVisualState>,
 ) -> DynamicVoxelMesh {
+    build_dynamic_voxel_mesh_with_cutaways(
+        consumer,
+        prefabs,
+        palette,
+        alpha,
+        cutaway_y,
+        consumer.front_cutaway_z(),
+        weather,
+    )
+}
+
+/// Builds blocky voxel assemblies with explicit horizontal (`cutaway_y`) and front-facade
+/// (`front_cutaway_z`) cutaway bounds.
+pub fn build_dynamic_voxel_mesh_with_cutaways(
+    consumer: &RenderDeltaConsumer,
+    prefabs: &VoxelPrefabRegistry,
+    palette: &MaterialPalette,
+    alpha: f32,
+    cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
+    weather: Option<WeatherVisualState>,
+) -> DynamicVoxelMesh {
     let mut mesh = DynamicVoxelMesh::default();
     let cutaway_limit = cutaway_y as f32 + 0.05;
+    let front_z_limit = front_cutaway_z.map(|z| z as f32 + 0.95);
     let effects = palette.effects();
 
     for (&entity_id, renderable) in consumer.renderables() {
@@ -69,8 +92,8 @@ pub fn build_dynamic_voxel_mesh(
             .unwrap_or(renderable.curr_transform);
         let pos = Vec3f::from(transform.position);
 
-        // Hide upper-level entities cleanly when above the active floor cutaway plane.
-        if pos.y > cutaway_limit {
+        // Hide upper-level or front-culled entities cleanly outside active cutaway planes.
+        if pos.y > cutaway_limit || front_z_limit.is_some_and(|z_lim| pos.z > z_lim) {
             continue;
         }
 
@@ -82,7 +105,7 @@ pub fn build_dynamic_voxel_mesh(
 
     for spark in consumer.recent_sparks() {
         let pos = Vec3f::from(spark.position);
-        if pos.y > cutaway_limit {
+        if pos.y > cutaway_limit || front_z_limit.is_some_and(|z_lim| pos.z > z_lim) {
             continue;
         }
         mesh.spark_count += 1;
@@ -98,6 +121,7 @@ pub fn build_dynamic_voxel_mesh(
             consumer.chunks(),
             weather_state,
             cutaway_y,
+            front_cutaway_z,
             effects,
         );
     }
@@ -166,21 +190,36 @@ fn append_precipitation_streaks(
     chunks: &ChunkSnapshotCache,
     weather: WeatherVisualState,
     cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
     effects: EffectMaterials,
 ) {
     let intensity = weather.intensity.clamp(0.2, 1.0);
     let is_downpour = weather.phase == WeatherVisualPhase::AcidDownpour;
     let streak_layers = if is_downpour { 2 } else { 1 };
+    let (min_b, max_b) = chunks.voxel_bounds().unwrap_or((
+        chromaturm_core::VoxelPos::new(0, 0, 0),
+        chromaturm_core::VoxelPos::new(10, 9, 10),
+    ));
+
     // Always scan real world roof height (not capped by `cutaway_y`) so a hidden upper roof
     // still shelters interior rooms beneath it during cutaway inspection.
-    let roof_scan_max_y = CHUNK_SIZE as i32 - 1;
+    let roof_scan_max_y = max_b.y.max(CHUNK_SIZE as i32 - 1);
     let cutaway_ceiling = cutaway_y as f32 + 1.0;
     let splash_cutaway_limit = cutaway_y as f32 + 0.05;
+    let rain_sky_cap = (max_b.y as f32 + 5.2).max(11.2);
 
-    for gx in -1_i32..=11 {
-        for gz in -1_i32..=11 {
+    let min_gx = min_b.x - 1;
+    let max_gx = max_b.x + 1;
+    let min_gz = min_b.z - 1;
+    let max_gz = match front_cutaway_z {
+        Some(front_z) => (max_b.z + 1).min(front_z),
+        None => max_b.z + 1,
+    };
+
+    for gx in min_gx..=max_gx {
+        for gz in min_gz..=max_gz {
             // Keep the corner beacon column uncluttered for clean silhouette framing.
-            if gx <= 0 && gz <= 0 {
+            if front_cutaway_z.is_none() && gx <= 0 && gz <= 0 {
                 continue;
             }
             let h = rain_hash(gx, gz, weather.phase_tick);
@@ -218,7 +257,7 @@ fn append_precipitation_streaks(
                 );
                 let length = 0.58 + h_y * 0.58 * intensity;
                 let base_y = floor_surface_y + 0.45 + (layer as f32) * 2.8 + h_y * 2.5;
-                let top_y = (base_y + length).min(cutaway_ceiling).min(11.2);
+                let top_y = (base_y + length).min(cutaway_ceiling).min(rain_sky_cap);
                 if top_y - base_y < 0.12 {
                     continue;
                 }
@@ -242,17 +281,19 @@ fn append_precipitation_streaks(
 
     // Soft emerald atmospheric bounce lights across the exposed upper terrace & outer plaza.
     let storm_boost = if is_downpour { 1.45 } else { 0.75 } * intensity;
+    let mid_x = (min_b.x + max_b.x) as f32 * 0.5;
+    let mid_z = (min_b.z + max_b.z.min(front_cutaway_z.unwrap_or(max_b.z))) as f32 * 0.5;
     mesh.lights.push(PointLight {
-        position: Vec3f::new(4.5, 8.2, 4.2),
+        position: Vec3f::new(mid_x, max_b.y as f32 + 1.8, mid_z),
         color: Vec3f::new(0.18, 1.0, 0.42),
         intensity: storm_boost,
-        radius: 9.5,
+        radius: 10.5,
     });
     mesh.lights.push(PointLight {
-        position: Vec3f::new(9.0, 3.2, 8.5),
+        position: Vec3f::new(max_b.x as f32 - 1.5, max_b.y as f32 + 0.8, mid_z + 1.5),
         color: Vec3f::new(0.14, 0.95, 0.46),
         intensity: storm_boost * 0.9,
-        radius: 8.5,
+        radius: 9.0,
     });
 }
 

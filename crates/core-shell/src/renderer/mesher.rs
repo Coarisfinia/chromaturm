@@ -178,6 +178,22 @@ pub fn mesh_chunk_cutaway(
     cutaway_y: i32,
     palette: &MaterialPalette,
 ) -> ChunkMesh {
+    mesh_chunk_with_cutaways(chunks, coord, cutaway_y, None, palette)
+}
+
+/// Meshes a single chunk from `chunks` while slicing off voxels above `cutaway_y` and/or
+/// in front of `front_cutaway_z` (`z > front_z` when `Some(front_z)`).
+///
+/// Treating culled voxels as empty guarantees clean, watertight `+Y` and `+Z` cross-section
+/// caps on sliced side walls and floor slabs without ever locking or capping back-depth
+/// toward `-Z`.
+pub fn mesh_chunk_with_cutaways(
+    chunks: &ChunkSnapshotCache,
+    coord: ChunkCoord,
+    cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
+    palette: &MaterialPalette,
+) -> ChunkMesh {
     let mut mesh = ChunkMesh {
         coord,
         ..ChunkMesh::default()
@@ -188,7 +204,7 @@ pub fn mesh_chunk_cutaway(
     };
 
     let sample = |pos: VoxelPos| -> VoxelMaterialId {
-        if pos.y > cutaway_y {
+        if pos.y > cutaway_y || front_cutaway_z.is_some_and(|max_z| pos.z > max_z) {
             0
         } else {
             chunks.get(pos)
@@ -202,6 +218,10 @@ pub fn mesh_chunk_cutaway(
     let mut raw_emissive_voxels: Vec<(Vec3f, Vec3f, f32)> = Vec::new();
 
     for lz in 0..CHUNK_SIZE {
+        let wz = base_z + lz as i32;
+        if front_cutaway_z.is_some_and(|max_z| wz > max_z) {
+            continue;
+        }
         for ly in 0..CHUNK_SIZE {
             let wy = base_y + ly as i32;
             if wy > cutaway_y {
@@ -215,7 +235,6 @@ pub fn mesh_chunk_cutaway(
                 mesh.solid_voxels += 1;
 
                 let wx = base_x + lx as i32;
-                let wz = base_z + lz as i32;
 
                 let def = palette.get(material);
                 let mut exposed_normal_sum = Vec3f::ZERO;
@@ -479,5 +498,61 @@ mod tests {
         assert_eq!(cut.solid_voxels, 2);
         // 2 stacked cubes have 10 visible faces including the newly exposed +Y top cap at y=1.
         assert_eq!(cut.visible_faces, 10);
+    }
+
+    #[test]
+    fn front_cutaway_z_hides_front_facade_and_caps_sliced_walls_with_unbounded_back_depth() {
+        // Side wall extending from deep negative Z (-2) across chunk boundary to front facade (z = 6).
+        let mut back_chunk = VoxelChunk::new();
+        // z = -2 and z = -1 map to lz = 30 and lz = 31 in chunk (0, 0, -1).
+        back_chunk.set(0, 1, 30, TEST_MAT_SOLID);
+        back_chunk.set(0, 1, 31, TEST_MAT_SOLID);
+
+        let mut front_chunk = VoxelChunk::new();
+        for lz in 0..=6 {
+            front_chunk.set(0, 1, lz, TEST_MAT_SOLID);
+        }
+
+        let mut cache = ChunkSnapshotCache::new();
+        cache.insert(ChunkCoord::new(0, 0, -1), Arc::new(back_chunk));
+        cache.insert(ChunkCoord::new(0, 0, 0), Arc::new(front_chunk));
+
+        let palette = test_palette();
+        // Cut off the front facade at z = 6 (keep z <= 5).
+        let front_cut = mesh_chunk_with_cutaways(
+            &cache,
+            ChunkCoord::new(0, 0, 0),
+            i32::MAX,
+            Some(5),
+            &palette,
+        );
+        assert_eq!(front_cut.solid_voxels, 6, "z=6 front wall must be culled");
+        // Verify watertight +Z cap is emitted on the sliced wall at z = 5 (z_pos = 6.0).
+        let has_plus_z_cap = front_cut
+            .vertices
+            .iter()
+            .any(|v| v.normal == Vec3f::new(0.0, 0.0, 1.0) && (v.position.z - 6.0).abs() < 1e-4);
+        assert!(
+            has_plus_z_cap,
+            "sliced wall at z=5 must emit a watertight +Z cross-section cap"
+        );
+        assert!(
+            front_cut.vertices.iter().all(|v| v.position.z <= 6.0001),
+            "no vertex may extend past the front cutaway plane"
+        );
+
+        // Deep negative-Z chunk (-2, -1) remains completely intact and unbounded toward -Z.
+        let back_mesh = mesh_chunk_with_cutaways(
+            &cache,
+            ChunkCoord::new(0, 0, -1),
+            i32::MAX,
+            Some(5),
+            &palette,
+        );
+        assert_eq!(back_mesh.solid_voxels, 2);
+        assert!(
+            back_mesh.vertices.iter().any(|v| v.position.z < -1.5),
+            "arbitrary negative-Z back depth must remain preserved"
+        );
     }
 }

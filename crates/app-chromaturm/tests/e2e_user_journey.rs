@@ -655,6 +655,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         camera: &stress_camera,
         lights: &[],
         cutaway_y: 16,
+        front_cutaway_z: None,
         dynamic_mesh: Some(&stress_dynamic),
         weather: session.hud_snapshot().weather,
     });

@@ -22,7 +22,7 @@ use wgpu::util::DeviceExt;
 
 use crate::render_consumer::ChunkSnapshotCache;
 
-use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_cutaway};
+use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_with_cutaways};
 use super::png::RgbaFramebuffer;
 use super::{FrameStats, PointLight, RenderFrameInput, RendererBackend};
 
@@ -119,6 +119,7 @@ pub struct WgpuBackend {
     width: u32,
     height: u32,
     cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
     palette: MaterialPalette,
     material_slots: HashMap<VoxelMaterialId, u32>,
     gpu_materials: Vec<[u32; GPU_MATERIAL_STRIDE_U32]>,
@@ -526,6 +527,7 @@ impl WgpuBackend {
             width: w,
             height: h,
             cutaway_y: i32::MAX,
+            front_cutaway_z: None,
             palette,
             material_slots: HashMap::new(),
             gpu_materials,
@@ -892,6 +894,7 @@ impl WgpuBackend {
 
         // Upload per-frame camera, cutaway, weather, and light count uniforms.
         let cutaway_limit = frame.cutaway_y as f32 + 1.0001;
+        let front_cutaway_limit = frame.front_cutaway_z.map_or(1e9_f32, |z| z as f32 + 1.0001);
         let mut frame_words = [0u32; FRAME_UNIFORM_U32_LEN];
         let mut cursor = 0;
         for col in vp.cols {
@@ -907,7 +910,7 @@ impl WgpuBackend {
         frame_words[20] = (self.width as f32).to_bits();
         frame_words[21] = (self.height as f32).to_bits();
         frame_words[22] = cutaway_limit.to_bits();
-        frame_words[23] = 0.0_f32.to_bits();
+        frame_words[23] = front_cutaway_limit.to_bits();
         frame_words[24] = u32::try_from(active_lights.len()).unwrap_or(MAX_GPU_LIGHTS as u32);
         frame_words[25] = u32::try_from(self.gpu_materials.len()).unwrap_or(1);
         frame_words[26] = self.frame_counter;
@@ -1128,6 +1131,10 @@ impl RendererBackend for WgpuBackend {
         self.cutaway_y = cutaway_y;
     }
 
+    fn set_front_cutaway_z(&mut self, front_cutaway_z: Option<i32>) {
+        self.front_cutaway_z = front_cutaway_z;
+    }
+
     fn set_material_palette(&mut self, palette: MaterialPalette) {
         self.palette = palette;
         self.material_slots.clear();
@@ -1153,7 +1160,13 @@ impl RendererBackend for WgpuBackend {
         }
         let start = Instant::now();
         for &coord in dirty_chunks {
-            let mesh = mesh_chunk_cutaway(chunks, coord, self.cutaway_y, &self.palette);
+            let mesh = mesh_chunk_with_cutaways(
+                chunks,
+                coord,
+                self.cutaway_y,
+                self.front_cutaway_z,
+                &self.palette,
+            );
             if mesh.solid_voxels == 0 {
                 self.cpu_chunks.remove(&coord);
                 self.gpu_chunks.remove(&coord);
@@ -1667,6 +1680,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 16,
+            front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
         });
@@ -1699,6 +1713,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 0,
+            front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
         });
@@ -1712,6 +1727,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 0,
+            front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
         });
@@ -1759,6 +1775,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 1,
+            front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
         });
@@ -1780,6 +1797,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 1,
+            front_cutaway_z: None,
             dynamic_mesh: Some(&dynamic),
             weather: None,
         });

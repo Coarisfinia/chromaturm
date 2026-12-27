@@ -80,6 +80,7 @@ pub struct WindowSceneData<'a> {
     pub camera: &'a Camera,
     pub lights: &'a [PointLight],
     pub cutaway_y: i32,
+    pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
 }
@@ -226,6 +227,7 @@ impl<'a> WindowedApp<'a> {
             self.scene.palette.clone(),
         );
         backend.set_cutaway_y(self.scene.cutaway_y);
+        backend.set_front_cutaway_z(self.scene.front_cutaway_z);
         backend.sync_dirty_chunks(self.scene.chunks, self.scene.dirty_chunks);
         self.adapter_summary = backend.adapter_summary();
 
@@ -248,6 +250,7 @@ impl<'a> WindowedApp<'a> {
             camera: self.scene.camera,
             lights: self.scene.lights,
             cutaway_y: self.scene.cutaway_y,
+            front_cutaway_z: self.scene.front_cutaway_z,
             dynamic_mesh: self.scene.dynamic_mesh,
             weather: self.scene.weather,
         };

@@ -13,7 +13,7 @@ use lib_render_desc::{MaterialPalette, SurfacePattern};
 use crate::render_consumer::ChunkSnapshotCache;
 
 use super::math::{Vec3f, Vec4f, aces_tonemap, linear_to_srgb_u8, smoothstep};
-use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_cutaway};
+use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_with_cutaways};
 use super::png::RgbaFramebuffer;
 use super::{FrameStats, PointLight, RenderFrameInput, RendererBackend};
 
@@ -60,6 +60,7 @@ pub struct SoftwareRenderer {
     width: u32,
     height: u32,
     cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
     palette: MaterialPalette,
     chunk_meshes: BTreeMap<ChunkCoord, ChunkMesh>,
     hdr_buffer: Vec<Vec3f>,
@@ -81,6 +82,7 @@ impl SoftwareRenderer {
             width: w,
             height: h,
             cutaway_y: i32::MAX,
+            front_cutaway_z: None,
             palette,
             chunk_meshes: BTreeMap::new(),
             hdr_buffer: vec![Vec3f::ZERO; pixel_count],
@@ -418,6 +420,10 @@ impl RendererBackend for SoftwareRenderer {
         self.cutaway_y = cutaway_y;
     }
 
+    fn set_front_cutaway_z(&mut self, front_cutaway_z: Option<i32>) {
+        self.front_cutaway_z = front_cutaway_z;
+    }
+
     fn set_material_palette(&mut self, palette: MaterialPalette) {
         self.palette = palette;
     }
@@ -428,7 +434,13 @@ impl RendererBackend for SoftwareRenderer {
         }
         let start = Instant::now();
         for &coord in dirty_chunks {
-            let mesh = mesh_chunk_cutaway(chunks, coord, self.cutaway_y, &self.palette);
+            let mesh = mesh_chunk_with_cutaways(
+                chunks,
+                coord,
+                self.cutaway_y,
+                self.front_cutaway_z,
+                &self.palette,
+            );
             if mesh.solid_voxels == 0 {
                 self.chunk_meshes.remove(&coord);
             } else {
@@ -483,6 +495,7 @@ impl RendererBackend for SoftwareRenderer {
         stats.active_lights = active_lights.len();
 
         let cutaway_limit = frame.cutaway_y as f32 + 1.0001;
+        let front_cutaway_limit = frame.front_cutaway_z.map(|z| z as f32 + 1.0001);
         let width_f = self.width as f32;
         let height_f = self.height as f32;
 
@@ -505,6 +518,12 @@ impl RendererBackend for SoftwareRenderer {
                 let max_y = v0.position.y.max(v1.position.y).max(v2.position.y);
                 if max_y > cutaway_limit {
                     continue;
+                }
+                if let Some(z_limit) = front_cutaway_limit {
+                    let max_z = v0.position.z.max(v1.position.z).max(v2.position.z);
+                    if max_z > z_limit {
+                        continue;
+                    }
                 }
 
                 stats.triangles_submitted += 1;
@@ -940,6 +959,7 @@ mod tests {
             camera: &camera,
             lights: &[],
             cutaway_y: 16,
+            front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
         });

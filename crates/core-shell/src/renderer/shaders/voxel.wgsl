@@ -10,7 +10,7 @@
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
     camera_pos_storm: vec4<f32>,  // xyz = camera eye, w = storm_intensity [0..1]
-    viewport_cutaway: vec4<f32>,  // x = width, y = height, z = cutaway_limit_y, w = unused
+    viewport_cutaway: vec4<f32>,  // x = width, y = height, z = cutaway_limit_y, w = front_cutaway_limit_z
     light_meta: vec4<u32>,        // x = active_light_count, y = material_count, z = 0, w = 0
 }
 
@@ -328,7 +328,7 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_voxel(in: VoxelVertexOut) -> @location(0) vec4<f32> {
-    if (in.world_pos.y > frame.viewport_cutaway.z) {
+    if (in.world_pos.y > frame.viewport_cutaway.z || in.world_pos.z > frame.viewport_cutaway.w) {
         discard;
     }
     return shade_voxel_fragment(in);

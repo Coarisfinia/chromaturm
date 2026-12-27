@@ -11,10 +11,11 @@
 //!   --width <u32>               Render width in pixels (default: 1280)
 //!   --height <u32>              Render height in pixels (default: 720)
 //!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
-//!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16)
-//!   --camera <tactical|closeup> Camera framing preset (default: tactical)
+//!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16, or 24 with --tower-25d)
+//!   --camera <tactical|closeup|side-macro|side-room> Camera framing preset (default: tactical, or side-macro with --tower-25d)
 //!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
 //!   --stress-200                Launch 200+ pawn multi-story cyberpunk enclave & print PerfSnapshot
+//!   --tower-25d                 Launch 4-story 2.5D side-view cross-section cyberpunk tower diorama
 
 use std::env;
 use std::fs;
@@ -22,7 +23,9 @@ use std::ops::Sub;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use app_chromaturm::scene::{build_rooftop_demo_scene, build_stress_200_enclave_scene};
+use app_chromaturm::scene::{
+    build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
+};
 use chromaturm_core::{SliceManifest, assess_slice_change};
 use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
@@ -31,7 +34,7 @@ use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend
 use chromaturm_shell::ui::SliceModalRow;
 use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
 
-const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup>] [--acid-rain] [--stress-200]";
+const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-200] [--tower-25d]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum BackendChoice {
@@ -59,9 +62,12 @@ struct CliOptions {
     backend_explicit: bool,
     windowed: bool,
     cutaway_y: i32,
+    cutaway_y_explicit: bool,
     camera_preset: CameraPreset,
+    camera_explicit: bool,
     acid_rain: bool,
     stress_200: bool,
+    tower_25d: bool,
 }
 
 impl Default for CliOptions {
@@ -72,9 +78,12 @@ impl Default for CliOptions {
             backend_explicit: false,
             windowed: false,
             cutaway_y: 16,
+            cutaway_y_explicit: false,
             camera_preset: CameraPreset::Tactical,
+            camera_explicit: false,
             acid_rain: false,
             stress_200: false,
+            tower_25d: false,
         }
     }
 }
@@ -144,18 +153,23 @@ where
                 opts.cutaway_y = value
                     .parse::<i32>()
                     .map_err(|e| format!("invalid --cutaway-y '{value}': {e}"))?;
+                opts.cutaway_y_explicit = true;
             }
             "--camera" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| "missing value for --camera <tactical|closeup>".to_string())?;
+                let value = args.next().ok_or_else(|| {
+                    "missing value for --camera <tactical|closeup|side-macro|side-room>".to_string()
+                })?;
                 opts.camera_preset = CameraPreset::parse(&value)?;
+                opts.camera_explicit = true;
             }
             "--acid-rain" => {
                 opts.acid_rain = true;
             }
             "--stress-200" => {
                 opts.stress_200 = true;
+            }
+            "--tower-25d" => {
+                opts.tower_25d = true;
             }
             "--help" | "-h" => {
                 println!("{CLI_USAGE}");
@@ -164,6 +178,15 @@ where
             other => {
                 return Err(format!("unknown argument: {other}"));
             }
+        }
+    }
+
+    if opts.tower_25d {
+        if !opts.cutaway_y_explicit {
+            opts.cutaway_y = 24;
+        }
+        if !opts.camera_explicit {
+            opts.camera_preset = CameraPreset::SideMacro;
         }
     }
 
@@ -192,7 +215,9 @@ fn main() {
 
     inspect_workspace_slice_manifests();
 
-    let scene = if opts.stress_200 {
+    let scene = if opts.tower_25d {
+        build_tower_25d_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
+    } else if opts.stress_200 {
         build_stress_200_enclave_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     } else {
         build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
@@ -221,6 +246,7 @@ fn main() {
                 camera: &scene.camera,
                 lights: &scene.accent_lights,
                 cutaway_y: scene.consumer.cutaway_y(),
+                front_cutaway_z: scene.consumer.front_cutaway_z(),
                 dynamic_mesh: Some(&dynamic_mesh),
                 weather: scene.weather,
             },
@@ -276,6 +302,7 @@ fn main() {
     };
 
     backend.set_cutaway_y(scene.consumer.cutaway_y());
+    backend.set_front_cutaway_z(scene.consumer.front_cutaway_z());
     backend.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
 
     let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
@@ -285,6 +312,7 @@ fn main() {
             camera: &scene.camera,
             lights: &scene.accent_lights,
             cutaway_y: scene.consumer.cutaway_y(),
+            front_cutaway_z: scene.consumer.front_cutaway_z(),
             dynamic_mesh: Some(&dynamic_mesh),
             weather: scene.weather,
         });
@@ -488,5 +516,15 @@ mod tests {
             "--windowed must reject --backend software"
         );
         assert!(parse(&["--backend", "bogus"]).is_err());
+
+        let tower_opts = parse(&["--tower-25d", "--acid-rain"]).expect("tower-25d defaults valid");
+        assert!(tower_opts.tower_25d);
+        assert!(tower_opts.acid_rain);
+        assert_eq!(tower_opts.camera_preset, CameraPreset::SideMacro);
+        assert_eq!(tower_opts.cutaway_y, 24);
+
+        let room_opts =
+            parse(&["--tower-25d", "--camera", "side-room"]).expect("tower-25d side-room valid");
+        assert_eq!(room_opts.camera_preset, CameraPreset::SideRoom);
     }
 }

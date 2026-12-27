@@ -82,6 +82,51 @@ impl ChunkSnapshotCache {
             .rev()
             .find(|&y| self.get(VoxelPos::new(x, y, z)) != 0)
     }
+
+    /// Computes the tight world-space `(min, max)` inclusive bounds of all solid voxels
+    /// across cached chunks, or `None` if no solid voxels exist.
+    pub fn voxel_bounds(&self) -> Option<(VoxelPos, VoxelPos)> {
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut min_z = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        let mut max_z = i32::MIN;
+        let mut found = false;
+
+        let size = chromaturm_core::CHUNK_SIZE;
+        for (&coord, chunk) in &self.chunks {
+            if chunk.is_empty() {
+                continue;
+            }
+            let base_x = coord.x * size as i32;
+            let base_y = coord.y * size as i32;
+            let base_z = coord.z * size as i32;
+            for lz in 0..size {
+                let wz = base_z + lz as i32;
+                for ly in 0..size {
+                    let wy = base_y + ly as i32;
+                    for lx in 0..size {
+                        if chunk.get(lx, ly, lz) != 0 {
+                            let wx = base_x + lx as i32;
+                            min_x = min_x.min(wx);
+                            min_y = min_y.min(wy);
+                            min_z = min_z.min(wz);
+                            max_x = max_x.max(wx);
+                            max_y = max_y.max(wy);
+                            max_z = max_z.max(wz);
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        found.then_some((
+            VoxelPos::new(min_x, min_y, min_z),
+            VoxelPos::new(max_x, max_y, max_z),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +165,7 @@ pub struct RenderPerfMetrics {
 pub struct RenderDeltaConsumer {
     last_tick: Option<u64>,
     cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
     chunks: ChunkSnapshotCache,
     pending_remesh_chunks: BTreeSet<ChunkCoord>,
     renderables: BTreeMap<EntityId, InterpolatedRenderable>,
@@ -143,6 +189,14 @@ impl RenderDeltaConsumer {
 
     pub fn set_cutaway_y(&mut self, y: i32) {
         self.cutaway_y = y;
+    }
+
+    pub const fn front_cutaway_z(&self) -> Option<i32> {
+        self.front_cutaway_z
+    }
+
+    pub fn set_front_cutaway_z(&mut self, z: Option<i32>) {
+        self.front_cutaway_z = z;
     }
 
     pub const fn last_tick(&self) -> Option<u64> {

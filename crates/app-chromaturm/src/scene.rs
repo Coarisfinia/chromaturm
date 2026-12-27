@@ -47,6 +47,35 @@ pub struct RooftopDemoScene {
     pub accent_lights: Vec<PointLight>,
 }
 
+/// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
+///
+/// Looks straight into the sliced front cross-section from `+Z` toward `-Z` with a gentle
+/// ~10 deg downward tilt (`1B`) and continuous macro-to-micro zoom (`SideMacro` -> `SideRoom`).
+pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
+    match preset {
+        CameraPreset::SideMacro | CameraPreset::Tactical => Camera {
+            // 10.05 deg downward tilt: atan2(15.0 - 8.8, 37.0 - 2.0) = 10.05 deg
+            position: Vec3f::new(11.0, 15.0, 37.0),
+            target: Vec3f::new(11.0, 8.8, 2.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.3,
+            far: 180.0,
+        },
+        CameraPreset::SideRoom | CameraPreset::Closeup => Camera {
+            // Smooth continuous zoom along the same +Z -> -Z axis at ~10.0 deg downward tilt
+            // right into the Floor 1 street-level ramen/vending lounge for micro Sims domesticity.
+            // atan2(8.35 - 6.3, 14.1 - 2.5) = 10.02 deg
+            position: Vec3f::new(10.5, 8.35, 14.1),
+            target: Vec3f::new(10.5, 6.3, 2.5),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.2,
+            far: 140.0,
+        },
+    }
+}
+
 /// Camera framing tailored for the larger 28x12x28 `--stress-200` multi-story enclave.
 pub fn camera_for_stress_200_preset(preset: CameraPreset) -> Camera {
     match preset {
@@ -63,6 +92,22 @@ pub fn camera_for_stress_200_preset(preset: CameraPreset) -> Camera {
             target: Vec3f::new(13.0, 3.0, 13.0),
             up: Vec3f::Y,
             fov_y_degrees: 38.0,
+            near: 0.25,
+            far: 160.0,
+        },
+        CameraPreset::SideMacro => Camera {
+            position: Vec3f::new(14.0, 13.5, 52.0),
+            target: Vec3f::new(14.0, 5.5, 12.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.3,
+            far: 200.0,
+        },
+        CameraPreset::SideRoom => Camera {
+            position: Vec3f::new(14.0, 6.2, 24.0),
+            target: Vec3f::new(14.0, 3.5, 10.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
             near: 0.25,
             far: 160.0,
         },
@@ -608,7 +653,7 @@ fn dispatch_stress_200_enclave_voxels(sim: &mut Simulation) {
     designate(VoxelPos::new(2, 10, 2), MAT_NEON_CYAN);
 }
 
-/// Returns the camera framing for `preset` (tactical overview vs interior close-up).
+/// Returns the camera framing for `preset` (tactical overview, interior close-up, or 2.5D side view).
 pub fn camera_for_preset(preset: CameraPreset) -> Camera {
     match preset {
         CameraPreset::Tactical => Camera {
@@ -627,6 +672,590 @@ pub fn camera_for_preset(preset: CameraPreset) -> Camera {
             near: 0.2,
             far: 100.0,
         },
+        CameraPreset::SideMacro => Camera {
+            position: Vec3f::new(5.0, 8.2, 26.0),
+            target: Vec3f::new(5.0, 4.2, 4.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.25,
+            far: 140.0,
+        },
+        CameraPreset::SideRoom => Camera {
+            position: Vec3f::new(5.0, 4.4, 14.5),
+            target: Vec3f::new(5.0, 2.4, 3.5),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.2,
+            far: 100.0,
+        },
+    }
+}
+
+/// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
+/// driven by all 5 uniform vertical slices via the Central Event Bus:
+/// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep **8-tile** (`z=-2..=5`) server vault
+///   crossing chunk `(0, 0, -1)` to prove non-locked back-depth, with glowing cyan racks & coolant strips.
+/// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`) with
+///   warm amber & magenta storefront framing, sparking synth-noodle vending machine (`slice-faulty-vending`),
+///   and an annoyed runner (`!`) alongside a calm sheltered ramen-bar patron.
+/// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`), split into 2 cozy
+///   glowing neon apartments with neon beds, rear window openings onto the rainy megacity skyline,
+///   and calm/happy cyan-visor runners.
+/// - **Floor 3 (Rooftop Terrace, y=14..=17):** Exposed to live Acid Rain (`slice-acid-rain`), with
+///   glowing acid-green rain collector, outdoor sparking electronic unit, acid puddles, and an
+///   exposed annoyed rooftop runner (`!`) contrasting with dry sheltered tenants on Floors 0–2.
+/// - **Front Facade Auto-Culling:** A real front facade is built at `z=6` and automatically hidden
+///   via `front_cutaway_z = Some(5)`, exposing clean watertight `+Z` cross-section caps.
+pub fn build_tower_25d_scene(
+    initial_cutaway_y: i32,
+    camera_preset: CameraPreset,
+    acid_rain: bool,
+) -> RooftopDemoScene {
+    let mut sim = Simulation::new(SimulationConfig {
+        tick_hz: 20,
+        max_ticks_per_frame: 5,
+    });
+    let mut consumer = RenderDeltaConsumer::new(initial_cutaway_y);
+    // Auto-cull the camera-facing front facade built at z = 6 (keep z <= 5).
+    consumer.set_front_cutaway_z(Some(5));
+    let palette = build_material_palette();
+    let prefabs = build_prefab_registry();
+
+    // Mount all 5 uniform vertical slices.
+    sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
+        .expect("mount slice-voxel-build");
+    sim.mount_slice(Box::new(MovementSlice::new(0.32)))
+        .expect("mount slice-movement");
+    sim.mount_slice(Box::new(NeedsSlice::default()))
+        .expect("mount slice-needs");
+    sim.mount_slice(Box::new(FaultyVendingSlice::new(0x2077_25D0, 100)))
+        .expect("mount slice-faulty-vending");
+
+    let rain_cfg = if acid_rain {
+        AcidRainConfig {
+            seed: 0xAC1D_25D0,
+            clear_ticks: 2,
+            drizzle_ticks: 2,
+            downpour_ticks: 40,
+            phase_jitter_ticks: 0,
+            exposed_mood_penalty: 4.0,
+            spark_interval_ticks: 1,
+        }
+    } else {
+        AcidRainConfig {
+            seed: 0xAC1D_25D0,
+            clear_ticks: 120,
+            drizzle_ticks: 10,
+            downpour_ticks: 10,
+            phase_jitter_ticks: 0,
+            exposed_mood_penalty: 4.0,
+            spark_interval_ticks: 2,
+        }
+    };
+    sim.mount_slice(Box::new(AcidRainSlice::new(rain_cfg)))
+        .expect("mount slice-acid-rain");
+
+    dispatch_tower_25d_voxels(&mut sim);
+
+    // 0: Floor 1 Street-Level sparking synth-noodle vending machine (sheltered, triggered via DispenseItem).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
+        transform: Transform::from_xyz(13.5, 5.0, 2.2),
+        mesh: None,
+    }));
+    // 1: Floor 1 annoyed runner standing right beside the faulty vending machine.
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(10.6, 5.0, 3.2),
+        mesh: None,
+    }));
+    // 2: Floor 3 exposed rooftop runner (becomes Annoyed during AcidDownpour — framed against dark skyline).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(8.2, 15.0, 3.0),
+        mesh: None,
+    }));
+    // 3: Floor 2 Left Apartment neon bed.
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_needs:neon_bed".into(),
+        transform: Transform::from_xyz(4.0, 10.0, 2.2),
+        mesh: None,
+    }));
+    // 4: Floor 3 Rooftop outdoor electronic unit (sparks during AcidDownpour via slice-acid-rain).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
+        transform: Transform::from_xyz(16.8, 15.0, 2.2),
+        mesh: None,
+    }));
+    // 5: Floor 2 Right Apartment neon bed.
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_needs:neon_bed".into(),
+        transform: Transform::from_xyz(17.5, 10.0, 2.2),
+        mesh: None,
+    }));
+    // 6: Floor 0 Basement sheltered server-vault runner (calm cyan visor).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(9.2, 1.0, 2.6),
+        mesh: None,
+    }));
+    // 7: Floor 1 Street-Level sheltered ramen-bar patron (calm cyan visor).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(5.8, 5.0, 3.5),
+        mesh: None,
+    }));
+    // 8: Floor 2 Left Apartment sheltered tenant (calm cyan visor).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(7.2, 10.0, 3.1),
+        mesh: None,
+    }));
+    // 9: Floor 2 Right Apartment sheltered tenant (calm cyan visor).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(14.6, 10.0, 3.1),
+        mesh: None,
+    }));
+    // 10: Floor 3 Rooftop glowing acid-green rain collector.
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_RAIN_COLLECTOR.into(),
+        transform: Transform::from_xyz(5.5, 15.0, 2.2),
+        mesh: None,
+    }));
+
+    if acid_rain {
+        // Acid puddles on the exposed rooftop terrace.
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_ACID_PUDDLE.into(),
+            transform: Transform::from_xyz(8.5, 15.0, 3.4),
+            mesh: None,
+        }));
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_ACID_PUDDLE.into(),
+            transform: Transform::from_xyz(14.0, 15.0, 3.6),
+            mesh: None,
+        }));
+    }
+
+    // Tick 0: spawn all entities & place the 4-story tower voxels.
+    let d0 = sim.sim_tick();
+    consumer.consume(d0);
+
+    let ids = sim.entity_ids();
+    let vender = ids[0];
+    let runner_vending = ids[1];
+    let runner_rooftop = ids[2];
+    let neon_bed = ids[3];
+    let rooftop_kiosk = Some(ids[4]);
+    let runner_basement = ids[6];
+    let runner_ramen = ids[7];
+    let runner_flat_left = ids[8];
+    let runner_flat_right = ids[9];
+
+    // Walk runners gently along their respective floors via MovementSlice.
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_vending,
+        target: Vec3::new(11.6, 5.0, 3.2),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_rooftop,
+        target: Vec3::new(8.6, 15.0, 3.0),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_basement,
+        target: Vec3::new(11.0, 1.0, 2.6),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_ramen,
+        target: Vec3::new(6.8, 5.0, 3.5),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_flat_left,
+        target: Vec3::new(8.0, 10.0, 3.1),
+    });
+    sim.dispatch_contract_command(&SetMoveTarget {
+        entity: runner_flat_right,
+        target: Vec3::new(14.0, 10.0, 3.1),
+    });
+
+    // Ticks 1..=6: complete tower build, enter AcidDownpour (tick 4+), and settle movement.
+    for _ in 1..=6 {
+        let delta = sim.sim_tick();
+        consumer.consume(delta);
+    }
+
+    // Tick 7: trigger Floor 1 synth-noodle vending malfunction via Event Bus (DispenseItem ->
+    // FaultyVending -> Needs -> Annoyed expression + SparkEffectEvent) alongside live AcidDownpour!
+    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
+        dispenser: vender,
+        recipient: runner_vending,
+        item_element_id: "slice_faulty_vending:synth_noodles".into(),
+    }));
+    let d7 = sim.sim_tick();
+    consumer.consume(d7);
+
+    let dirty_chunks_remeshed = consumer.drain_remesh_queue();
+    let camera = camera_for_tower_25d_preset(camera_preset);
+    let weather = if acid_rain {
+        sim.store()
+            .get(WEATHER_STATE_KEY)
+            .ok()
+            .flatten()
+            .map(WeatherVisualState::from)
+    } else {
+        None
+    };
+
+    // Curated per-floor cyberpunk lighting so each story reads with distinct mood & depth.
+    let mut accent_lights = vec![
+        // Floor 0 Basement: deep cool cyan server-vault glow.
+        PointLight {
+            position: Vec3f::new(6.0, 2.6, 1.5),
+            color: Vec3f::new(0.05, 0.90, 1.0),
+            intensity: 1.55,
+            radius: 10.0,
+        },
+        PointLight {
+            position: Vec3f::new(16.0, 2.6, 1.5),
+            color: Vec3f::new(0.05, 0.90, 1.0),
+            intensity: 1.55,
+            radius: 10.0,
+        },
+        // Floor 1 Street Level: warm amber ramen bar + vibrant magenta vending lounge.
+        PointLight {
+            position: Vec3f::new(6.0, 7.2, 3.2),
+            color: Vec3f::new(1.0, 0.56, 0.12),
+            intensity: 1.75,
+            radius: 10.5,
+        },
+        PointLight {
+            position: Vec3f::new(14.5, 7.2, 3.2),
+            color: Vec3f::new(1.0, 0.16, 0.66),
+            intensity: 1.65,
+            radius: 10.5,
+        },
+        // Floor 2 Capsule Flats: cozy magenta/cyan apartment glow.
+        PointLight {
+            position: Vec3f::new(6.0, 12.2, 3.0),
+            color: Vec3f::new(1.0, 0.18, 0.70),
+            intensity: 1.45,
+            radius: 9.5,
+        },
+        PointLight {
+            position: Vec3f::new(16.0, 12.2, 3.0),
+            color: Vec3f::new(0.08, 0.88, 1.0),
+            intensity: 1.45,
+            radius: 9.5,
+        },
+        // Floor 3 Rooftop: neon skyline sign + acid storm glow.
+        PointLight {
+            position: Vec3f::new(11.0, 16.8, 3.0),
+            color: if acid_rain {
+                Vec3f::new(0.16, 0.98, 0.44)
+            } else {
+                Vec3f::new(0.08, 0.90, 1.0)
+            },
+            intensity: 1.55,
+            radius: 12.0,
+        },
+    ];
+    for &delta_light in consumer.active_lights() {
+        let mut light = PointLight::from(delta_light);
+        light.position = light.position.add(Vec3f::new(0.0, 1.25, 0.85));
+        light.radius = light.radius.max(6.5);
+        accent_lights.push(light);
+    }
+
+    RooftopDemoScene {
+        sim,
+        consumer,
+        palette,
+        prefabs,
+        dirty_chunks_remeshed,
+        vender,
+        runner_vending,
+        runner_rooftop,
+        neon_bed,
+        rooftop_kiosk,
+        weather,
+        camera,
+        camera_preset,
+        interpolation_alpha: 0.5,
+        accent_lights,
+    }
+}
+
+/// Dispatches `DesignateBuild` contracts for the 22-wide, 4-story cyberpunk tower (`x = 0..=21`).
+///
+/// - Floor 0 (Basement Server Vault): `y = 0..=3`, **8 tiles deep** (`z = -2..=5`).
+/// - Floor 1 (Street-Level Ramen & Vending Lounge): `y = 4..=8`, 6 tiles deep (`z = 0..=5`).
+/// - Floor 2 (Mid-Tower Capsule Flats): `y = 9..=13`, 6 tiles deep (`z = 0..=5`) with rear windows.
+/// - Floor 3 (Rooftop Terrace): `y = 14..=17`, 6 tiles deep (`z = 0..=5`), open to Acid Rain.
+/// - Front facade wall built at `z = 6` (`y = 0..=14`), auto-culled by `front_cutaway_z = Some(5)`.
+fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
+    let mut designate = |pos: VoxelPos, material| {
+        sim.dispatch_contract_command(&DesignateBuild { pos, material });
+    };
+
+    // -------------------------------------------------------------------------
+    // Floor 0: Basement / Sub-Level Server Vault (y = 0..=3, 8 tiles deep z = -2..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in -2..=5 {
+            let mat = if (z == 4 || z == -1) && (2..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else if z == 5 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else if (z == 1 || z == 2) && (3..=18).contains(&x) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 0, z), mat);
+        }
+    }
+    // Deep basement back wall (z = -2) & side walls (x = 0, x = 21) for y = 1..=3.
+    for y in 1..=3 {
+        for x in 0..=21 {
+            let mat = if x == 0 || x == 21 || x == 7 || x == 14 {
+                MAT_CHROME_STEEL
+            } else if y == 3 && (2..=5).contains(&x) || y == 3 && (16..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, -2), mat);
+        }
+        for z in -1..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), mat);
+            designate(VoxelPos::new(21, y, z), mat);
+        }
+    }
+    // Glowing cyan server racks recessed into the deep back half (z = -1..=0).
+    for rack_x in [3, 6, 9, 12, 15, 18] {
+        for y in 1..=3 {
+            designate(VoxelPos::new(rack_x, y, -1), MAT_CHROME_STEEL);
+            let core_mat = if y == 2 {
+                MAT_NEON_CYAN
+            } else {
+                MAT_CHROME_STEEL
+            };
+            designate(VoxelPos::new(rack_x, y, 0), core_mat);
+        }
+    }
+    // Basement ceiling slab over the deeper rear vault extension (z = -2..=-1, y = 4).
+    for x in 0..=21 {
+        for z in -2..=-1 {
+            designate(VoxelPos::new(x, 4, z), MAT_NEON_CONCRETE);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Floor 1: Street-Level Ramen & Vending Lounge (y = 4..=8, 6 tiles deep z = 0..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=9).contains(&x) {
+                MAT_NEON_AMBER
+            } else if z == 4 && (11..=19).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if (x == 10 || x == 11) && (1..=3).contains(&z) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 4, z), mat);
+        }
+    }
+    // Exterior cantilevered street-side catwalk balconies (x = -2..=-1 and x = 22..=23) at y = 4.
+    for z in 1..=4 {
+        designate(VoxelPos::new(-1, 4, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(-2, 4, z), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(22, 4, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(23, 4, z), MAT_CHROME_STEEL);
+    }
+    // Floor 1 back wall (z = 0) & side walls (x = 0, x = 21) for y = 5..=8.
+    for y in 5..=8 {
+        for x in 0..=21 {
+            let mat = if x == 0 || x == 21 || x == 10 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (2..=9).contains(&x) {
+                MAT_NEON_AMBER
+            } else if y == 7 && (12..=19).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if y == 8 && (2..=19).contains(&x) && x % 4 == 0 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 0), mat);
+        }
+        for z in 1..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (z == 2 || z == 3) {
+                MAT_NEON_AMBER
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), mat);
+            let right_mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (z == 2 || z == 3) {
+                MAT_NEON_MAGENTA
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(21, y, z), right_mat);
+        }
+    }
+    // Simple blocky ramen bar counter (left side of Floor 1) + warm amber bar accent.
+    for x in 3..=8 {
+        designate(VoxelPos::new(x, 5, 2), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(x, 5, 1), MAT_NEON_AMBER);
+    }
+    // Sleek steel menu canopy above ramen bar with single warm amber accent.
+    for x in 3..=8 {
+        let mat = if x == 3 || x == 8 {
+            MAT_NEON_AMBER
+        } else {
+            MAT_CHROME_STEEL
+        };
+        designate(VoxelPos::new(x, 8, 2), mat);
+    }
+    // Right-side lounge crate/table near vending machine.
+    designate(VoxelPos::new(17, 5, 2), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(18, 5, 2), MAT_NEON_CONCRETE);
+    designate(VoxelPos::new(18, 6, 2), MAT_NEON_MAGENTA);
+
+    // -------------------------------------------------------------------------
+    // Floor 2: Mid-Tower Capsule Flats (y = 9..=13, 6 tiles deep z = 0..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=9).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if z == 4 && (12..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 9, z), mat);
+        }
+    }
+    // Exterior side balcony on Floor 2 right side (catches acid rain outside the flat).
+    for z in 1..=4 {
+        designate(VoxelPos::new(22, 9, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(23, 9, z), MAT_CHROME_STEEL);
+    }
+    designate(VoxelPos::new(23, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(23, 10, 4), MAT_CHROME_STEEL);
+
+    // Floor 2 back wall (z = 0) with TWO rear window openings looking onto the rainy skyline!
+    for y in 10..=13 {
+        for x in 0..=21 {
+            let in_left_window = (3..=8).contains(&x) && (11..=12).contains(&y);
+            let in_right_window = (13..=18).contains(&x) && (11..=12).contains(&y);
+            if in_left_window || in_right_window {
+                continue;
+            }
+            let mat = if x == 0 || x == 21 || x == 11 {
+                MAT_CHROME_STEEL
+            } else if y == 10 && (3..=8).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if y == 10 && (13..=18).contains(&x) {
+                MAT_NEON_CYAN
+            } else if y == 13 && ((3..=8).contains(&x) || (13..=18).contains(&x)) {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 0), mat);
+        }
+        // Side walls (x = 0, x = 21) and central apartment divider wall (x = 11).
+        for z in 1..=5 {
+            let cap = if z == 5 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), cap);
+            designate(VoxelPos::new(11, y, z), cap);
+            designate(VoxelPos::new(21, y, z), cap);
+        }
+    }
+    // Simple blocky apartment desk/shelf units in Left & Right flats.
+    designate(VoxelPos::new(9, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(9, 11, 1), MAT_NEON_CYAN);
+    designate(VoxelPos::new(13, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(13, 11, 1), MAT_NEON_AMBER);
+
+    // -------------------------------------------------------------------------
+    // Floor 3: Rooftop Terrace (y = 14..=17, 6 tiles deep z = 0..=5, EXPOSED)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else if (8..=13).contains(&x) && (1..=3).contains(&z) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 14, z), mat);
+        }
+    }
+    // Low rooftop parapet along back and sides (y = 15) + corner amber beacons.
+    for x in 0..=21 {
+        let mat = if x == 0 || x == 21 {
+            MAT_CHROME_STEEL
+        } else {
+            MAT_NEON_CONCRETE
+        };
+        designate(VoxelPos::new(x, 15, 0), mat);
+    }
+    for z in 1..=5 {
+        designate(VoxelPos::new(0, 15, z), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(21, 15, z), MAT_CHROME_STEEL);
+    }
+    designate(VoxelPos::new(0, 16, 0), MAT_NEON_AMBER);
+    designate(VoxelPos::new(21, 16, 0), MAT_NEON_AMBER);
+
+    // Glowing cyberpunk rooftop billboard frame at z = 0 (x = 11..=15, y = 16..=17),
+    // leaving open dark rainy skyline behind the exposed rooftop runner at x = 8.6.
+    designate(VoxelPos::new(11, 16, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(15, 16, 0), MAT_CHROME_STEEL);
+    for x in 12..=14 {
+        designate(VoxelPos::new(x, 16, 0), MAT_NEON_MAGENTA);
+        designate(VoxelPos::new(x, 17, 0), MAT_NEON_CYAN);
+    }
+    designate(VoxelPos::new(11, 17, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(15, 17, 0), MAT_CHROME_STEEL);
+
+    // -------------------------------------------------------------------------
+    // Real Front Facade Wall (z = 6, y = 0..=14) — auto-culled by front_cutaway_z = Some(5)!
+    // -------------------------------------------------------------------------
+    for y in 0..=14 {
+        for x in 0..=21 {
+            let mat = if y == 0 || y == 4 || y == 9 || y == 14 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 6), mat);
+        }
     }
 }
 
@@ -1010,6 +1639,7 @@ mod tests {
             camera: &full_scene.camera,
             lights: &full_scene.accent_lights,
             cutaway_y: 16,
+            front_cutaway_z: None,
             dynamic_mesh: Some(&full_dynamic),
             weather: full_scene.weather,
         });
@@ -1043,6 +1673,7 @@ mod tests {
             camera: &cut_scene.camera,
             lights: &cut_scene.accent_lights,
             cutaway_y: 4,
+            front_cutaway_z: None,
             dynamic_mesh: Some(&cut_dynamic),
             weather: cut_scene.weather,
         });
@@ -1125,6 +1756,7 @@ mod tests {
             camera: &scene.camera,
             lights: &scene.accent_lights,
             cutaway_y: 16,
+            front_cutaway_z: None,
             dynamic_mesh: Some(&dynamic),
             weather: scene.weather,
         });
@@ -1152,5 +1784,91 @@ mod tests {
         assert!(perf.active_entities() >= 210);
         assert_eq!(perf.slices.len(), 5);
         assert!(perf.hottest_slice().is_some());
+    }
+
+    #[test]
+    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_five_slices() {
+        let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
+        assert_eq!(scene.sim.active_slice_ids().len(), 5);
+        assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
+
+        // Verify the 8-tile-deep basement extends into negative Z (-2) while front facade exists at z=6.
+        let (min_b, max_b) = scene
+            .consumer
+            .chunks()
+            .voxel_bounds()
+            .expect("voxel bounds");
+        assert_eq!(
+            min_b.z, -2,
+            "basement vault must extend to z=-2 (8 tiles deep)"
+        );
+        assert_eq!(max_b.z, 6, "front facade must exist in world at z=6");
+        assert!(max_b.x >= 21, "tower must span >= 22 tiles wide");
+        assert!(max_b.y >= 17, "tower must span 4 stories plus rooftop sign");
+
+        // Verify gentle ~10 deg downward tilt on both SideMacro and SideRoom cameras.
+        for preset in [CameraPreset::SideMacro, CameraPreset::SideRoom] {
+            let cam = super::camera_for_tower_25d_preset(preset);
+            let dy = cam.position.y - cam.target.y;
+            let dz = cam.position.z - cam.target.z;
+            let tilt_deg = (dy / dz).atan().to_degrees();
+            assert!(
+                (8.0..=12.0).contains(&tilt_deg),
+                "{preset:?} camera downward tilt must be within 8..=12 deg, got {tilt_deg:.2} deg"
+            );
+        }
+
+        // Verify exposed rooftop runner & faulty-vending runner are Annoyed while sheltered tenants stay Happy.
+        assert_eq!(
+            scene
+                .consumer
+                .renderable(scene.runner_rooftop)
+                .unwrap()
+                .expression,
+            ExpressionId::Annoyed
+        );
+        assert_eq!(
+            scene
+                .consumer
+                .renderable(scene.runner_vending)
+                .unwrap()
+                .expression,
+            ExpressionId::Annoyed
+        );
+        assert!(
+            scene.consumer.recent_sparks().len() >= 2,
+            "both Floor 1 vending machine and Floor 3 outdoor electronic unit should spark"
+        );
+
+        let mut renderer = SoftwareRenderer::with_palette(320, 180, scene.palette.clone());
+        renderer.set_cutaway_y(scene.consumer.cutaway_y());
+        renderer.set_front_cutaway_z(scene.consumer.front_cutaway_z());
+        renderer.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
+        let dynamic = build_dynamic_voxel_mesh(
+            &scene.consumer,
+            &scene.prefabs,
+            &scene.palette,
+            scene.interpolation_alpha,
+            scene.consumer.cutaway_y(),
+            scene.weather,
+        );
+        assert!(dynamic.rain_streak_count > 20);
+
+        let stats = renderer.render_frame(&RenderFrameInput {
+            camera: &scene.camera,
+            lights: &scene.accent_lights,
+            cutaway_y: scene.consumer.cutaway_y(),
+            front_cutaway_z: scene.consumer.front_cutaway_z(),
+            dynamic_mesh: Some(&dynamic),
+            weather: scene.weather,
+        });
+        assert!(
+            stats.solid_voxels < scene.consumer.solid_voxel_count(),
+            "front_cutaway_z=Some(5) must cull the z=6 front facade voxels"
+        );
+        assert!(stats.triangles_rasterized > 400);
+
+        let png = renderer.framebuffer().unwrap().encode_png();
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
     }
 }

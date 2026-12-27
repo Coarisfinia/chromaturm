@@ -22,12 +22,16 @@ use self::entities::DynamicVoxelMesh;
 use self::math::{Mat4, Vec3f};
 use self::png::RgbaFramebuffer;
 
-/// Named camera framing presets selectable via `--camera <tactical|closeup>`.
+/// Named camera framing presets selectable via `--camera <tactical|closeup|side-macro|side-room>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CameraPreset {
     #[default]
     Tactical,
     Closeup,
+    /// Primary 2.5D side-view dollhouse camera (macro tower overview with ~10 deg downward tilt).
+    SideMacro,
+    /// Smoothly zoomed-in 2.5D side-view single-room domesticity framing (~10 deg downward tilt).
+    SideRoom,
 }
 
 impl CameraPreset {
@@ -35,8 +39,10 @@ impl CameraPreset {
         match raw.to_ascii_lowercase().as_str() {
             "tactical" => Ok(Self::Tactical),
             "closeup" | "close-up" | "optical" => Ok(Self::Closeup),
+            "side-macro" | "sidemacro" | "side" | "tower" => Ok(Self::SideMacro),
+            "side-room" | "sideroom" | "room" => Ok(Self::SideRoom),
             other => Err(format!(
-                "invalid --camera '{other}': expected 'tactical' or 'closeup'"
+                "invalid --camera '{other}': expected 'tactical', 'closeup', 'side-macro', or 'side-room'"
             )),
         }
     }
@@ -45,6 +51,8 @@ impl CameraPreset {
         match self {
             Self::Tactical => "tactical",
             Self::Closeup => "closeup",
+            Self::SideMacro => "side-macro",
+            Self::SideRoom => "side-room",
         }
     }
 }
@@ -99,6 +107,10 @@ pub struct RenderFrameInput<'a> {
     pub camera: &'a Camera,
     pub lights: &'a [PointLight],
     pub cutaway_y: i32,
+    /// Optional 2.5D side-view front-wall auto-culling plane: when `Some(max_z)`, any voxel
+    /// with `z > max_z` (camera-facing `+Z` facade) is culled/hidden while depth toward `-Z`
+    /// remains completely unbounded.
+    pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
 }
@@ -131,6 +143,7 @@ pub trait RendererBackend: fmt::Debug {
     fn viewport(&self) -> (u32, u32);
     fn resize(&mut self, width: u32, height: u32);
     fn set_cutaway_y(&mut self, cutaway_y: i32);
+    fn set_front_cutaway_z(&mut self, front_cutaway_z: Option<i32>);
     fn set_material_palette(&mut self, palette: MaterialPalette);
     fn sync_dirty_chunks(&mut self, chunks: &ChunkSnapshotCache, dirty_chunks: &[ChunkCoord]);
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats;
