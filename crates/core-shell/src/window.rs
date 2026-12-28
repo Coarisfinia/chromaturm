@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use chromaturm_core::ChunkCoord;
 use lib_render_desc::{MaterialPalette, WeatherVisualState};
+use lib_ui_contract::UiTree;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -83,6 +84,7 @@ pub struct WindowSceneData<'a> {
     pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
+    pub ui_tree: Option<&'a UiTree>,
 }
 
 /// Summary returned after [`run_windowed_wgpu`] exits cleanly.
@@ -127,6 +129,7 @@ struct ActiveWindowState {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     backend: WgpuBackend,
+    egui_state: egui_winit::State,
 }
 
 struct WindowedApp<'a> {
@@ -231,12 +234,22 @@ impl<'a> WindowedApp<'a> {
         backend.sync_dirty_chunks(self.scene.chunks, self.scene.dirty_chunks);
         self.adapter_summary = backend.adapter_summary();
 
+        let egui_state = egui_winit::State::new(
+            backend.egui_context().clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+
         window.request_redraw();
         self.state = Some(ActiveWindowState {
             window,
             surface,
             surface_config,
             backend,
+            egui_state,
         });
         Ok(())
     }
@@ -253,6 +266,7 @@ impl<'a> WindowedApp<'a> {
             front_cutaway_z: self.scene.front_cutaway_z,
             dynamic_mesh: self.scene.dynamic_mesh,
             weather: self.scene.weather,
+            ui_tree: self.scene.ui_tree,
         };
 
         let output = match state.surface.get_current_texture() {
@@ -297,10 +311,13 @@ impl<'a> WindowedApp<'a> {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.last_stats =
-            state
-                .backend
-                .render_to_surface(&frame_input, &view, state.surface_config.format);
+        let raw_input = state.egui_state.take_egui_input(&state.window);
+        self.last_stats = state.backend.render_to_surface_with_egui_input(
+            &frame_input,
+            &view,
+            state.surface_config.format,
+            Some(raw_input),
+        );
         output.present();
         self.frames_rendered += 1;
 
@@ -345,6 +362,9 @@ impl ApplicationHandler for WindowedApp<'_> {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(state) = self.state.as_mut() {
+            let _ = state.egui_state.on_window_event(&state.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => {
                 event_loop.exit();

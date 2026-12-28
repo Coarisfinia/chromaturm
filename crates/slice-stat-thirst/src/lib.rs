@@ -50,6 +50,13 @@ pub fn thirst_stat_definition() -> StatDefinition {
         None,
     )
     .with_tags(["need"])
+    .with_description(
+        "Hydration reserve draining steadily each tick (-0.6/tick) in the dry megablock air.",
+    )
+    .with_influences([
+        "Crossing Low (<= 30) or Critical (<= 10) inflicts -10 / -20 Mood",
+        "Synth-Water and other dispensed drinks refill +45 Thirst",
+    ])
 }
 
 /// Returns an explicit [`UnregisterStatCmd`] for [`THIRST`].

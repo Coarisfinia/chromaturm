@@ -64,7 +64,14 @@ impl BaselineStatsEntry {
                 Some(BASELINE_CRITICAL_THRESHOLD),
                 None,
             )
-            .with_tags(["baseline"]),
+            .with_tags(["baseline"])
+            .with_description(
+                "Cognitive, neural, and social-net throughput governing hacking, tech diagnostics, and complex enclave jobs.",
+            )
+            .with_influences([
+                "Heavy implants like Dermal Nanomesh draw -3 Bandwidth in exchange for Stability",
+                "Base cap 30; neural overclock decks can push the ceiling into 30+ territory",
+            ]),
         );
         out.push_contract_command(
             &RegisterStatCmd::for_key(
@@ -81,7 +88,14 @@ impl BaselineStatsEntry {
                 Some(BASELINE_CRITICAL_THRESHOLD),
                 None,
             )
-            .with_tags(["baseline"]),
+            .with_tags(["baseline"])
+            .with_description(
+                "Physical pace, reflex latency, and work-cadence speed across tower corridors and fabrication rigs.",
+            )
+            .with_influences([
+                "Canned Synth-Coffee spikes +4 Tempo at the cost of -3 Stability",
+                "Base cap 30; synaptic overclock modifiers can break past 30+",
+            ]),
         );
         out.push_contract_command(
             &RegisterStatCmd::for_key(
@@ -98,7 +112,14 @@ impl BaselineStatsEntry {
                 Some(BASELINE_CRITICAL_THRESHOLD),
                 None,
             )
-            .with_tags(["baseline"]),
+            .with_tags(["baseline"])
+            .with_description(
+                "Mental and somatic resilience against acid-rain stress, stimulant crashes, and cyberpsychosis.",
+            )
+            .with_influences([
+                "Dermal Nanomesh reinforces +5 Stability (-3 Bandwidth tradeoff)",
+                "Canned Synth-Coffee jitters drain -3 Stability while boosting Tempo",
+            ]),
         );
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "lib-ui-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure data-driven declarative UI contract (UiDock, UiPanel, UiNode, UiPopover, UiTree) shared across vertical slices and core-shell"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

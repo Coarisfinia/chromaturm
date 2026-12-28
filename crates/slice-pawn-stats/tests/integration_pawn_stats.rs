@@ -349,6 +349,8 @@ fn stat_id_hash_collision_with_different_canonical_name_is_rejected() {
         high_threshold: None,
         owner_slice: "slice-owner-a".into(),
         tags: vec![],
+        description: String::new(),
+        influences: Vec::new(),
     };
     sim.dispatch_contract_command(&RegisterStatCmd(colliding));
     sim.sim_tick();
@@ -865,4 +867,118 @@ fn cross_slice_modifier_and_stat_ownership_cannot_be_hijacked() {
         .unwrap();
     assert_eq!(snap_a_only.effective(ARMOR), Some(30.0));
     assert_eq!(snap_a_only.get(ARMOR).unwrap().active_modifier_count, 1);
+}
+
+#[test]
+fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() {
+    use lib_ui_contract::{UiDock, UiNode, UiTone};
+    use slice_pawn_stats::ui::{help_topic_for_stat, project_pawn_stats_panel};
+    use slice_pawn_stats::{StatInstance, StatModifier};
+    use std::collections::BTreeMap;
+
+    let pawn = EntityId::new(9, 1);
+    let mut defs = BTreeMap::new();
+    let tempo_def =
+        StatDefinition::for_key(TEMPO, "Tempo", 0.0, 30.0, 15.0, 0.0, "slice-stat-baseline")
+            .with_tags(["baseline"])
+            .with_description("Physical pace and reflex cadence.")
+            .with_influences(["Canned Synth-Coffee: +4 Tempo / -3 Stability"]);
+    let stab_def = StatDefinition::for_key(
+        STABILITY,
+        "Stability",
+        0.0,
+        30.0,
+        15.0,
+        0.0,
+        "slice-stat-baseline",
+    )
+    .with_tags(["baseline"])
+    .with_description("Mental & somatic resilience.")
+    .with_influences(["Dermal Nanomesh: +5 Stability / -3 Bandwidth"]);
+    defs.insert(TEMPO.id(), tempo_def.clone());
+    defs.insert(STABILITY.id(), stab_def.clone());
+
+    let mut tempo_mods = BTreeMap::new();
+    tempo_mods.insert(
+        ("slice-coffee".into(), "caffeine_tempo_jolt".into()),
+        StatModifier {
+            modifier_id: "caffeine_tempo_jolt".into(),
+            flat_delta: 4.0,
+            max_delta: 0.0,
+            remaining_ticks: Some(15),
+            owner_slice: "slice-coffee".into(),
+        },
+    );
+    tempo_mods.insert(
+        ("slice-stat-baseline".into(), "synaptic_overclock".into()),
+        StatModifier {
+            modifier_id: "synaptic_overclock".into(),
+            flat_delta: 13.0,
+            max_delta: 6.0,
+            remaining_ticks: None,
+            owner_slice: "slice-stat-baseline".into(),
+        },
+    );
+
+    let mut table = BTreeMap::new();
+    table.insert(
+        TEMPO.id(),
+        StatInstance {
+            base_value: 15.0,
+            modifiers: tempo_mods,
+            last_effective: 32.0,
+        },
+    );
+    table.insert(
+        STABILITY.id(),
+        StatInstance {
+            base_value: 15.0,
+            modifiers: BTreeMap::new(),
+            last_effective: 15.0,
+        },
+    );
+
+    let cmd = project_pawn_stats_panel(pawn, &defs, &table);
+    assert_eq!(cmd.panel.panel_id, "pawn-stats");
+    assert_eq!(cmd.panel.owner_slice, "slice-pawn-stats");
+    assert_eq!(cmd.panel.dock, UiDock::Right);
+
+    let tempo_row = cmd.panel.nodes.iter().find_map(|n| match n {
+        UiNode::StatRow {
+            label,
+            value,
+            base_max,
+            effective_max,
+            help_topic_id,
+            accent_tag,
+            ..
+        } if label == "Tempo" => Some((
+            *value,
+            *base_max,
+            *effective_max,
+            help_topic_id.clone(),
+            *accent_tag,
+        )),
+        _ => None,
+    });
+    let (val, base_max, eff_max, topic, tone) = tempo_row.expect("Tempo StatRow present");
+    assert_eq!(val, 32.0);
+    assert_eq!(base_max, 30.0);
+    assert_eq!(eff_max, 36.0);
+    assert_eq!(topic, Some(help_topic_for_stat(&tempo_def)));
+    assert_eq!(tone, UiTone::Magenta);
+
+    let tempo_popover = cmd
+        .popovers
+        .iter()
+        .find(|p| p.topic_id == help_topic_for_stat(&tempo_def))
+        .expect("live Tempo popover generated");
+    assert_eq!(tempo_popover.title, "Tempo");
+    assert_eq!(tempo_popover.summary, "Physical pace and reflex cadence.");
+    assert!(tempo_popover.ceiling_line.contains("30+"));
+    assert_eq!(tempo_popover.modifiers.len(), 2);
+    assert_eq!(
+        tempo_popover.influences,
+        vec!["Canned Synth-Coffee: +4 Tempo / -3 Stability"]
+    );
 }

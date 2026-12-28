@@ -15,8 +15,9 @@
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{
-    ContractTopic, CoreEvent, EntityId, EventTopic, RawTypedStore, Slice, SliceError, Snapshot,
-    TAG_ACTOR_PAWN, TickOutput, TypedStore, WorldQuery, decode_contract_commands,
+    ContractTopic, CoreEvent, EntityId, EventTopic, RawTypedStore, Slice, SliceContractCommand,
+    SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput, TypedStore, WorldQuery,
+    decode_contract_commands, decode_contract_events, fnv1a_64,
 };
 use lib_stat_contract::{
     ApplyStatModifierCmd, ByteReader, ModifyStatCmd, RegisterStatCmd, RemoveStatModifierCmd,
@@ -24,8 +25,11 @@ use lib_stat_contract::{
     StatTableSnapshot, StatTag, StatThresholdCrossedEvent, StatThresholdKind, UnregisterStatCmd,
     entity_stat_snapshot_key,
 };
+use lib_ui_contract::{UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
-const SNAPSHOT_VERSION: u32 = 3;
+pub mod ui;
+
+const SNAPSHOT_VERSION: u32 = 4;
 const MAX_SNAPSHOT_DEFS: usize = 4096;
 const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
 const MAX_SNAPSHOT_MODIFIERS: usize = 256;
@@ -83,6 +87,9 @@ pub struct PawnStatsSlice {
     definitions: BTreeMap<StatId, StatDefinition>,
     entities: BTreeMap<EntityId, BTreeMap<StatId, StatInstance>>,
     rejected_collisions: u64,
+    /// 8-byte hash of the last emitted `RegisterUiPanelCmd` payload (prevents redundant
+    /// bus traffic without caching any duplicate stat state in the UI layer).
+    last_emitted_ui_hash: Option<u64>,
 }
 
 impl PawnStatsSlice {
@@ -251,6 +258,41 @@ impl PawnStatsSlice {
             let _ = store.set(entity_stat_snapshot_key(entity), &snapshot);
         }
     }
+
+    fn sync_vertical_ui(
+        &mut self,
+        selected_override: Option<EntityId>,
+        store: &dyn RawTypedStore,
+        out: &mut TickOutput,
+    ) {
+        let focused = selected_override
+            .or_else(|| {
+                store
+                    .get(UI_FOCUS_KEY)
+                    .ok()
+                    .flatten()
+                    .and_then(|focus| focus.selected_pawn)
+            })
+            .filter(|id| self.entities.contains_key(id))
+            .or_else(|| self.entities.keys().next().copied());
+
+        let Some(pawn) = focused else {
+            return;
+        };
+        let Some(table) = self.entities.get(&pawn) else {
+            return;
+        };
+        if self.definitions.is_empty() {
+            return;
+        }
+
+        let cmd = ui::project_pawn_stats_panel(pawn, &self.definitions, table);
+        let payload_hash = fnv1a_64(&cmd.encode_contract());
+        if self.last_emitted_ui_hash != Some(payload_hash) {
+            out.push_contract_command(&cmd);
+            self.last_emitted_ui_hash = Some(payload_hash);
+        }
+    }
 }
 
 impl Slice for PawnStatsSlice {
@@ -264,6 +306,11 @@ impl Slice for PawnStatsSlice {
             EventTopic::EntityLifecycle,
             EventTopic::SliceLifecycle,
         ]
+    }
+
+    fn contract_subscriptions(&self) -> &[ContractTopic] {
+        const SUBS: &[ContractTopic] = &[ContractTopic::of::<UiTreeUpdatedEvent>()];
+        SUBS
     }
 
     fn published_contracts(&self) -> &[ContractTopic] {
@@ -295,6 +342,7 @@ impl Slice for PawnStatsSlice {
     ) -> TickOutput {
         let mut out = TickOutput::new();
         let mut saw_tick_started = false;
+        let mut stats_mutated = false;
 
         for event in events {
             match event {
@@ -304,13 +352,21 @@ impl Slice for PawnStatsSlice {
                 CoreEvent::EntitySpawned(spawned) => {
                     if query.entity_has_tag(spawned.entity, TAG_ACTOR_PAWN) {
                         self.ensure_entity_initialized(spawned.entity);
+                        stats_mutated = true;
                     }
                 }
                 CoreEvent::EntityDespawned(id) if self.entities.remove(id).is_some() => {
                     let _ = store.remove(entity_stat_snapshot_key(*id));
+                    stats_mutated = true;
+                }
+                CoreEvent::SliceMounted(mounted_id)
+                    if mounted_id == "slice-ui-base" || mounted_id == "slice-pawn-stats" =>
+                {
+                    self.last_emitted_ui_hash = None;
                 }
                 CoreEvent::SliceUnmounted(unmounted_id) => {
                     self.handle_slice_unmounted(unmounted_id, &mut out);
+                    stats_mutated = true;
                 }
                 _ => {}
             }
@@ -398,6 +454,7 @@ impl Slice for PawnStatsSlice {
                     .entry(stat_id)
                     .or_insert_with(|| StatInstance::new(&def));
             }
+            stats_mutated = true;
         }
 
         // 4. Process UnregisterStatCmd.
@@ -411,6 +468,7 @@ impl Slice for PawnStatsSlice {
                 .is_some_and(|def| def.owner_slice == cmd.owner_slice)
             {
                 self.remove_stat_definition(cmd.stat_id);
+                stats_mutated = true;
             }
         }
 
@@ -439,6 +497,7 @@ impl Slice for PawnStatsSlice {
                 let new_val = inst.effective_value(def);
                 inst.last_effective = new_val;
                 Self::emit_change_and_thresholds(&mut out, cmd.entity, def, old_val, new_val);
+                stats_mutated = true;
             }
         }
 
@@ -467,6 +526,7 @@ impl Slice for PawnStatsSlice {
                 let new_val = inst.effective_value(def);
                 inst.last_effective = new_val;
                 Self::emit_change_and_thresholds(&mut out, cmd.entity, def, old_val, new_val);
+                stats_mutated = true;
             }
         }
 
@@ -515,6 +575,7 @@ impl Slice for PawnStatsSlice {
                 let new_val = inst.effective_value(def);
                 inst.last_effective = new_val;
                 Self::emit_change_and_thresholds(&mut out, cmd.entity, def, old_val, new_val);
+                stats_mutated = true;
             }
         }
 
@@ -537,11 +598,23 @@ impl Slice for PawnStatsSlice {
                 let new_val = inst.effective_value(def);
                 inst.last_effective = new_val;
                 Self::emit_change_and_thresholds(&mut out, cmd.entity, def, old_val, new_val);
+                stats_mutated = true;
             }
         }
 
-        // 9. Publish read-only Tier 3 snapshots for all tracked entities.
-        self.publish_snapshots(store);
+        // 9. Publish read-only Tier 3 snapshots only when tick started or stats mutated
+        // (avoids re-encoding 200+ pawn snapshots on pure UI-focus Phase-2 wakeups).
+        if saw_tick_started || stats_mutated {
+            self.publish_snapshots(store);
+        }
+
+        // 10. Stateless vertical UI projection for the focused pawn (re-emits only on change).
+        let focus_from_event = decode_contract_events::<UiTreeUpdatedEvent>(events)
+            .into_iter()
+            .flatten()
+            .last()
+            .and_then(|evt| evt.selected_pawn);
+        self.sync_vertical_ui(focus_from_event, store, &mut out);
 
         out
     }
@@ -702,6 +775,7 @@ impl Slice for PawnStatsSlice {
 
         self.definitions = definitions;
         self.entities = entities;
+        self.last_emitted_ui_hash = None;
         Ok(())
     }
 }

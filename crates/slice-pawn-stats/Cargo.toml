@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-stat-contract.workspace = true
+lib-ui-contract.workspace = true
 
 [dev-dependencies]
 chromaturm-core.workspace = true

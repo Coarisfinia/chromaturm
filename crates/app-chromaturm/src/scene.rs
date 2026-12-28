@@ -14,18 +14,22 @@ use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
 use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry, WeatherVisualState};
+use lib_stat_contract::tags::{HEALTH, TEMPO};
+use lib_stat_contract::{ApplyStatModifierCmd, SetStatCmd};
+use lib_ui_contract::{OpenDocsPopoverCmd, SelectPawnCmd, UI_TREE_KEY, UiTree};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
-use slice_coffee::build_coffee_slice;
+use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
-use slice_nanomesh::build_nanomesh_slice;
+use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice};
 use slice_needs::NeedsSlice;
 use slice_pawn_stats::PawnStatsSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
+use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::{
     DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
     MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
@@ -51,6 +55,7 @@ pub struct RooftopDemoScene {
     pub camera_preset: CameraPreset,
     pub interpolation_alpha: f32,
     pub accent_lights: Vec<PointLight>,
+    pub ui_tree: Option<UiTree>,
 }
 
 /// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
@@ -402,6 +407,7 @@ pub fn build_stress_200_enclave_scene(
         camera_preset,
         interpolation_alpha: 0.5,
         accent_lights,
+        ui_tree: None,
     }
 }
 
@@ -772,6 +778,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-nanomesh");
     sim.mount_slice(Box::new(build_coffee_slice()))
         .expect("mount slice-coffee");
+    sim.mount_slice(Box::new(UiBaseSlice::new()))
+        .expect("mount slice-ui-base");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -897,14 +905,52 @@ pub fn build_tower_25d_scene(
         target: Vec3::new(14.0, 10.0, 3.1),
     });
 
-    // Ticks 1..=6: complete tower build, enter AcidDownpour (tick 4+), and settle movement.
-    for _ in 1..=6 {
+    // Ticks 1..=4: complete tower build, enter AcidDownpour (tick 4+), and settle movement.
+    for _ in 1..=4 {
         let delta = sim.sim_tick();
         consumer.consume(delta);
     }
 
-    // Tick 7: trigger Floor 1 synth-noodle vending malfunction via Event Bus (DispenseItem ->
-    // FaultyVending -> Needs -> Annoyed expression + SparkEffectEvent) alongside live AcidDownpour!
+    // Tick 5: activate Dermal Nanomesh (+5 Stability / -3 Bandwidth + health regen),
+    // Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated), and a 30+
+    // Synaptic Overclock ceiling-raiser on `runner_ramen`, then focus that runner and open
+    // the live Tempo `(?)` docs popover.
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 1.0));
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, HEALTH, 82.0));
+    sim.dispatch_contract_command(
+        &ApplyStatModifierCmd::new(
+            runner_ramen,
+            TEMPO,
+            "synaptic_overclock",
+            13.0,
+            None,
+            "slice-stat-baseline",
+        )
+        .with_max_delta(6.0),
+    );
+    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
+        dispenser: vender,
+        recipient: runner_ramen,
+        item_element_id: ELEMENT_CANNED_COFFEE.into(),
+    }));
+    sim.dispatch_contract_command(&SelectPawnCmd {
+        pawn: Some(runner_ramen),
+    });
+    sim.dispatch_contract_command(&OpenDocsPopoverCmd::new(format!(
+        "stat:{}",
+        TEMPO.canonical_name()
+    )));
+    let d5 = sim.sim_tick();
+    consumer.consume(d5);
+
+    // Tick 6: `slice-nanomesh` observes `NANOMESH_ACTIVE == 1.0` and applies +5 Stability /
+    // -3 Bandwidth + Health regen; `slice-pawn-stats` projects updated UI panel + popovers.
+    let d6 = sim.sim_tick();
+    consumer.consume(d6);
+
+    // Tick 7 (final tick): trigger Floor 1 synth-noodle vending malfunction via Event Bus
+    // (DispenseItem -> FaultyVending -> Needs -> Annoyed expression + SparkEffectEvent)
+    // alongside live AcidDownpour sparks on Floor 3 and live `UiTree` in `UI_TREE_KEY`!
     sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
         dispenser: vender,
         recipient: runner_vending,
@@ -912,6 +958,8 @@ pub fn build_tower_25d_scene(
     }));
     let d7 = sim.sim_tick();
     consumer.consume(d7);
+
+    let ui_tree = sim.store().get(UI_TREE_KEY).ok().flatten();
 
     let dirty_chunks_remeshed = consumer.drain_remesh_queue();
     let camera = camera_for_tower_25d_preset(camera_preset);
@@ -1001,6 +1049,7 @@ pub fn build_tower_25d_scene(
         camera_preset,
         interpolation_alpha: 0.5,
         accent_lights,
+        ui_tree,
     }
 }
 
@@ -1451,6 +1500,7 @@ pub fn build_rooftop_demo_scene(
         camera_preset,
         interpolation_alpha: 0.5,
         accent_lights,
+        ui_tree: None,
     }
 }
 
@@ -1660,6 +1710,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: Some(&full_dynamic),
             weather: full_scene.weather,
+            ui_tree: None,
         });
         assert_eq!(
             full_stats.solid_voxels,
@@ -1694,6 +1745,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: Some(&cut_dynamic),
             weather: cut_scene.weather,
+            ui_tree: None,
         });
         assert!(cut_stats.solid_voxels < full_stats.solid_voxels);
         assert_eq!(cut_stats.dynamic_entities, 3);
@@ -1777,6 +1829,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: Some(&dynamic),
             weather: scene.weather,
+            ui_tree: None,
         });
         assert_eq!(stats.spark_bursts, 1);
         assert_eq!(stats.rain_streaks, dynamic.rain_streak_count);
@@ -1805,10 +1858,24 @@ mod tests {
     }
 
     #[test]
-    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_eleven_slices() {
+    fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twelve_slices() {
         let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-        assert_eq!(scene.sim.active_slice_ids().len(), 11);
+        assert_eq!(scene.sim.active_slice_ids().len(), 12);
         assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
+
+        let ui_tree = scene
+            .ui_tree
+            .as_ref()
+            .expect("slice-ui-base must publish UiTree");
+        assert_eq!(ui_tree.panels.len(), 1);
+        assert_eq!(ui_tree.panels[0].panel_id, "pawn-stats");
+        assert_eq!(ui_tree.panels[0].owner_slice, "slice-pawn-stats");
+        let popover = ui_tree
+            .active_popover
+            .as_ref()
+            .expect("Tempo (?) live docs popover must be open");
+        assert_eq!(popover.title, "Tempo");
+        assert!(popover.ceiling_line.contains("30+"));
 
         // Verify the 8-tile-deep basement extends into negative Z (-2) while front facade exists at z=6.
         let (min_b, max_b) = scene
@@ -1879,6 +1946,7 @@ mod tests {
             front_cutaway_z: scene.consumer.front_cutaway_z(),
             dynamic_mesh: Some(&dynamic),
             weather: scene.weather,
+            ui_tree: scene.ui_tree.as_ref(),
         });
         assert!(
             stats.solid_voxels < scene.consumer.solid_voxel_count(),

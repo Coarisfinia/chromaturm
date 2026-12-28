@@ -23,8 +23,14 @@ pub const PAWN_STATS_NAMESPACE: &str = "slice_pawn_stats";
 /// Maximum UTF-8 byte length permitted for canonical names, labels, modifier IDs, slice IDs, and tags.
 pub const MAX_IDENTIFIER_LEN: usize = 1024;
 
+/// Maximum UTF-8 byte length permitted for player-facing stat descriptions and influence lines.
+pub const MAX_DOC_TEXT_LEN: usize = 2048;
+
 /// Maximum number of free-form tags permitted on a single [`StatDefinition`].
 pub const MAX_STAT_TAGS: usize = 64;
+
+/// Maximum number of cross-stat influence notes permitted on a single [`StatDefinition`].
+pub const MAX_STAT_INFLUENCES: usize = 32;
 
 /// Maximum number of stat entries permitted in a single [`StatTableSnapshot`].
 pub const MAX_SNAPSHOT_ENTRIES: usize = 4096;
@@ -251,6 +257,10 @@ pub struct StatDefinition {
     pub owner_slice: String,
     /// Optional free-form tags (e.g. for UI grouping or filtering); `slice-pawn-stats` assigns no semantics to them.
     pub tags: Vec<String>,
+    /// Transparent player-facing description surfaced in live `(?)` docs popovers.
+    pub description: String,
+    /// Transparent cross-stat and slice influence notes surfaced in live `(?)` docs popovers.
+    pub influences: Vec<String>,
 }
 
 impl StatDefinition {
@@ -277,6 +287,8 @@ impl StatDefinition {
             high_threshold: None,
             owner_slice: owner_slice.into(),
             tags: Vec::new(),
+            description: String::new(),
+            influences: Vec::new(),
         }
     }
 
@@ -300,6 +312,22 @@ impl StatDefinition {
         T: Into<String>,
     {
         self.tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets the transparent player-facing description surfaced in live `(?)` docs popovers.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Sets transparent cross-stat influence notes surfaced in live `(?)` docs popovers.
+    pub fn with_influences<I, T>(mut self, influences: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.influences = influences.into_iter().map(Into::into).collect();
         self
     }
 
@@ -337,6 +365,25 @@ impl StatDefinition {
         {
             return Err(CodecError::InvalidValue(
                 "StatDefinition tags must be non-empty and within length bounds",
+            ));
+        }
+        if self.description.len() > MAX_DOC_TEXT_LEN {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition description exceeds length bounds",
+            ));
+        }
+        if self.influences.len() > MAX_STAT_INFLUENCES {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition influences count exceeds maximum",
+            ));
+        }
+        if self
+            .influences
+            .iter()
+            .any(|line| line.is_empty() || line.len() > MAX_DOC_TEXT_LEN)
+        {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition influences must be non-empty and within length bounds",
             ));
         }
         if !self.min_value.is_finite()
@@ -397,6 +444,12 @@ impl StatDefinition {
         for tag in &self.tags {
             write_str(out, tag);
         }
+        write_str(out, &self.description);
+        let inf_count = u32::try_from(self.influences.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&inf_count.to_le_bytes());
+        for line in &self.influences {
+            write_str(out, line);
+        }
     }
 
     /// Decodes a `StatDefinition` from a [`ByteReader`].
@@ -422,6 +475,23 @@ impl StatDefinition {
         for _ in 0..tag_count {
             tags.push(reader.read_non_empty_str()?);
         }
+        let description = reader.read_doc_str()?;
+        let inf_count = reader.read_u32()? as usize;
+        if inf_count > MAX_STAT_INFLUENCES {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition influences count exceeds maximum",
+            ));
+        }
+        let mut influences = Vec::with_capacity(inf_count);
+        for _ in 0..inf_count {
+            let line = reader.read_doc_str()?;
+            if line.is_empty() {
+                return Err(CodecError::InvalidValue(
+                    "StatDefinition influence line must not be empty",
+                ));
+            }
+            influences.push(line);
+        }
         let def = Self {
             stat_id,
             canonical_name,
@@ -435,6 +505,8 @@ impl StatDefinition {
             high_threshold,
             owner_slice,
             tags,
+            description,
+            influences,
         };
         def.validate()?;
         Ok(def)
@@ -491,12 +563,28 @@ impl RegisterStatCmd {
         self.0 = self.0.with_tags(tags);
         self
     }
+
+    /// Sets the transparent player-facing description surfaced in live `(?)` docs popovers.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.0 = self.0.with_description(description);
+        self
+    }
+
+    /// Sets transparent cross-stat influence notes surfaced in live `(?)` docs popovers.
+    pub fn with_influences<I, T>(mut self, influences: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.0 = self.0.with_influences(influences);
+        self
+    }
 }
 
 impl SliceContractCommand for RegisterStatCmd {
     const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/register-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/register-stat@0.2.0|RegisterStatCmd(StatDefinition:v3:stat_id_u64)",
+        "chromaturm:pawn-stats/register-stat@0.2.0|RegisterStatCmd(StatDefinition:v4:stat_id_u64+docs)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
@@ -1119,6 +1207,19 @@ impl<'a> ByteReader<'a> {
             .map_err(|_| CodecError::InvalidUtf8)
     }
 
+    pub fn read_doc_str(&mut self) -> Result<String, CodecError> {
+        let len = self.read_u32()? as usize;
+        if len > MAX_DOC_TEXT_LEN {
+            return Err(CodecError::InvalidValue(
+                "doc string exceeds maximum length",
+            ));
+        }
+        let raw = self.read_slice(len)?;
+        std::str::from_utf8(raw)
+            .map(ToOwned::to_owned)
+            .map_err(|_| CodecError::InvalidUtf8)
+    }
+
     pub fn read_non_empty_str(&mut self) -> Result<String, CodecError> {
         let s = self.read_str()?;
         if s.is_empty() {
@@ -1154,6 +1255,8 @@ mod tests {
         )
         .with_thresholds(None, None, Some(18.0))
         .with_tags(["ui:primary", "combat"])
+        .with_description("Synthetic metric measuring neural signal clarity.")
+        .with_influences(["Boosted by cyberdecks", "Drained by signal jammers"])
     }
 
     #[test]

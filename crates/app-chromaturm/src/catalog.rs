@@ -29,13 +29,14 @@ use slice_pawn_stats::PawnStatsSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
+use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::{
     BUILT_VOXEL_COUNT_KEY, DesignateBuild, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
     MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
-/// Ordered canonical IDs of the eleven uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 11] = [
+/// Ordered canonical IDs of the twelve uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 12] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -47,6 +48,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 11] = [
     "slice-stat-thirst",
     "slice-nanomesh",
     "slice-coffee",
+    "slice-ui-base",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -302,6 +304,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-coffee" => Some(Box::new(move || {
                 Box::new(build_coffee_slice()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-ui-base" => Some(Box::new(move || {
+                Box::new(UiBaseSlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

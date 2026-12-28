@@ -249,6 +249,7 @@ fn main() {
                 front_cutaway_z: scene.consumer.front_cutaway_z(),
                 dynamic_mesh: Some(&dynamic_mesh),
                 weather: scene.weather,
+                ui_tree: scene.ui_tree.as_ref(),
             },
         ) {
             Ok(report) => report,
@@ -315,6 +316,7 @@ fn main() {
             front_cutaway_z: scene.consumer.front_cutaway_z(),
             dynamic_mesh: Some(&dynamic_mesh),
             weather: scene.weather,
+            ui_tree: scene.ui_tree.as_ref(),
         });
     }
 
@@ -451,6 +453,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-stat-thirst/manifest.toml",
         "crates/slice-nanomesh/manifest.toml",
         "crates/slice-coffee/manifest.toml",
+        "crates/slice-ui-base/manifest.toml",
     ];
 
     for rel in manifest_paths {

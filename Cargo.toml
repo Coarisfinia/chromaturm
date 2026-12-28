@@ -5,6 +5,7 @@ members = [
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
     "crates/lib-stat-contract",
+    "crates/lib-ui-contract",
     "crates/core-sim",
     "crates/core-shell",
     "crates/app-chromaturm",
@@ -20,6 +21,7 @@ members = [
     "crates/slice-stat-thirst",
     "crates/slice-nanomesh",
     "crates/slice-coffee",
+    "crates/slice-ui-base",
 ]
 
 [workspace.package]
@@ -32,6 +34,7 @@ lib-crypto = { path = "crates/lib-crypto" }
 lib-render-desc = { path = "crates/lib-render-desc" }
 chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
 lib-stat-contract = { path = "crates/lib-stat-contract" }
+lib-ui-contract = { path = "crates/lib-ui-contract" }
 chromaturm-core = { path = "crates/core-sim" }
 chromaturm-shell = { path = "crates/core-shell" }
 slice-voxel-build = { path = "crates/slice-voxel-build" }
@@ -45,6 +48,7 @@ slice-stat-mood = { path = "crates/slice-stat-mood" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst" }
 slice-nanomesh = { path = "crates/slice-nanomesh" }
 slice-coffee = { path = "crates/slice-coffee" }
+slice-ui-base = { path = "crates/slice-ui-base" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }
@@ -56,10 +60,10 @@ bytemuck = { version = "1.22", features = ["derive"] }
 pollster = "0.4"
 wgpu = "24"
 winit = "0.30"
-# Step 2 UI overlay (next milestone):
-# egui = "0.31"
-# egui-wgpu = "0.31"
-# egui-winit = "0.31"
+# Step 2 UI overlay (used strictly by core-shell):
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = "0.31"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

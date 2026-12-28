@@ -962,6 +962,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
+            ui_tree: None,
         });
 
         assert_eq!(stats.active_chunks, 1);

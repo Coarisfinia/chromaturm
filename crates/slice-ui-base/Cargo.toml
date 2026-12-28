@@ -1,0 +1,23 @@
+[package]
+name = "slice-ui-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice owning shared HUD chrome, dock regions, pawn focus, and live (?) docs popover state"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_ui_base"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-ui-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

@@ -9,6 +9,7 @@
 
 pub mod app_session;
 pub mod catalog;
+pub mod egui_hud;
 pub mod render_consumer;
 pub mod renderer;
 pub mod ui;

@@ -262,6 +262,8 @@ fn slice_nanomesh_tradeoff_and_unmount_preserves_baseline_and_coffee() {
         high_threshold: None,
         owner_slice: "slice-nanomesh".into(),
         tags: vec![],
+        description: String::new(),
+        influences: Vec::new(),
     }));
 
     // Damage pawn to 80.0 and activate nanomesh (1.0).

@@ -88,7 +88,14 @@ impl CannedCoffeeEntry {
                 None,
                 Some(CAFFEINATED_HIGH_THRESHOLD),
             )
-            .with_tags(["stimulant"]),
+            .with_tags(["stimulant"])
+            .with_description(
+                "Active synth-caffeine rush from street vending cans; decays steadily (-1.0/tick).",
+            )
+            .with_influences([
+                "Drinking Canned Synth-Coffee applies +4 Tempo, -3 Stability, +12 Mood (20 ticks)",
+                "Sets acute Caffeinated visor expression while active",
+            ]),
         );
     }
 }

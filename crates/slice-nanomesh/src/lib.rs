@@ -81,7 +81,14 @@ impl NanomeshImplantEntry {
                 Some(HEALTH_CRITICAL_THRESHOLD),
                 None,
             )
-            .with_tags(["vital"]),
+            .with_tags(["vital"])
+            .with_description(
+                "Physical tissue integrity; passively regenerated (+2.5/tick) while Dermal Nanomesh is online.",
+            )
+            .with_influences([
+                "Dermal Nanomesh active regeneration restores +2.5 Health/tick below 100",
+                "Low (<= 25) and Critical (<= 10) trigger urgent medical thresholds",
+            ]),
         );
         out.push_contract_command(
             &RegisterStatCmd::for_key(
@@ -94,7 +101,14 @@ impl NanomeshImplantEntry {
                 SLICE_ID,
             )
             .with_thresholds(None, None, Some(1.0))
-            .with_tags(["cyberware"]),
+            .with_tags(["cyberware"])
+            .with_description(
+                "Sub-dermal carbon-weave implant state (1.0 = active, 0.0 = standby).",
+            )
+            .with_influences([
+                "While active: +5 Stability & +2.5 Health/tick regen",
+                "Neural bus load imposes -3 Bandwidth tradeoff",
+            ]),
         );
     }
 }

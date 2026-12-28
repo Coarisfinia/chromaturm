@@ -1,0 +1,5 @@
+id = "slice-ui-base"
+version = "0.1.0"
+description = "Shared HUD chrome, dock region compositor, pawn focus selector, and live (?) docs popover coordinator"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]

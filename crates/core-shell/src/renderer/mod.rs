@@ -15,6 +15,7 @@ use std::fmt;
 
 use chromaturm_core::{ChunkCoord, LightDelta};
 use lib_render_desc::{MaterialPalette, WeatherVisualState};
+use lib_ui_contract::UiTree;
 
 use crate::render_consumer::ChunkSnapshotCache;
 
@@ -113,6 +114,8 @@ pub struct RenderFrameInput<'a> {
     pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
+    /// Optional immutable declarative HUD tree published by `slice-ui-base` (rendered via `egui`).
+    pub ui_tree: Option<&'a UiTree>,
 }
 
 /// Telemetry returned by [`RendererBackend::render_frame`].

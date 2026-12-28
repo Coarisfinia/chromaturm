@@ -47,6 +47,14 @@ pub fn mood_stat_definition() -> StatDefinition {
         Some(MOOD_HIGH_THRESHOLD),
     )
     .with_tags(["need"])
+    .with_description(
+        "Emotional morale driving baseline visor expression (Happy >= 80, Neutral 35-79, Annoyed < 35).",
+    )
+    .with_influences([
+        "Low/Critical Thirst penalizes Mood (-10 / -20)",
+        "Canned Synth-Coffee lifts Mood by +12 during buzz window",
+        "Faulty vending shocks and acid-rain exposure drag Mood down",
+    ])
 }
 
 /// Derives baseline pawn expression from the current [`MOOD`] value.

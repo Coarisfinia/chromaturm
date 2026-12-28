@@ -139,9 +139,9 @@ Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay 
 * **Dynamic Point Lights (≤64):** Storage/uniform buffer for live flickering signs, welding/vending sparks, and visor glows.
 * **Post-Processing:** HDR ACES tone mapping and multi-pass bloom in `wgpu` for the signature Chromaturm neon glow.
 
-### E. UI Layer (`egui`) *(v1)*
-* Integrated directly into the `winit` + `wgpu` render pass (`egui-wgpu` + `egui-winit`).
-* Reads immutable UI snapshots and dispatches typed `UiClick` / `CoreCommand` actions back onto the event bus (build designations, job assignments, cutaway floor controls, slice permission modals).
+### E. UI Layer (`egui`, Vertical Slices & Stateless Reactive Flow) *(v1)*
+* **Vertical-Slice UI Ownership:** Feature UI lives vertically inside its own feature slice (e.g. `slice-pawn-stats/src/ui.rs`), registering strictly typed declarative `UiPanel`s and live `(?)` `UiPopover` docs into `slice-ui-base` via `lib-ui-contract` (never horizontal `slice-ui-*` crates).
+* **Stateless & Reactive Event-Bus UI:** Feature UI modules are pure stateless view projections from authoritative slice state (no duplicate cached simulation state), and `core-shell`'s `egui` renderer (`egui-wgpu` + `egui-winit`) is strictly stateless — rendering the latest immutable `UiTree` snapshot and translating any user click (such as a `(?)` docs button or close button) purely into typed `CoreCommand` / Tier 4 contract commands dispatched onto the Central Event Bus.
 
 ### F. Deferred Visual & GPU Scaling Upgrades *(Later Milestone — Step 6)*
 Moved out of v1 until real `.glb` art assets (tracked in `docs/asset-todos.md`) or Step 4 stress-test benchmarks justify the complexity:

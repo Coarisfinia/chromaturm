@@ -663,6 +663,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         front_cutaway_z: None,
         dynamic_mesh: Some(&stress_dynamic),
         weather: session.hud_snapshot().weather,
+        ui_tree: None,
     });
     session.record_remesh_us(stress_frame_stats.remesh_us, dirty_stress_chunks.len());
     session.record_frame_stats(stress_frame_stats);

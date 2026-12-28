@@ -18,8 +18,10 @@ use std::time::Instant;
 
 use chromaturm_core::{ChunkCoord, VoxelMaterialId};
 use lib_render_desc::{MaterialDef, MaterialPalette, SurfacePattern};
+use lib_ui_contract::UiAction;
 use wgpu::util::DeviceExt;
 
+use crate::egui_hud;
 use crate::render_consumer::ChunkSnapshotCache;
 
 use super::mesher::{ChunkMesh, VoxelVertex, mesh_chunk_with_cutaways};
@@ -147,6 +149,11 @@ pub struct WgpuBackend {
     framebuffer: RgbaFramebuffer,
     frame_counter: u32,
     last_remesh_us: u64,
+    egui_ctx: egui::Context,
+    egui_renderer_offscreen: egui_wgpu::Renderer,
+    egui_renderer_surface: Option<(wgpu::TextureFormat, egui_wgpu::Renderer)>,
+    egui_warmed_up: bool,
+    last_ui_actions: Vec<UiAction>,
 }
 
 impl fmt::Debug for WgpuBackend {
@@ -519,6 +526,9 @@ impl WgpuBackend {
 
         let targets =
             create_offscreen_targets(&device, w, h, &bloom_bgl, &composite_bgl, &linear_sampler);
+        let egui_ctx = egui::Context::default();
+        let egui_renderer_offscreen =
+            egui_wgpu::Renderer::new(&device, OFFSCREEN_COLOR_FORMAT, None, 1, false);
 
         Self {
             adapter_info,
@@ -555,6 +565,11 @@ impl WgpuBackend {
             framebuffer: RgbaFramebuffer::new(w, h),
             frame_counter: 0,
             last_remesh_us: 0,
+            egui_ctx,
+            egui_renderer_offscreen,
+            egui_renderer_surface: None,
+            egui_warmed_up: false,
+            last_ui_actions: Vec::new(),
         }
     }
 
@@ -590,6 +605,16 @@ impl WgpuBackend {
         self.gpu_chunks.len()
     }
 
+    /// Returns the shared [`egui::Context`] (used by `winit` windowed mode to bridge OS input).
+    pub fn egui_context(&self) -> &egui::Context {
+        &self.egui_ctx
+    }
+
+    /// Drains any typed [`UiAction`]s emitted by the stateless `egui` HUD during the last frame.
+    pub fn drain_ui_actions(&mut self) -> Vec<UiAction> {
+        std::mem::take(&mut self.last_ui_actions)
+    }
+
     /// Renders a frame and composites directly onto a `winit` swapchain [`wgpu::TextureView`],
     /// avoiding CPU readback overhead during interactive windowed rendering.
     pub fn render_to_surface(
@@ -598,7 +623,23 @@ impl WgpuBackend {
         surface_view: &wgpu::TextureView,
         surface_format: wgpu::TextureFormat,
     ) -> FrameStats {
-        self.prepare_frame_and_encode(frame, Some((surface_view, surface_format)), false)
+        self.render_to_surface_with_egui_input(frame, surface_view, surface_format, None)
+    }
+
+    /// Renders a frame onto a `winit` swapchain with explicit `egui::RawInput` (for interactive clicks).
+    pub fn render_to_surface_with_egui_input(
+        &mut self,
+        frame: &RenderFrameInput<'_>,
+        surface_view: &wgpu::TextureView,
+        surface_format: wgpu::TextureFormat,
+        egui_raw_input: Option<egui::RawInput>,
+    ) -> FrameStats {
+        self.prepare_frame_and_encode(
+            frame,
+            Some((surface_view, surface_format)),
+            false,
+            egui_raw_input,
+        )
     }
 
     fn resolve_material_slot(&mut self, material_id: VoxelMaterialId) -> u32 {
@@ -817,6 +858,7 @@ impl WgpuBackend {
         frame: &RenderFrameInput<'_>,
         surface_target: Option<(&wgpu::TextureView, wgpu::TextureFormat)>,
         readback_to_cpu: bool,
+        egui_raw_input: Option<egui::RawInput>,
     ) -> FrameStats {
         let render_start = Instant::now();
         let storm_intensity = frame.weather.map_or(0.0, |w| w.storm_intensity());
@@ -1036,6 +1078,110 @@ impl WgpuBackend {
             );
         }
 
+        // Pass 5: Stateless `egui` cyberpunk HUD overlay on top of the composited 2.5D scene.
+        let mut extra_cmd_buffers = Vec::new();
+        self.last_ui_actions.clear();
+        if let Some(ui_tree) = frame.ui_tree {
+            let mut raw_input = egui_raw_input.unwrap_or_else(|| egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(self.width as f32, self.height as f32),
+                )),
+                ..Default::default()
+            });
+            if raw_input.screen_rect.is_none() {
+                raw_input.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(self.width as f32, self.height as f32),
+                ));
+            }
+
+            let (egui_renderer, color_view) =
+                if let Some((surface_view, surface_format)) = surface_target {
+                    let needs_new = self
+                        .egui_renderer_surface
+                        .as_ref()
+                        .is_none_or(|(fmt, _)| *fmt != surface_format);
+                    if needs_new {
+                        let renderer =
+                            egui_wgpu::Renderer::new(&self.device, surface_format, None, 1, false);
+                        self.egui_renderer_surface = Some((surface_format, renderer));
+                    }
+                    let (_, renderer) = self
+                        .egui_renderer_surface
+                        .as_mut()
+                        .expect("surface egui renderer initialized");
+                    (renderer, surface_view)
+                } else {
+                    (&mut self.egui_renderer_offscreen, &self.targets.output_view)
+                };
+
+            // Warm up egui layout once on the very first frame so auto-sized popovers/panels
+            // settle cleanly even on single-frame headless `--screenshot` captures, while
+            // uploading any initial font-atlas `textures_delta` to `egui_renderer`.
+            if !self.egui_warmed_up {
+                let warmup_output = self.egui_ctx.run(raw_input.clone(), |ctx| {
+                    let _ = egui_hud::draw_ui_tree(ctx, ui_tree);
+                });
+                for (id, image_delta) in &warmup_output.textures_delta.set {
+                    egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+                }
+                for id in &warmup_output.textures_delta.free {
+                    egui_renderer.free_texture(id);
+                }
+                self.egui_warmed_up = true;
+            }
+
+            let mut frame_actions = Vec::new();
+            let full_output = self.egui_ctx.run(raw_input, |ctx| {
+                frame_actions = egui_hud::draw_ui_tree(ctx, ui_tree);
+            });
+            self.last_ui_actions = frame_actions;
+
+            let pixels_per_point = full_output.pixels_per_point;
+            let clipped_primitives = self
+                .egui_ctx
+                .tessellate(full_output.shapes, pixels_per_point);
+            let screen_descriptor = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [self.width, self.height],
+                pixels_per_point,
+            };
+
+            for (id, image_delta) in &full_output.textures_delta.set {
+                egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+            }
+            extra_cmd_buffers = egui_renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &clipped_primitives,
+                &screen_descriptor,
+            );
+
+            {
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui-hud-overlay-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: color_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                let mut pass = pass.forget_lifetime();
+                egui_renderer.render(&mut pass, &clipped_primitives, &screen_descriptor);
+            }
+
+            for id in &full_output.textures_delta.free {
+                egui_renderer.free_texture(id);
+            }
+        }
+
         if readback_to_cpu {
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
@@ -1060,7 +1206,8 @@ impl WgpuBackend {
             );
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
+        extra_cmd_buffers.push(encoder.finish());
+        self.queue.submit(extra_cmd_buffers);
 
         if readback_to_cpu {
             self.readback_staging_buffer();
@@ -1179,7 +1326,7 @@ impl RendererBackend for WgpuBackend {
     }
 
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats {
-        self.prepare_frame_and_encode(frame, None, true)
+        self.prepare_frame_and_encode(frame, None, true, None)
     }
 
     fn framebuffer(&self) -> Option<&RgbaFramebuffer> {
@@ -1683,6 +1830,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
+            ui_tree: None,
         });
         assert_eq!(stats.width, 160);
         assert_eq!(stats.height, 90);
@@ -1716,6 +1864,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
+            ui_tree: None,
         });
         assert_eq!(cut_stats.solid_voxels, 2);
         let cut_png = backend.framebuffer().unwrap().encode_png();
@@ -1730,6 +1879,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
+            ui_tree: None,
         });
         assert_eq!(resized_stats.width, 128);
         assert_eq!(resized_stats.height, 72);
@@ -1778,6 +1928,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: None,
             weather: None,
+            ui_tree: None,
         });
         let center_without = backend.framebuffer().unwrap().get_pixel(64, 48);
 
@@ -1800,6 +1951,7 @@ mod tests {
             front_cutaway_z: None,
             dynamic_mesh: Some(&dynamic),
             weather: None,
+            ui_tree: None,
         });
         let center_with = backend.framebuffer().unwrap().get_pixel(64, 48);
 
