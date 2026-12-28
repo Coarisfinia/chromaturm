@@ -20,6 +20,15 @@ enum StagedWrite {
     Remove,
 }
 
+/// Deterministic work summary returned by [`InMemoryTypedStore::commit_tick`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KvCommitStats {
+    /// Total staged writes (sets + removes) committed at the tick boundary.
+    pub writes: u64,
+    /// Total deterministic serialized bytes committed (namespace + key id + schema hash + payload).
+    pub bytes_written: u64,
+}
+
 /// Deterministic in-memory implementation of [`chromaturm_slice_sdk::TypedStore`].
 ///
 /// - Rejects any read, overwrite, or removal whose `schema_hash` does not match
@@ -53,20 +62,30 @@ impl InMemoryTypedStore {
         self.in_tick = true;
     }
 
-    /// Atomically commits all staged writes from the completed tick into the committed snapshot.
-    pub fn commit_tick(&mut self) {
+    /// Atomically commits all staged writes from the completed tick into the committed snapshot
+    /// and returns deterministic write & byte counts for telemetry.
+    pub fn commit_tick(&mut self) -> KvCommitStats {
         let pending = std::mem::take(&mut self.staged);
+        let mut stats = KvCommitStats::default();
         for (key, op) in pending {
+            stats.writes = stats.writes.saturating_add(1);
+            let key_header_bytes = (key.0.len() as u64).saturating_add(8);
             match op {
                 StagedWrite::Set(entry) => {
+                    let entry_bytes = key_header_bytes
+                        .saturating_add(8)
+                        .saturating_add(entry.payload.len() as u64);
+                    stats.bytes_written = stats.bytes_written.saturating_add(entry_bytes);
                     self.committed.insert(key, entry);
                 }
                 StagedWrite::Remove => {
+                    stats.bytes_written = stats.bytes_written.saturating_add(key_header_bytes);
                     self.committed.remove(&key);
                 }
             }
         }
         self.in_tick = false;
+        stats
     }
 
     /// Returns a namespace-isolated view for `slice_id` enforcing write/migration isolation.

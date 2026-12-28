@@ -11,8 +11,9 @@ use app_chromaturm::catalog::{
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    Capability, CoreCommand, ExpressionId, PerfBudget, SLICE_SOFT_WARN_US, SliceChangeKind,
-    SliceManifest, SlicesLock, SpawnEntityCmd, Transform, TypedStore, Vec3, VoxelPos,
+    Capability, CoreCommand, DeterministicWorkBudget, ExpressionId, PerfBudget, SLICE_SOFT_WARN_US,
+    SliceChangeKind, SliceManifest, SlicesLock, SpawnEntityCmd, Transform, TypedStore, Vec3,
+    VoxelPos,
 };
 use chromaturm_shell::app_session::{
     ClickOutcome, SessionError, ShellAppSession, ShellSessionConfig,
@@ -707,7 +708,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     );
     assert!(stress_hud.perf_analyzer.render_perf.last_dynamic_entities >= 200);
 
-    // Log actual observed microsecond timings (debug or release) for CI & benchmark visibility.
+    // Log actual observed microsecond timings & deterministic work counters for CI visibility.
     eprintln!(
         "[perf-e2e-200pawns] ticks={} samples={} entities={} p50={}us p95={}us max={}us last={}us remesh={}us render={}us",
         perf.tick,
@@ -719,6 +720,31 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         perf.last_us,
         stress_hud.perf_analyzer.render_perf.last_remesh_us,
         stress_hud.perf_analyzer.render_perf.last_render_us,
+    );
+    eprintln!(
+        "[perf-e2e-work] events(last={},mean={},max={}) cmds(last={},mean={},max={}) kv_writes(last={},mean={},max={}) kv_bytes(last={},mean={},max={}) delta_bytes(last={},mean={},max={}) wasm_fuel(last={},mean={},max={})",
+        perf.work.events_dispatched.last,
+        perf.work.events_dispatched.mean,
+        perf.work.events_dispatched.max,
+        perf.work.commands_applied.last,
+        perf.work.commands_applied.mean,
+        perf.work.commands_applied.max,
+        perf.work.kv_writes.last,
+        perf.work.kv_writes.mean,
+        perf.work.kv_writes.max,
+        perf.work.kv_bytes_written.last,
+        perf.work.kv_bytes_written.mean,
+        perf.work.kv_bytes_written.max,
+        perf.work.render_delta_bytes.last,
+        perf.work.render_delta_bytes.mean,
+        perf.work.render_delta_bytes.max,
+        perf.work.wasm_fuel_consumed.last,
+        perf.work.wasm_fuel_consumed.mean,
+        perf.work.wasm_fuel_consumed.max,
+    );
+    assert_eq!(
+        stress_hud.perf_analyzer.work, perf.work,
+        "PerfAnalyzerPanel must project deterministic work counters verbatim"
     );
     for row in &perf.slices {
         eprintln!(
@@ -732,25 +758,51 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         );
     }
 
-    // Release builds enforce the tight 20 Hz simulation tick budget; unoptimized debug
-    // builds on shared CI VMs get extra headroom for single-tick OS preemption spikes
-    // while still catching O(N^2) regressions across 200+ pawns.
+    // Primary regression gate: 100% deterministic, host-independent work-per-tick caps.
+    // Catches O(N^2) loops, bus storms, KV write amplification, or accidental full-chunk
+    // snapshot regressions with zero CPU-speed flakiness across any CI runner.
+    let work_budget = DeterministicWorkBudget {
+        max_events_dispatched: Some(2_500),
+        max_commands_applied: Some(1_200),
+        max_kv_writes: Some(800),
+        max_kv_bytes_written: Some(128_000),
+        max_render_delta_bytes: Some(220_000),
+        max_wasm_fuel_consumed: Some(0),
+        mean_events_dispatched: Some(600),
+        mean_commands_applied: Some(350),
+        mean_kv_writes: Some(500),
+        mean_kv_bytes_written: Some(80_000),
+        mean_render_delta_bytes: Some(40_000),
+        mean_wasm_fuel_consumed: Some(0),
+    };
+    perf.check_work_budget(&work_budget)
+        .unwrap_or_else(|violation| {
+            panic!("200+ pawn stress phase exceeded deterministic work budget: {violation}")
+        });
+    assert!(
+        perf.work.render_delta_bytes.last < 32_768,
+        "steady-state tick must not re-ship full 64 KiB voxel chunk snapshots (got {} bytes)",
+        perf.work.render_delta_bytes.last
+    );
+
+    // Secondary wall-clock spike guard kept intentionally generous so shared GitHub Actions
+    // runners never flake on CPU contention; tight regression catching lives in `work_budget`.
     let stress_budget = if cfg!(debug_assertions) {
         PerfBudget {
-            max_p95_tick_us: 40_000,
-            max_single_tick_us: 150_000,
+            max_p95_tick_us: 250_000,
+            max_single_tick_us: 1_000_000,
             slice_soft_warn_us: SLICE_SOFT_WARN_US,
         }
     } else {
         PerfBudget {
-            max_p95_tick_us: 25_000,
-            max_single_tick_us: 50_000,
+            max_p95_tick_us: 100_000,
+            max_single_tick_us: 500_000,
             slice_soft_warn_us: SLICE_SOFT_WARN_US,
         }
     };
     perf.check_budget(&stress_budget)
         .unwrap_or_else(|violation| {
-            panic!("200+ pawn stress phase exceeded perf budget: {violation}")
+            panic!("200+ pawn stress phase exceeded wall-clock perf budget: {violation}")
         });
 
     // -------------------------------------------------------------------------

@@ -7,7 +7,7 @@ use chromaturm_slice_sdk::{
 };
 
 use crate::bus::CommandBatch;
-use crate::perf::RenderDeltaMetrics;
+use crate::perf::{RenderDeltaMetrics, TickWorkCounters};
 use crate::render_delta::{
     ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
@@ -53,9 +53,13 @@ impl Simulation {
         // Collect and publish Tick N initial events on the central bus.
         self.bus.begin_tick(current_tick);
 
-        // Per-slice cumulative execution time across Phase 1 + Phase 2 sub-passes (nanoseconds).
+        // Per-slice cumulative execution time (ns) and Wasmtime fuel across Phase 1 + Phase 2.
         let mut slice_tick_ns: Vec<u128> = vec![0; self.slices.len()];
+        let mut slice_tick_fuel: Vec<u64> = vec![0; self.slices.len()];
         let mut subpass_count: usize = 0;
+        let mut events_dispatched: u64 = 0;
+        let mut commands_applied: u64 = 0;
+        let mut wasm_fuel_consumed: u64 = 0;
 
         // =====================================================================
         // Phase 1: Initial tick batch + external/slice commands & reservations
@@ -76,6 +80,7 @@ impl Simulation {
                 slice.contract_subscriptions(),
                 slice.handled_contract_commands(),
             );
+            events_dispatched = events_dispatched.saturating_add(batch.len() as u64);
             let world_view = SimWorldView {
                 entities: &self.entities,
                 voxels: &self.voxels,
@@ -88,6 +93,11 @@ impl Simulation {
             let output = slice.on_tick(current_tick, &batch, &world_view, &mut scoped);
             slice_tick_ns[slice_idx] =
                 slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
+            let fuel = slice.last_tick_fuel_consumed();
+            if fuel > 0 {
+                slice_tick_fuel[slice_idx] = slice_tick_fuel[slice_idx].saturating_add(fuel);
+                wasm_fuel_consumed = wasm_fuel_consumed.saturating_add(fuel);
+            }
             if !output.commands.is_empty() {
                 command_batches.push(CommandBatch {
                     slice_id: slice.id().to_string(),
@@ -103,6 +113,7 @@ impl Simulation {
 
         for batch in command_batches {
             for cmd in batch.commands {
+                commands_applied = commands_applied.saturating_add(1);
                 self.apply_command(
                     current_tick,
                     &batch.slice_id,
@@ -135,6 +146,7 @@ impl Simulation {
                 if filtered.is_empty() {
                     continue;
                 }
+                events_dispatched = events_dispatched.saturating_add(filtered.len() as u64);
                 let world_view = SimWorldView {
                     entities: &self.entities,
                     voxels: &self.voxels,
@@ -147,6 +159,11 @@ impl Simulation {
                 let output = slice.on_tick(current_tick, &filtered, &world_view, &mut scoped);
                 slice_tick_ns[slice_idx] =
                     slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
+                let fuel = slice.last_tick_fuel_consumed();
+                if fuel > 0 {
+                    slice_tick_fuel[slice_idx] = slice_tick_fuel[slice_idx].saturating_add(fuel);
+                    wasm_fuel_consumed = wasm_fuel_consumed.saturating_add(fuel);
+                }
                 if !output.commands.is_empty() {
                     subpass_batches.push(CommandBatch {
                         slice_id: slice.id().to_string(),
@@ -162,6 +179,7 @@ impl Simulation {
 
             for batch in subpass_batches {
                 for cmd in batch.commands {
+                    commands_applied = commands_applied.saturating_add(1);
                     self.apply_command(
                         current_tick,
                         &batch.slice_id,
@@ -202,7 +220,7 @@ impl Simulation {
             .extend(self.bus.take_rejected_contracts());
 
         // Commit staged TypedStore writes atomically at tick boundary.
-        self.store.commit_tick();
+        let kv_stats = self.store.commit_tick();
 
         // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunk_snapshots();
@@ -218,14 +236,32 @@ impl Simulation {
             active_entities: self.entities.len(),
             subpass_count,
         };
+        let work_counters = TickWorkCounters {
+            events_dispatched,
+            commands_applied,
+            kv_writes: kv_stats.writes,
+            kv_bytes_written: kv_stats.bytes_written,
+            render_delta_bytes: delta.estimated_serialized_bytes(),
+            wasm_fuel_consumed,
+        };
         let slice_samples: Vec<(&str, u64)> = self
             .slices
             .iter()
             .zip(slice_tick_ns.iter())
             .map(|(slice, &ns)| (slice.id(), u64::try_from(ns / 1_000).unwrap_or(u64::MAX)))
             .collect();
-        self.perf
-            .record_tick(current_tick, total_tick_us, delta_counts, &slice_samples);
+        self.perf.record_tick_with_work(
+            current_tick,
+            total_tick_us,
+            delta_counts,
+            work_counters,
+            &slice_samples,
+        );
+        for (slice, &fuel) in self.slices.iter().zip(slice_tick_fuel.iter()) {
+            if fuel > 0 {
+                self.perf.record_slice_resource_usage(slice.id(), fuel, 0);
+            }
+        }
 
         delta
     }

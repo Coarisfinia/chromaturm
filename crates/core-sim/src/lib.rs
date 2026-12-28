@@ -41,9 +41,10 @@ pub use hot_reload::{
     prepare_discovered_slice_op, validate_slice_for_staging,
 };
 pub use perf::{
-    DEFAULT_MAX_P95_TICK_US, DEFAULT_MAX_SINGLE_TICK_US, DEFAULT_PERF_WINDOW_TICKS, PerfBudget,
-    PerfBudgetViolation, PerfSnapshot, PerfTracker, RenderDeltaMetrics, SLICE_SOFT_WARN_US,
-    SlicePerfMetrics,
+    DEFAULT_MAX_P95_TICK_US, DEFAULT_MAX_SINGLE_TICK_US, DEFAULT_PERF_WINDOW_TICKS,
+    DeterministicWorkBudget, DeterministicWorkBudgetViolation, PerfBudget, PerfBudgetViolation,
+    PerfSnapshot, PerfTracker, RenderDeltaMetrics, RollingWorkCounters, SLICE_SOFT_WARN_US,
+    SlicePerfMetrics, TickWorkCounters, WorkBudgetBreach, WorkCounterStats,
 };
 pub use permissions::{
     Capability, LockedSliceEntry, ManifestElement, PermissionDiff, RiskAssessment, SliceChangeKind,
@@ -59,7 +60,7 @@ pub use slice_loader::{
     diff_slices_against_lock, discover_slices, load_slices_lock, save_slices_lock,
     scan_and_diff_slices, sha256_bytes, sha256_file, sha256_hex,
 };
-pub use typed_store::{InMemoryTypedStore, ScopedTypedStore};
+pub use typed_store::{InMemoryTypedStore, KvCommitStats, ScopedTypedStore};
 pub use voxel::{CHUNK_SIZE, CHUNK_VOLUME, VoxelChunk, VoxelGrid, world_to_chunk_and_local};
 pub use wasm_host::{
     CapabilityDeniedError, CompiledSliceArtifact, DEFAULT_EPOCH_TIMEOUT_MS, DEFAULT_FUEL_PER_TICK,

@@ -215,7 +215,39 @@ To preserve **"one way for all"** (no hardcoded "base game" slice), missing elem
 
 ---
 
-## 8. Workspace & Runtime Layout
+## 8. Multi-Core & Threading Architecture
+
+Chromaturm separates deterministic simulation, uncapped presentation, and heavy background compute across three explicit execution domains with zero shared mutable state between threads:
+
+```text
++-----------------------------------------------------------------------+
+|  SIM THREAD (1 thread, deterministic 20–30 Hz fixed timestep)         |
+|  - Central Event Bus + Phase 1 / 2 / 3 tick loop                      |
+|  - Double-buffered Tier 3 TypedStore & tick-barrier slice swaps       |
+|  - Optional future read-only Phase-1 slice fan-out (merged in load    |
+|    order before command application)                                  |
++----------------------------------+------------------------------------+
+                                   |
+        Immutable COW RenderDelta (Arc<VoxelChunk>) + UiTree snapshots
+                                   |
+          +------------------------+------------------------+
+          v                                                 v
++-----------------------------------+   +---------------------------------------+
+|  RENDER & UI THREAD (60–144 FPS)  |   |  BACKGROUND WORKER POOL               |
+|  - core-shell (winit + wgpu +     |   |  - Chunk remeshing & 4-corner AO      |
+|    stateless egui HUD overlay)    |   |  - Batch pathfinding vs Arc<VoxelChunk>|
+|  - Transform interpolation N-1→N  |   |  - Async .glb -> voxel LOD baking     |
+|  - Translates clicks -> CoreCmds  |   |  - Async COW autosave & compression   |
++-----------------------------------+   +---------------------------------------+
+```
+
+* **Sim Thread (1 thread, deterministic 20–30 Hz):** Owns authoritative Core tables, the Central Event Bus, and the Phase 1/2/3 tick loop. Because slices only observe frozen tick-start `TypedStore` reads and read-only `WorldQuery` state during Phase 1, independent slices can optionally fan out across worker threads in the future and merge their `TickOutput` command/event batches back in deterministic slice load order before Core applies commands.
+* **Render & UI Thread (`core-shell` `wgpu` + `egui`, 60–144 FPS):** Completely decoupled from `Simulation::sim_tick()` via immutable COW `RenderDelta` streams (`Option<Arc<VoxelChunk>>`) and immutable `UiTree` snapshots. Interpolates transforms between Tick $N-1$ and Tick $N$ and sends user input back strictly as typed `CoreCommand`s with zero lock contention.
+* **Background Worker Pool:** Consumes immutable COW snapshots (`Arc<VoxelChunk>`, `Snapshot`) off the critical path for CPU chunk remeshing & vertex AO, batch pathfinding against frozen chunk snapshots, async `.glb` asset baking / Wasmtime Cranelift compilation, and async COW autosave serialization & compression.
+
+---
+
+## 9. Workspace & Runtime Layout
 
 Every slice is an independent package that compiles into the exact same runtime folder structure:
 
@@ -264,6 +296,6 @@ chromaturm-app/
 
 ---
 
-## 9. Roadmap & Open Work (SSOT)
+## 10. Roadmap & Open Work (SSOT)
 
 All open milestones, gameplay slices, performance work, and non-voxel 3D asset TODOs are tracked exclusively in **[GitHub Issues](https://github.com/Coarisfinia/chromaturm/issues)** (Single Source of Truth — never duplicated in docs).

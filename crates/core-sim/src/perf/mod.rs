@@ -1,7 +1,14 @@
-//! Rolling per-tick performance telemetry, per-slice execution timing, and spike-guard
-//! budget checks (Architecture Milestone 4a & Section 7.A).
+//! Rolling per-tick performance telemetry, host-independent deterministic work counters,
+//! per-slice execution timing, and spike-guard budget checks (Architecture Milestone 4a & Section 7.A).
 //!
 //! Zero external dependencies and zero `unsafe` code (`unsafe_code = "forbid"`).
+
+mod work_counters;
+
+pub use work_counters::{
+    DeterministicWorkBudget, DeterministicWorkBudgetViolation, RollingWorkCounters,
+    TickWorkCounters, WorkBudgetBreach, WorkCounterStats,
+};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -135,6 +142,8 @@ pub struct PerfSnapshot {
     pub max_us: u64,
     /// Most recent tick's `RenderDelta` counts, active entities, and reactive sub-pass count.
     pub delta_counts: RenderDeltaMetrics,
+    /// Rolling `last` / `max` / `mean` deterministic, host-independent per-tick work counters.
+    pub work: RollingWorkCounters,
     /// Per-slice timing metrics sorted hottest-first (by `p95_us`, then `max_us`, then `last_us`).
     pub slices: Vec<SlicePerfMetrics>,
 }
@@ -168,6 +177,14 @@ impl PerfSnapshot {
             max_exceeded,
             hot_slices,
         })
+    }
+
+    /// Validates deterministic, host-independent rolling work counters against `budget`.
+    pub fn check_work_budget(
+        &self,
+        budget: &DeterministicWorkBudget,
+    ) -> Result<(), Box<DeterministicWorkBudgetViolation>> {
+        budget.check(self.tick, self.sample_count, self.work)
     }
 
     /// Returns the hottest slice (highest rolling p95/max duration), if any slices have run.
@@ -234,6 +251,7 @@ pub struct PerfTracker {
     soft_warn_us: u64,
     last_tick: u64,
     tick_durations_us: VecDeque<u64>,
+    work_samples: VecDeque<TickWorkCounters>,
     last_delta: RenderDeltaMetrics,
     slices: BTreeMap<String, SliceTimingWindow>,
 }
@@ -253,6 +271,7 @@ impl PerfTracker {
             soft_warn_us: SLICE_SOFT_WARN_US,
             last_tick: 0,
             tick_durations_us: VecDeque::with_capacity(cap),
+            work_samples: VecDeque::with_capacity(cap),
             last_delta: RenderDeltaMetrics::default(),
             slices: BTreeMap::new(),
         }
@@ -262,9 +281,10 @@ impl PerfTracker {
         self.window_capacity
     }
 
-    /// Clears rolling tick and slice samples while preserving tracked slice registrations.
+    /// Clears rolling tick, work-counter, and slice samples while preserving tracked slice registrations.
     pub fn reset(&mut self) {
         self.tick_durations_us.clear();
+        self.work_samples.clear();
         self.last_delta = RenderDeltaMetrics::default();
         for win in self.slices.values_mut() {
             win.durations_us.clear();
@@ -303,11 +323,36 @@ impl PerfTracker {
         delta_counts: RenderDeltaMetrics,
         slice_durations_us: &[(&str, u64)],
     ) {
+        self.record_tick_with_work(
+            tick,
+            total_tick_us,
+            delta_counts,
+            TickWorkCounters::default(),
+            slice_durations_us,
+        );
+    }
+
+    /// Records one completed simulation tick's wall-clock duration, deterministic work counters,
+    /// delta counts, and per-slice timings.
+    pub fn record_tick_with_work(
+        &mut self,
+        tick: u64,
+        total_tick_us: u64,
+        delta_counts: RenderDeltaMetrics,
+        work: TickWorkCounters,
+        slice_durations_us: &[(&str, u64)],
+    ) {
         self.last_tick = tick;
         if self.tick_durations_us.len() >= self.window_capacity {
             self.tick_durations_us.pop_front();
         }
         self.tick_durations_us.push_back(total_tick_us);
+
+        if self.work_samples.len() >= self.window_capacity {
+            self.work_samples.pop_front();
+        }
+        self.work_samples.push_back(work);
+
         self.last_delta = delta_counts;
 
         for &(slice_id, duration_us) in slice_durations_us {
@@ -322,12 +367,14 @@ impl PerfTracker {
         }
     }
 
-    /// Computes an immutable [`PerfSnapshot`] with percentiles and slices sorted hottest-first.
+    /// Computes an immutable [`PerfSnapshot`] with percentiles, rolling deterministic work counters,
+    /// and slices sorted hottest-first.
     pub fn snapshot(&self) -> PerfSnapshot {
         let last_us = self.tick_durations_us.back().copied().unwrap_or(0);
         let p50_us = percentile_us(&self.tick_durations_us, 50, 100);
         let p95_us = percentile_us(&self.tick_durations_us, 95, 100);
         let max_us = self.tick_durations_us.iter().copied().max().unwrap_or(0);
+        let work = RollingWorkCounters::from_samples(&self.work_samples);
 
         let mut slices: Vec<SlicePerfMetrics> = self
             .slices
@@ -351,6 +398,7 @@ impl PerfTracker {
             p95_us,
             max_us,
             delta_counts: self.last_delta,
+            work,
             slices,
         }
     }
@@ -370,98 +418,4 @@ fn percentile_us(samples: &VecDeque<u64>, numerator: usize, denominator: usize) 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn computes_rolling_percentiles_eviction_and_hottest_slice_ordering() {
-        let mut tracker = PerfTracker::new(5);
-
-        // Push 6 ticks so tick 0 (a huge cold spike of 99_999 us) rolls out of the 5-tick window.
-        let tick_samples = [99_999u64, 100, 200, 300, 400, 500];
-        for (i, &dur) in tick_samples.iter().enumerate() {
-            let hot_slice_us = if i == 5 { 1_800 } else { 200 };
-            tracker.record_tick(
-                i as u64,
-                dur,
-                RenderDeltaMetrics {
-                    dirty_chunks: 1,
-                    spawned: i,
-                    transforms: 200,
-                    sparks: 2,
-                    lights: 2,
-                    active_entities: 205,
-                    subpass_count: 1,
-                },
-                &[
-                    ("slice-alpha", 50),
-                    ("slice-hot", hot_slice_us),
-                    ("slice-mid", 120),
-                ],
-            );
-        }
-
-        tracker.record_slice_resource_usage("slice-hot", 42_000, 1_048_576);
-
-        let snap = tracker.snapshot();
-        assert_eq!(snap.tick, 5);
-        assert_eq!(snap.sample_count, 5);
-        assert_eq!(snap.window_capacity, 5);
-        assert_eq!(snap.last_us, 500);
-        assert_eq!(snap.p50_us, 300);
-        assert_eq!(snap.p95_us, 500);
-        assert_eq!(snap.max_us, 500);
-        assert_eq!(snap.active_entities(), 205);
-        assert_eq!(snap.delta_counts.subpass_count, 1);
-
-        // Hottest slice first.
-        assert_eq!(snap.slices.len(), 3);
-        assert_eq!(snap.slices[0].slice_id, "slice-hot");
-        assert_eq!(snap.slices[0].last_us, 1_800);
-        assert_eq!(snap.slices[0].max_us, 1_800);
-        assert_eq!(snap.slices[0].soft_overrun_count, 1);
-        assert!(snap.slices[0].soft_warning);
-        assert_eq!(snap.slices[0].fuel_used, 42_000);
-        assert_eq!(snap.slices[0].memory_bytes, 1_048_576);
-        assert_eq!(snap.slices[1].slice_id, "slice-mid");
-        assert_eq!(snap.slices[2].slice_id, "slice-alpha");
-        assert_eq!(snap.soft_warning_slices(SLICE_SOFT_WARN_US).len(), 1);
-    }
-
-    #[test]
-    fn check_budget_detects_p95_and_single_tick_spike_violations() {
-        let mut tracker = PerfTracker::new(20);
-        for tick in 0..20 {
-            let dur = if tick == 19 { 45_000 } else { 1_000 };
-            tracker.record_tick(
-                tick,
-                dur,
-                RenderDeltaMetrics::default(),
-                &[("slice-spike", dur)],
-            );
-        }
-        let snap = tracker.snapshot();
-
-        // Tight budget fails on max_single_tick_us and p95_us (for 20 samples, 95th = index 18 -> 1000us, max = 45000us).
-        let strict = PerfBudget {
-            max_p95_tick_us: 2_000,
-            max_single_tick_us: 10_000,
-            slice_soft_warn_us: 1_500,
-        };
-        let err = snap
-            .check_budget(&strict)
-            .expect_err("45ms spike must violate 10ms single-tick budget");
-        assert!(!err.p95_exceeded);
-        assert!(err.max_exceeded);
-        assert_eq!(err.hot_slices.len(), 1);
-        assert!(err.to_string().contains("slice-spike"));
-
-        // Generous budget passes cleanly.
-        let relaxed = PerfBudget {
-            max_p95_tick_us: 25_000,
-            max_single_tick_us: 50_000,
-            slice_soft_warn_us: 1_500,
-        };
-        assert!(snap.check_budget(&relaxed).is_ok());
-    }
-}
+mod tests;

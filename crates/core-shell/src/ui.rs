@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use chromaturm_core::{
-    CoreCommand, EntityId, PerfSnapshot, RenderDeltaMetrics, RiskAssessment, SLICE_SOFT_WARN_US,
-    SliceChangeKind, SlicePerfMetrics, VoxelMaterialId, VoxelPos,
+    CoreCommand, EntityId, PerfSnapshot, RenderDeltaMetrics, RiskAssessment, RollingWorkCounters,
+    SLICE_SOFT_WARN_US, SliceChangeKind, SlicePerfMetrics, VoxelMaterialId, VoxelPos,
 };
 use lib_render_desc::WeatherVisualState;
 
@@ -227,6 +227,8 @@ pub struct PerfAnalyzerPanel {
     pub max_tick_ms: f64,
     pub active_entities: usize,
     pub delta_counts: RenderDeltaMetrics,
+    /// Host-independent deterministic per-tick work counters (`last` / `max` / `mean`).
+    pub work: RollingWorkCounters,
     pub render_perf: RenderPerfMetrics,
     /// Per-slice execution timing rows sorted hottest-first.
     pub slices: Vec<PerfAnalyzerSliceRow>,
@@ -272,6 +274,7 @@ impl PerfAnalyzerPanel {
             max_tick_ms: snapshot.max_us as f64 / 1_000.0,
             active_entities: snapshot.active_entities(),
             delta_counts: snapshot.delta_counts,
+            work: snapshot.work,
             render_perf,
             slices,
             soft_overrun_warnings,
@@ -297,7 +300,10 @@ pub struct HudSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use chromaturm_core::{PerfSnapshot, RenderDeltaMetrics, SLICE_SOFT_WARN_US, SlicePerfMetrics};
+    use chromaturm_core::{
+        PerfSnapshot, RenderDeltaMetrics, RollingWorkCounters, SLICE_SOFT_WARN_US,
+        SlicePerfMetrics, WorkCounterStats,
+    };
 
     use super::*;
 
@@ -319,6 +325,38 @@ mod tests {
                 lights: 1,
                 active_entities: 210,
                 subpass_count: 1,
+            },
+            work: RollingWorkCounters {
+                events_dispatched: WorkCounterStats {
+                    last: 420,
+                    max: 500,
+                    mean: 410,
+                },
+                commands_applied: WorkCounterStats {
+                    last: 210,
+                    max: 240,
+                    mean: 205,
+                },
+                kv_writes: WorkCounterStats {
+                    last: 215,
+                    max: 230,
+                    mean: 212,
+                },
+                kv_bytes_written: WorkCounterStats {
+                    last: 12_800,
+                    max: 14_000,
+                    mean: 12_400,
+                },
+                render_delta_bytes: WorkCounterStats {
+                    last: 18_500,
+                    max: 149_000,
+                    mean: 22_000,
+                },
+                wasm_fuel_consumed: WorkCounterStats {
+                    last: 165_000,
+                    max: 180_000,
+                    mean: 160_000,
+                },
             },
             slices: vec![
                 SlicePerfMetrics {
@@ -361,6 +399,9 @@ mod tests {
         assert!((panel.p95_tick_ms - 3.4).abs() < 1e-6);
         assert!((panel.max_tick_ms - 4.5).abs() < 1e-6);
         assert_eq!(panel.render_perf, render_perf);
+        assert_eq!(panel.work, snap.work);
+        assert_eq!(panel.work.events_dispatched.max, 500);
+        assert_eq!(panel.work.render_delta_bytes.last, 18_500);
         assert_eq!(panel.slices.len(), 2);
         assert_eq!(panel.slices[0].slice_id, "slice-needs");
         assert!(panel.slices[0].soft_warning);

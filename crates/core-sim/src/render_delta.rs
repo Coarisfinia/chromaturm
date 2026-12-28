@@ -10,7 +10,7 @@ use chromaturm_slice_sdk::{
     ChunkCoord, EntityId, ExpressionId, RenderMeshId, SparkEffectEvent, Transform, Vec3,
 };
 
-use crate::voxel::VoxelChunk;
+use crate::voxel::{CHUNK_VOLUME, VoxelChunk};
 
 /// Copy-on-write voxel chunk snapshot shipped inside [`RenderDelta::dirty_chunks`].
 ///
@@ -87,5 +87,53 @@ impl RenderDelta {
             && self.despawned_entities.is_empty()
             && self.spark_effects.is_empty()
             && self.light_deltas.is_empty()
+    }
+
+    /// Deterministic, host-independent estimated serialized wire size in bytes.
+    ///
+    /// Uses fixed wire widths (independent of target pointer size or struct padding) so
+    /// perf work-counter assertions produce identical byte counts across every CPU/CI host.
+    pub fn estimated_serialized_bytes(&self) -> u64 {
+        const HEADER_BYTES: u64 = 8 + 7 * 4; // tick (u64) + 7 vec length prefixes (u32)
+        const CHUNK_VOXEL_BYTES: u64 = (CHUNK_VOLUME as u64) * 2; // u16 VoxelMaterialId per voxel
+        const TRANSFORM_BYTES: u64 = 12 + 16 + 12; // Vec3 + Quat + Vec3
+        const TRANSFORM_DELTA_BYTES: u64 = 8 + 2 * TRANSFORM_BYTES; // EntityId + prev + curr
+        const EXPRESSION_DELTA_BYTES: u64 = 8 + 4 + 4; // EntityId + ExpressionId + atlas_index
+        const ENTITY_ID_BYTES: u64 = 8;
+        const SPARK_BYTES: u64 = 12 + 4; // Vec3 + f32 intensity
+        const LIGHT_DELTA_BYTES: u64 = 12 + 12 + 4 + 4; // pos + rgb + intensity + radius
+
+        let mut total = HEADER_BYTES;
+
+        for dirty in &self.dirty_chunks {
+            total = total.saturating_add(12 + 1); // ChunkCoord (3*i32) + Option tag
+            if dirty.chunk.is_some() {
+                total = total.saturating_add(CHUNK_VOXEL_BYTES);
+            }
+        }
+
+        total = total.saturating_add((self.transform_updates.len() as u64) * TRANSFORM_DELTA_BYTES);
+        total =
+            total.saturating_add((self.expression_updates.len() as u64) * EXPRESSION_DELTA_BYTES);
+
+        for spawn in &self.spawned_renderables {
+            let mut bytes = ENTITY_ID_BYTES + TRANSFORM_BYTES + 1;
+            bytes = bytes.saturating_add(4 + spawn.element_id.len() as u64);
+            bytes = bytes.saturating_add(4 + spawn.active_element_id.len() as u64);
+            bytes = bytes.saturating_add(4); // tags vec len
+            for tag in &spawn.tags {
+                bytes = bytes.saturating_add(4 + tag.len() as u64);
+            }
+            if spawn.mesh.is_some() {
+                bytes = bytes.saturating_add(4);
+            }
+            total = total.saturating_add(bytes);
+        }
+
+        total = total.saturating_add((self.despawned_entities.len() as u64) * ENTITY_ID_BYTES);
+        total = total.saturating_add((self.spark_effects.len() as u64) * SPARK_BYTES);
+        total = total.saturating_add((self.light_deltas.len() as u64) * LIGHT_DELTA_BYTES);
+
+        total
     }
 }

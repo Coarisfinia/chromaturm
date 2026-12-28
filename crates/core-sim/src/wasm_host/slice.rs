@@ -157,11 +157,12 @@ impl WasmtimeSlice {
         store: &mut dyn RawTypedStore,
     ) -> Result<TickOutput, HostError> {
         let current_snapshot = {
-            let guard = self.state.lock().map_err(|_| HostError::ExecutionFailed {
+            let mut guard = self.state.lock().map_err(|_| HostError::ExecutionFailed {
                 slice_id: self.id.to_string(),
                 reason: "WasmtimeSlice state lock poisoned".to_string(),
             })?;
             if guard.disabled {
+                guard.last_fuel_consumed = 0;
                 return Err(guard.last_error.clone().unwrap_or_else(|| {
                     HostError::ExecutionFailed {
                         slice_id: self.id.to_string(),
@@ -378,5 +379,9 @@ impl Slice for WasmtimeSlice {
                 "unexpected guest response to Load: {other:?}"
             ))),
         }
+    }
+
+    fn last_tick_fuel_consumed(&self) -> u64 {
+        self.last_fuel_consumed()
     }
 }

@@ -98,4 +98,13 @@ pub trait Slice: Send + fmt::Debug {
     fn load(&mut self, _snapshot: Snapshot) -> Result<(), SliceError> {
         Ok(())
     }
+
+    /// Wasmtime fuel consumed by the most recent `on_tick` invocation.
+    ///
+    /// Returns `0` for native in-process slices; live WASI slices override this to
+    /// report deterministic host-independent fuel consumption into `core-sim`'s
+    /// [`TickWorkCounters`](https://docs.rs/).
+    fn last_tick_fuel_consumed(&self) -> u64 {
+        0
+    }
 }
