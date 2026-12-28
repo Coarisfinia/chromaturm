@@ -143,13 +143,8 @@ Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay 
 * **Vertical-Slice UI Ownership:** Feature UI lives vertically inside its own feature slice (e.g. `slice-pawn-stats/src/ui.rs`), registering strictly typed declarative `UiPanel`s and live `(?)` `UiPopover` docs into `slice-ui-base` via `lib-ui-contract` (never horizontal `slice-ui-*` crates).
 * **Stateless & Reactive Event-Bus UI:** Feature UI modules are pure stateless view projections from authoritative slice state (no duplicate cached simulation state), and `core-shell`'s `egui` renderer (`egui-wgpu` + `egui-winit`) is strictly stateless — rendering the latest immutable `UiTree` snapshot and translating any user click (such as a `(?)` docs button or close button) purely into typed `CoreCommand` / Tier 4 contract commands dispatched onto the Central Event Bus.
 
-### F. Deferred Visual & GPU Scaling Upgrades *(Later Milestone — Step 6)*
-Moved out of v1 until real `.glb` art assets (tracked in `docs/asset-todos.md`) or Step 4 stress-test benchmarks justify the complexity:
-* **Dual-Scale Optical-Feed Pipeline & `.glb` → Voxel Local Asset Baker:** Stylized PBR `.glb` props/colonists zoomed in with diegetic scanline/chromatic-aberration zoom transition and SHA-256 cached background `.glb` voxelization.
-* **1 Shared Humanoid Rig + VAT Compute Skinning + Modular `.glb` Bone Sockets:** Upgrading articulated voxel pawns to skinned `.glb` colonists with cyberarm/trenchcoat/hair sockets.
-* **GPU Arena Megabuffer + `multi_draw_indirect` + Compute Frustum Culling:** Tight 4–8 byte packed voxel vertices drawn in 1–2 indirect draw calls.
-* **Triplanar PBR + Shader Edge Beveling + GTAO:** World-space wet concrete grime, micro-beveled corners, and screen-space ambient occlusion.
-* **Clustered Forward+ Lighting:** Scaling past 64 dynamic lights into hundreds of frustum-clustered point/spot lights.
+### F. Deferred Visual & GPU Scaling Upgrades *(Later Milestone)*
+Moved out of v1 until real `.glb` art assets or stress-test benchmarks justify the complexity — tracked in [GitHub Issues](https://github.com/Coarisfinia/chromaturm/issues) (`later-milestone` / `assets` labels).
 
 ---
 
@@ -269,62 +264,6 @@ chromaturm-app/
 
 ---
 
-## 9. Multi-Step Execution Plan
+## 9. Roadmap & Open Work (SSOT)
 
-We will build the smallest possible runnable executable first, then benchmark real workloads to validate our architecture and lock in the path forward.
-
-### Step 1: The Contract & Headless Thin Core
-* **Goal:** A compiling, headless Rust simulation that loads and ticks `wasm32-wasip3` slices.
-* **Deliverables:**
-  * Draft `crates/lib-slice-sdk/wit/core-protocol.wit` (Core events, commands, `EntityId`, `VoxelPos`, `Transform`, `TypedKey`, Core Primitive Floor).
-  * Implement `crates/core-sim`: fixed-timestep tick loop, entity registry, chunked `32×32×32` voxel grid, tick-batched event bus, Wasmtime 46+ WASI 0.3 host with capability broker, and `slices_lock.toml` persistence.
-  * Implement `crates/lib-slice-sdk` with ergonomic traits, fallback chain declarations, and `TypedKey<V>` schema-hashing macros.
-  * Verify with a headless CLI test that loads two dummy `.wasm` slices and exchanges typed events across ticks.
-
-### Step 2: The Thin Wrapper (`wgpu` + `winit` + `egui` — Cohesive Voxel v1)
-* **Goal:** A window rendering the Core's `RenderDelta` stream at 60–144+ FPS with a cohesive stylized-voxel look and zero hardcoded slice imports.
-* **Deliverables:**
-  * Set up `winit` windowing (with `--screenshot` + `--auto-close-frames` unattended safety), `wgpu` device/surface, and `egui` overlay (including the Slice Changes & Permissions Modal and `cutaway_y` floor slider).
-  * Implement the decoupled `RenderDelta` channel (carrying COW dirty chunk snapshots) between Core (20–30 Hz) and Shell (uncapped FPS) with transform interpolation.
-  * Build per-chunk face-culled/2D greedy voxel meshing + 4-corner vertex AO + watertight capped floor cutaways.
-  * Build data-driven articulated voxel pawn & prop rendering + 2D expressive face/visor offsets + Voxel RGB light propagation + ≤64 dynamic point lights + HDR ACES bloom.
-
-### Step 3: Vertical Slice Zero (First Runnable Executable)
-* **Goal:** A playable, cross-platform executable proving the entire end-to-end loop—including live slice hot-loading and fallback resolution.
-* **Deliverables:**
-  * **Scene:** One cyberpunk rooftop apartment (`32×32×32` chunk) with 2 voxel pawns, 3 needs (Hunger, Sleep, Entertainment), and simple voxel props (Bed, Synth-Noodle Vending Machine, Neon TV, Rain Collector).
-  * **Uniform WASM Slices in `/slices`:**
-    1. `slice-voxel-build`
-    2. `slice-movement`
-    3. `slice-needs`
-    4. `slice-faulty-vending` (Subscribes to `CoreEvent::ItemDispensed`, rolls a 10% chance, emits `CoreCommand::ModifyNeed { pawn, need: Mood, delta: -20 }` + `CoreEvent::SparkEffect` + swaps pawn expression to `annoyed`).
-    5. `slice-acid-rain` (Weather cycle + roof-aware shelter detection + exposed pawn/electronics reactions).
-  * Confirm identical execution on Windows, Linux, and macOS, and test dropping/removing a slice mid-game via the async tick-barrier loader.
-
-### Step 4: In-Game Perf Analyzer, Benchmarking & Architectural Validation
-* **Goal:** Replace assumptions with hard numbers and catch performance regressions automatically before scaling up gameplay or GPU complexity.
-* **Milestone 4a — In-Game Perf Analyzer & 200+ Pawn E2E Spike Guard:**
-  * Add rolling per-tick telemetry (`PerfSnapshot`) in `core-sim` & `core-shell`: p50 / p95 / max `sim_tick` duration, per-slice execution time & Wasmtime fuel consumed, `RenderDelta` byte/chunk counts, chunk remesh time, and frame time.
-  * Expose a toggleable **In-Game Perf Analyzer HUD** panel in `core-shell` (`egui`) showing live per-slice timing bars, fuel usage, and memory footprint so players and slice authors immediately spot hotspots.
-  * Wire the `PerfSnapshot` assertions into our single canonical **E2E flow** (`tests/e2e_user_journey.rs`) with a **200+ pawn stress phase** asserting no tick-time spikes exceed budget (protecting against accidental $O(N^2)$ regressions in CI).
-* **Milestone 4b — Full Synthetic City Stress Harness:** Generate a synthetic city inside the runnable executable with **100+ multi-story voxel buildings, 200+ active colonists, 300+ voxel props, and 64+ dynamic neon lights**:
-  1. **Slice Boundary & Bus Throughput:** Measure `sim_tick` latency with 10+ active `wasm32-wasip3` slices processing thousands of batched events per tick.
-  2. **Voxel Meshing & Rendering:** Measure per-chunk remesh times under heavy simultaneous building/destruction and GPU frame times.
-  3. **Lighting & Post-Processing:** Profile Voxel RGB light propagation + dynamic point lights + HDR bloom to decide whether GPU megabuffers or Clustered Forward+ are actually needed.
-* **Decision Gate:** Use benchmark data to decide which Step 6 upgrades earn their complexity.
-
-### Step 5: Vertical Expansion & Core Gameplay
-* **Goal:** Build out the full *Sims* × *RimWorld* × *Stonehearth* cyberpunk experience as modular slices.
-* **Deliverables:**
-  * Core gameplay slices: `slice-cyberware`, `slice-social`, `slice-economy`, `slice-jobs`, `slice-city-director`.
-  * Deterministic save/load pipeline (Core tables + `TypedStore` + slice snapshots + dormant tombstones).
-  * Slice-to-slice typed contract registry and hot-reload workflow for rapid iteration.
-
-### Step 6: Later Milestone — Visual Polish & GPU Scaling Upgrades (Deferred)
-* **Goal:** Layer in AAA visual fidelity and GPU-driven scaling only after core gameplay is fun and Step 4 benchmarks / real `.glb` art assets justify them.
-* **Deferred Deliverables:**
-  * Dual-Scale Optical-Feed zoom transition & `.glb` Stylized PBR pipeline + SHA-256 cached Local Asset Baker (`.glb` → Voxel LOD).
-  * Single Master Humanoid Rig + GPU-instanced VAT compute skinning + modular `.glb` bone-socket attachments.
-  * GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling + 4–8 byte packed voxel vertices.
-  * Triplanar PBR + shader edge beveling + GTAO.
-  * Clustered Forward+ lighting for hundreds of dynamic point/spot lights.
+All open milestones, gameplay slices, performance work, and non-voxel 3D asset TODOs are tracked exclusively in **[GitHub Issues](https://github.com/Coarisfinia/chromaturm/issues)** (Single Source of Truth — never duplicated in docs).

@@ -6,7 +6,7 @@
 - **Self-initiated review with strictly one review–rework cycle:** Each implementation agent is responsible for kicking off its **own** independent reviewer subagent before reporting done to the organiser. Use **Claude Opus 5.6** agents for reviews (falling back to the main/default model if usage limits are reached). **Always run all agents and reviewers on `medium` effort (`--effort medium`).** The reviewer checks architecture alignment, correctness, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings`. Run **at most one** review–rework step (1 review pass → 1 rework pass to fix findings, if any → done; **no more** review loops), then report ready for autonomous merge into `main`.
 - **Always show an inline screenshot in chat whenever something is done:** Every completed milestone — including backend, runtime, and architecture milestones — must capture and display a fresh screenshot inline in chat (via `::orca-visual` when available) proving the current build visually. Never finish a milestone with a text-only report.
 - **Unattended-safe rendering:** The user may be away from their PC. Never launch a GUI window that waits indefinitely for manual closing — always support headless rendering and/or `--screenshot <path>` + `--auto-close-frames <N>` auto-exit flags.
-- **Local-only Git (for now):** Keep all commits and branches local unless the user explicitly asks to publish to GitHub or another remote.
+- **GitHub Issues = Single Source of Truth (SSOT) for TODOs:** Track all open roadmap items, engineering TODOs, and non-voxel 3D asset requests exclusively in GitHub Issues (`https://github.com/Coarisfinia/chromaturm/issues`) — never duplicate TODO lists inside `docs/*.md`. Push merged milestones to `origin/main` (`Coarisfinia/chromaturm`).
 
 ## Repo Layout & Worktree Conventions
 
@@ -30,7 +30,7 @@
 - **Zero rendering/GPU/windowing dependencies in `core-sim`:** Keep the Thin Core completely headless and deterministic.
 - **One way for all:** Every gameplay feature is a uniform slice under `crates/slice-*` with its own `manifest.toml`.
 - **Vertical, stateless & reactive UI:** Feature UI MUST live vertically inside its own feature slice (e.g. `slice-pawn-stats/src/ui.rs`), docking declarative panels and live `(?)` docs popovers into `slice-ui-base` via `lib-ui-contract` — never create horizontal `slice-ui-*` crates. Feature UI modules are pure stateless projections over authoritative slice state, and `core-shell`'s `egui` overlay is strictly stateless (rendering the latest immutable `UiTree` snapshot and translating clicks purely into typed Central Event Bus commands).
-- **Simple voxel shapes only for agent-authored geometry:** Agents must **not** model anything more complicated than simple voxel shapes (blocky primitives / voxel assemblies). Any geometry or asset more complex than simple voxel shapes (e.g., stylized rigged colonists, beveled `.glb` furniture/props, detailed decals, VFX meshes) must be recorded as a TODO item in [docs/asset-todos.md](docs/asset-todos.md) rather than hand-modeled in code.
+- **Simple voxel shapes only for agent-authored geometry:** Agents must **not** model anything more complicated than simple voxel shapes (blocky primitives / voxel assemblies). Any geometry or asset more complex than simple voxel shapes (e.g., stylized rigged colonists, beveled `.glb` furniture/props, detailed decals, VFX meshes) must be filed as a GitHub Issue with the `assets` label rather than hand-modeled in code.
 
 ## Testing Strategy
 
