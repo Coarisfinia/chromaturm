@@ -1,0 +1,277 @@
+use crate::typed_key::CodecError;
+
+use super::decoder::Decoder;
+use super::encoder::Encoder;
+use super::{HostToGuest, StoreWireResponse, WorldQueryResponse};
+
+impl HostToGuest {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut enc = Encoder::new();
+        match self {
+            Self::Describe => enc.u8(0),
+            Self::OnLoad { state_snapshot } => {
+                enc.u8(1);
+                enc.snapshot(state_snapshot);
+            }
+            Self::OnTick {
+                state_snapshot,
+                tick,
+                events,
+            } => {
+                enc.u8(2);
+                enc.snapshot(state_snapshot);
+                enc.u64(*tick);
+                enc.u32(events.len() as u32);
+                for ev in events {
+                    enc.core_event(ev);
+                }
+            }
+            Self::Save { state_snapshot } => {
+                enc.u8(3);
+                enc.snapshot(state_snapshot);
+            }
+            Self::Load {
+                state_snapshot,
+                incoming,
+            } => {
+                enc.u8(4);
+                enc.snapshot(state_snapshot);
+                enc.snapshot(incoming);
+            }
+            Self::OnUnload { state_snapshot } => {
+                enc.u8(5);
+                enc.snapshot(state_snapshot);
+            }
+            Self::QueryResponse(resp) => {
+                enc.u8(6);
+                match resp {
+                    WorldQueryResponse::Voxel(m) => {
+                        enc.u8(0);
+                        enc.u16(*m);
+                    }
+                    WorldQueryResponse::OptI32(opt) => {
+                        enc.u8(1);
+                        match opt {
+                            Some(v) => {
+                                enc.bool(true);
+                                enc.i32(*v);
+                            }
+                            None => enc.bool(false),
+                        }
+                    }
+                    WorldQueryResponse::OptTransform(opt) => {
+                        enc.u8(2);
+                        match opt {
+                            Some(t) => {
+                                enc.bool(true);
+                                enc.transform(*t);
+                            }
+                            None => enc.bool(false),
+                        }
+                    }
+                    WorldQueryResponse::Bool(v) => {
+                        enc.u8(3);
+                        enc.bool(*v);
+                    }
+                    WorldQueryResponse::Entities(list) => {
+                        enc.u8(4);
+                        enc.u32(list.len() as u32);
+                        for e in list {
+                            enc.entity(*e);
+                        }
+                    }
+                    WorldQueryResponse::OptEntity(opt) => {
+                        enc.u8(5);
+                        match opt {
+                            Some(e) => {
+                                enc.bool(true);
+                                enc.entity(*e);
+                            }
+                            None => enc.bool(false),
+                        }
+                    }
+                }
+            }
+            Self::StoreResponse(resp) => {
+                enc.u8(7);
+                match resp {
+                    StoreWireResponse::OptBytes(res) => {
+                        enc.u8(0);
+                        match res {
+                            Ok(opt) => {
+                                enc.bool(true);
+                                match opt {
+                                    Some(b) => {
+                                        enc.bool(true);
+                                        enc.bytes(b);
+                                    }
+                                    None => enc.bool(false),
+                                }
+                            }
+                            Err(e) => {
+                                enc.bool(false);
+                                enc.store_wire_error(e);
+                            }
+                        }
+                    }
+                    StoreWireResponse::Unit(res) => {
+                        enc.u8(1);
+                        match res {
+                            Ok(()) => enc.bool(true),
+                            Err(e) => {
+                                enc.bool(false);
+                                enc.store_wire_error(e);
+                            }
+                        }
+                    }
+                    StoreWireResponse::Bool(res) => {
+                        enc.u8(2);
+                        match res {
+                            Ok(b) => {
+                                enc.bool(true);
+                                enc.bool(*b);
+                            }
+                            Err(e) => {
+                                enc.bool(false);
+                                enc.store_wire_error(e);
+                            }
+                        }
+                    }
+                    StoreWireResponse::OptRawSchema(res) => {
+                        enc.u8(3);
+                        match res {
+                            Ok(opt) => {
+                                enc.bool(true);
+                                match opt {
+                                    Some((hash, bytes)) => {
+                                        enc.bool(true);
+                                        enc.u64(*hash);
+                                        enc.bytes(bytes);
+                                    }
+                                    None => enc.bool(false),
+                                }
+                            }
+                            Err(e) => {
+                                enc.bool(false);
+                                enc.store_wire_error(e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        enc.into_vec()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut dec = Decoder::new(bytes);
+        let msg = match dec.u8()? {
+            0 => Self::Describe,
+            1 => Self::OnLoad {
+                state_snapshot: dec.snapshot()?,
+            },
+            2 => {
+                let state_snapshot = dec.snapshot()?;
+                let tick = dec.u64()?;
+                let count = dec.u32()? as usize;
+                let mut events = Vec::with_capacity(count.min(4096));
+                for _ in 0..count {
+                    events.push(dec.core_event()?);
+                }
+                Self::OnTick {
+                    state_snapshot,
+                    tick,
+                    events,
+                }
+            }
+            3 => Self::Save {
+                state_snapshot: dec.snapshot()?,
+            },
+            4 => Self::Load {
+                state_snapshot: dec.snapshot()?,
+                incoming: dec.snapshot()?,
+            },
+            5 => Self::OnUnload {
+                state_snapshot: dec.snapshot()?,
+            },
+            6 => {
+                let resp = match dec.u8()? {
+                    0 => WorldQueryResponse::Voxel(dec.u16()?),
+                    1 => WorldQueryResponse::OptI32(if dec.bool()? {
+                        Some(dec.i32()?)
+                    } else {
+                        None
+                    }),
+                    2 => WorldQueryResponse::OptTransform(if dec.bool()? {
+                        Some(dec.transform()?)
+                    } else {
+                        None
+                    }),
+                    3 => WorldQueryResponse::Bool(dec.bool()?),
+                    4 => {
+                        let count = dec.u32()? as usize;
+                        let mut list = Vec::with_capacity(count.min(4096));
+                        for _ in 0..count {
+                            list.push(dec.entity()?);
+                        }
+                        WorldQueryResponse::Entities(list)
+                    }
+                    5 => WorldQueryResponse::OptEntity(if dec.bool()? {
+                        Some(dec.entity()?)
+                    } else {
+                        None
+                    }),
+                    _ => return Err(CodecError::InvalidValue("invalid WorldQueryResponse tag")),
+                };
+                Self::QueryResponse(resp)
+            }
+            7 => {
+                let resp = match dec.u8()? {
+                    0 => {
+                        if dec.bool()? {
+                            let opt = if dec.bool()? {
+                                Some(dec.bytes()?)
+                            } else {
+                                None
+                            };
+                            StoreWireResponse::OptBytes(Ok(opt))
+                        } else {
+                            StoreWireResponse::OptBytes(Err(dec.store_wire_error()?))
+                        }
+                    }
+                    1 => {
+                        if dec.bool()? {
+                            StoreWireResponse::Unit(Ok(()))
+                        } else {
+                            StoreWireResponse::Unit(Err(dec.store_wire_error()?))
+                        }
+                    }
+                    2 => {
+                        if dec.bool()? {
+                            StoreWireResponse::Bool(Ok(dec.bool()?))
+                        } else {
+                            StoreWireResponse::Bool(Err(dec.store_wire_error()?))
+                        }
+                    }
+                    3 => {
+                        if dec.bool()? {
+                            let opt = if dec.bool()? {
+                                Some((dec.u64()?, dec.bytes()?))
+                            } else {
+                                None
+                            };
+                            StoreWireResponse::OptRawSchema(Ok(opt))
+                        } else {
+                            StoreWireResponse::OptRawSchema(Err(dec.store_wire_error()?))
+                        }
+                    }
+                    _ => return Err(CodecError::InvalidValue("invalid StoreWireResponse tag")),
+                };
+                Self::StoreResponse(resp)
+            }
+            _ => return Err(CodecError::InvalidValue("invalid HostToGuest tag")),
+        };
+        dec.finish()?;
+        Ok(msg)
+    }
+}

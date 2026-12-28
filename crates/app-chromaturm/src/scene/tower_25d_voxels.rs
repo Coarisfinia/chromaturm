@@ -1,0 +1,278 @@
+use chromaturm_core::{Simulation, VoxelPos};
+use slice_voxel_build::{
+    DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
+    MAT_NEON_CYAN, MAT_NEON_MAGENTA,
+};
+
+/// Dispatches `DesignateBuild` contracts for the 22-wide, 4-story cyberpunk tower (`x = 0..=21`).
+///
+/// - Floor 0 (Basement Server Vault): `y = 0..=3`, **8 tiles deep** (`z = -2..=5`).
+/// - Floor 1 (Street-Level Ramen & Vending Lounge): `y = 4..=8`, 6 tiles deep (`z = 0..=5`).
+/// - Floor 2 (Mid-Tower Capsule Flats): `y = 9..=13`, 6 tiles deep (`z = 0..=5`) with rear windows.
+/// - Floor 3 (Rooftop Terrace): `y = 14..=17`, 6 tiles deep (`z = 0..=5`), open to Acid Rain.
+/// - Front facade wall built at `z = 6` (`y = 0..=14`), auto-culled by `front_cutaway_z = Some(5)`.
+pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
+    let mut designate = |pos: VoxelPos, material| {
+        sim.dispatch_contract_command(&DesignateBuild { pos, material });
+    };
+
+    // -------------------------------------------------------------------------
+    // Floor 0: Basement / Sub-Level Server Vault (y = 0..=3, 8 tiles deep z = -2..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in -2..=5 {
+            let mat = if (z == 4 || z == -1) && (2..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else if z == 5 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else if (z == 1 || z == 2) && (3..=18).contains(&x) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 0, z), mat);
+        }
+    }
+    // Deep basement back wall (z = -2) & side walls (x = 0, x = 21) for y = 1..=3.
+    for y in 1..=3 {
+        for x in 0..=21 {
+            let mat = if x == 0 || x == 21 || x == 7 || x == 14 {
+                MAT_CHROME_STEEL
+            } else if y == 3 && (2..=5).contains(&x) || y == 3 && (16..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, -2), mat);
+        }
+        for z in -1..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), mat);
+            designate(VoxelPos::new(21, y, z), mat);
+        }
+    }
+    // Glowing cyan server racks recessed into the deep back half (z = -1..=0).
+    for rack_x in [3, 6, 9, 12, 15, 18] {
+        for y in 1..=3 {
+            designate(VoxelPos::new(rack_x, y, -1), MAT_CHROME_STEEL);
+            let core_mat = if y == 2 {
+                MAT_NEON_CYAN
+            } else {
+                MAT_CHROME_STEEL
+            };
+            designate(VoxelPos::new(rack_x, y, 0), core_mat);
+        }
+    }
+    // Basement ceiling slab over the deeper rear vault extension (z = -2..=-1, y = 4).
+    for x in 0..=21 {
+        for z in -2..=-1 {
+            designate(VoxelPos::new(x, 4, z), MAT_NEON_CONCRETE);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Floor 1: Street-Level Ramen & Vending Lounge (y = 4..=8, 6 tiles deep z = 0..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=9).contains(&x) {
+                MAT_NEON_AMBER
+            } else if z == 4 && (11..=19).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if (x == 10 || x == 11) && (1..=3).contains(&z) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 4, z), mat);
+        }
+    }
+    // Exterior cantilevered street-side catwalk balconies (x = -2..=-1 and x = 22..=23) at y = 4.
+    for z in 1..=4 {
+        designate(VoxelPos::new(-1, 4, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(-2, 4, z), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(22, 4, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(23, 4, z), MAT_CHROME_STEEL);
+    }
+    // Floor 1 back wall (z = 0) & side walls (x = 0, x = 21) for y = 5..=8.
+    for y in 5..=8 {
+        for x in 0..=21 {
+            let mat = if x == 0 || x == 21 || x == 10 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (2..=9).contains(&x) {
+                MAT_NEON_AMBER
+            } else if y == 7 && (12..=19).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if y == 8 && (2..=19).contains(&x) && x % 4 == 0 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 0), mat);
+        }
+        for z in 1..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (z == 2 || z == 3) {
+                MAT_NEON_AMBER
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), mat);
+            let right_mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if y == 7 && (z == 2 || z == 3) {
+                MAT_NEON_MAGENTA
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(21, y, z), right_mat);
+        }
+    }
+    // Simple blocky ramen bar counter (left side of Floor 1) + warm amber bar accent.
+    for x in 3..=8 {
+        designate(VoxelPos::new(x, 5, 2), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(x, 5, 1), MAT_NEON_AMBER);
+    }
+    // Sleek steel menu canopy above ramen bar with single warm amber accent.
+    for x in 3..=8 {
+        let mat = if x == 3 || x == 8 {
+            MAT_NEON_AMBER
+        } else {
+            MAT_CHROME_STEEL
+        };
+        designate(VoxelPos::new(x, 8, 2), mat);
+    }
+    // Right-side lounge crate/table near vending machine.
+    designate(VoxelPos::new(17, 5, 2), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(18, 5, 2), MAT_NEON_CONCRETE);
+    designate(VoxelPos::new(18, 6, 2), MAT_NEON_MAGENTA);
+
+    // -------------------------------------------------------------------------
+    // Floor 2: Mid-Tower Capsule Flats (y = 9..=13, 6 tiles deep z = 0..=5)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=9).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if z == 4 && (12..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 9, z), mat);
+        }
+    }
+    // Exterior side balcony on Floor 2 right side (catches acid rain outside the flat).
+    for z in 1..=4 {
+        designate(VoxelPos::new(22, 9, z), MAT_CATWALK_GRATE);
+        designate(VoxelPos::new(23, 9, z), MAT_CHROME_STEEL);
+    }
+    designate(VoxelPos::new(23, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(23, 10, 4), MAT_CHROME_STEEL);
+
+    // Floor 2 back wall (z = 0) with TWO rear window openings looking onto the rainy skyline!
+    for y in 10..=13 {
+        for x in 0..=21 {
+            let in_left_window = (3..=8).contains(&x) && (11..=12).contains(&y);
+            let in_right_window = (13..=18).contains(&x) && (11..=12).contains(&y);
+            if in_left_window || in_right_window {
+                continue;
+            }
+            let mat = if x == 0 || x == 21 || x == 11 {
+                MAT_CHROME_STEEL
+            } else if y == 10 && (3..=8).contains(&x) {
+                MAT_NEON_MAGENTA
+            } else if y == 10 && (13..=18).contains(&x) {
+                MAT_NEON_CYAN
+            } else if y == 13 && ((3..=8).contains(&x) || (13..=18).contains(&x)) {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 0), mat);
+        }
+        // Side walls (x = 0, x = 21) and central apartment divider wall (x = 11).
+        for z in 1..=5 {
+            let cap = if z == 5 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(0, y, z), cap);
+            designate(VoxelPos::new(11, y, z), cap);
+            designate(VoxelPos::new(21, y, z), cap);
+        }
+    }
+    // Simple blocky apartment desk/shelf units in Left & Right flats.
+    designate(VoxelPos::new(9, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(9, 11, 1), MAT_NEON_CYAN);
+    designate(VoxelPos::new(13, 10, 1), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(13, 11, 1), MAT_NEON_AMBER);
+
+    // -------------------------------------------------------------------------
+    // Floor 3: Rooftop Terrace (y = 14..=17, 6 tiles deep z = 0..=5, EXPOSED)
+    // -------------------------------------------------------------------------
+    for x in 0..=21 {
+        for z in 0..=5 {
+            let mat = if z == 5 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else if z == 4 && (2..=19).contains(&x) {
+                MAT_NEON_CYAN
+            } else if (8..=13).contains(&x) && (1..=3).contains(&z) {
+                MAT_CATWALK_GRATE
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, 14, z), mat);
+        }
+    }
+    // Low rooftop parapet along back and sides (y = 15) + corner amber beacons.
+    for x in 0..=21 {
+        let mat = if x == 0 || x == 21 {
+            MAT_CHROME_STEEL
+        } else {
+            MAT_NEON_CONCRETE
+        };
+        designate(VoxelPos::new(x, 15, 0), mat);
+    }
+    for z in 1..=5 {
+        designate(VoxelPos::new(0, 15, z), MAT_CHROME_STEEL);
+        designate(VoxelPos::new(21, 15, z), MAT_CHROME_STEEL);
+    }
+    designate(VoxelPos::new(0, 16, 0), MAT_NEON_AMBER);
+    designate(VoxelPos::new(21, 16, 0), MAT_NEON_AMBER);
+
+    // Glowing cyberpunk rooftop billboard frame at z = 0 (x = 11..=15, y = 16..=17),
+    // leaving open dark rainy skyline behind the exposed rooftop runner at x = 8.6.
+    designate(VoxelPos::new(11, 16, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(15, 16, 0), MAT_CHROME_STEEL);
+    for x in 12..=14 {
+        designate(VoxelPos::new(x, 16, 0), MAT_NEON_MAGENTA);
+        designate(VoxelPos::new(x, 17, 0), MAT_NEON_CYAN);
+    }
+    designate(VoxelPos::new(11, 17, 0), MAT_CHROME_STEEL);
+    designate(VoxelPos::new(15, 17, 0), MAT_CHROME_STEEL);
+
+    // -------------------------------------------------------------------------
+    // Real Front Facade Wall (z = 6, y = 0..=14) — auto-culled by front_cutaway_z = Some(5)!
+    // -------------------------------------------------------------------------
+    for y in 0..=14 {
+        for x in 0..=21 {
+            let mat = if y == 0 || y == 4 || y == 9 || y == 14 || x == 0 || x == 21 {
+                MAT_CHROME_STEEL
+            } else {
+                MAT_NEON_CONCRETE
+            };
+            designate(VoxelPos::new(x, y, 6), mat);
+        }
+    }
+}

@@ -1,0 +1,271 @@
+//! Slice manifests, WASI 0.3 Capability model, `slices_lock.toml` persistence,
+//! and Risk-Tiered Confirmation defaults (Architecture Section 7.A–7.C).
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use toml_util::{parse_toml_string, parse_toml_string_array, strip_toml_comment};
+
+use chromaturm_slice_sdk::{ElementRegistration, FallbackChain};
+
+/// Validates that a slice identifier is non-empty ASCII `[a-zA-Z0-9_-]`.
+///
+/// Prevents empty IDs, `.`/`..` traversal, or path separators (`/`, `\`) from
+/// escaping sandbox or staging directories when joined onto a base path.
+pub fn is_valid_slice_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Host capability declared in `manifest.toml` and brokered by the Thin Core.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    /// Implicit / auto-granted isolated sandbox directory (`fs:isolated`).
+    FsIsolated,
+    /// Host-side allowlist permitting outbound connections only to specific domains/ports.
+    NetworkDomains(Vec<String>),
+    /// Unrestricted outbound sockets (`network:full`).
+    NetworkFull,
+    /// Explicit host directory read access (`fs:read(path)`).
+    FsRead(String),
+    /// Explicit host directory write access (`fs:write(path)`).
+    FsWrite(String),
+    /// Sensitive lifecycle hooks (`host:privileged_events`).
+    HostPrivilegedEvents,
+}
+
+impl Capability {
+    /// Returns `true` if this capability requires explicit user opt-in (risk-tiered OFF default).
+    pub fn is_elevated(&self) -> bool {
+        !matches!(self, Self::FsIsolated)
+    }
+
+    /// Parses a capability token from `manifest.toml` or `slices_lock.toml`.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let s = raw.trim();
+        if s == "fs:isolated" {
+            return Ok(Self::FsIsolated);
+        }
+        if s == "network:full" {
+            return Ok(Self::NetworkFull);
+        }
+        if s == "host:privileged_events" {
+            return Ok(Self::HostPrivilegedEvents);
+        }
+        if let Some(inner) = s.strip_prefix("fs:read(").and_then(|v| v.strip_suffix(')')) {
+            if inner.is_empty() {
+                return Err("fs:read(...) requires a non-empty path".to_string());
+            }
+            return Ok(Self::FsRead(inner.to_string()));
+        }
+        if let Some(inner) = s
+            .strip_prefix("fs:write(")
+            .and_then(|v| v.strip_suffix(')'))
+        {
+            if inner.is_empty() {
+                return Err("fs:write(...) requires a non-empty path".to_string());
+            }
+            return Ok(Self::FsWrite(inner.to_string()));
+        }
+        if let Some(inner) = s
+            .strip_prefix("network:domains(")
+            .and_then(|v| v.strip_suffix(')'))
+        {
+            let mut domains: Vec<String> = inner
+                .split(',')
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty())
+                .collect();
+            if domains.is_empty() {
+                return Err("network:domains(...) requires at least one domain".to_string());
+            }
+            domains.sort();
+            domains.dedup();
+            return Ok(Self::NetworkDomains(domains));
+        }
+        Err(format!("unknown capability '{raw}'"))
+    }
+
+    pub fn to_canonical_string(&self) -> String {
+        match self {
+            Self::FsIsolated => "fs:isolated".to_string(),
+            Self::NetworkDomains(domains) => format!("network:domains({})", domains.join(",")),
+            Self::NetworkFull => "network:full".to_string(),
+            Self::FsRead(path) => format!("fs:read({path})"),
+            Self::FsWrite(path) => format!("fs:write({path})"),
+            Self::HostPrivilegedEvents => "host:privileged_events".to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_canonical_string())
+    }
+}
+
+/// Element fallback declaration parsed from a slice's `manifest.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestElement {
+    pub id: String,
+    pub tags: Vec<String>,
+    pub fallbacks: FallbackChain,
+}
+
+impl ManifestElement {
+    /// Converts a parsed manifest element into an SDK [`ElementRegistration`].
+    pub fn to_element_registration(&self) -> ElementRegistration {
+        let mut reg = ElementRegistration::new(self.id.clone(), self.fallbacks.clone());
+        for tag in &self.tags {
+            reg = reg.with_tag(tag.clone());
+        }
+        reg
+    }
+}
+
+/// Parsed `manifest.toml` describing a uniform Chromaturm slice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SliceManifest {
+    pub id: String,
+    pub version: String,
+    pub description: String,
+    pub wasm_entry: Option<String>,
+    pub capabilities: Vec<Capability>,
+    pub elements: Vec<ManifestElement>,
+}
+
+impl SliceManifest {
+    /// Returns the sorted set of elevated (non-implicit) capabilities requested by this slice.
+    pub fn elevated_capabilities(&self) -> BTreeSet<Capability> {
+        self.capabilities
+            .iter()
+            .filter(|c| c.is_elevated())
+            .cloned()
+            .collect()
+    }
+
+    /// Parses a slice `manifest.toml` document (minimal, zero-dependency TOML subset).
+    pub fn parse_toml(input: &str) -> Result<Self, String> {
+        let mut id = None;
+        let mut version = None;
+        let mut description = String::new();
+        let mut wasm_entry = None;
+        let mut capabilities = Vec::new();
+        let mut elements: Vec<ManifestElement> = Vec::new();
+
+        enum Section {
+            Root,
+            Element {
+                id: Option<String>,
+                tags: Vec<String>,
+                fallbacks: Vec<String>,
+            },
+        }
+
+        let finalize_element =
+            |section: Section, elements: &mut Vec<ManifestElement>| -> Result<(), String> {
+                if let Section::Element {
+                    id,
+                    tags,
+                    fallbacks,
+                } = section
+                {
+                    let elem_id = id.ok_or("[[elements]] entry is missing 'id'")?;
+                    let chain = FallbackChain::from_entries(&fallbacks)?;
+                    elements.push(ManifestElement {
+                        id: elem_id,
+                        tags,
+                        fallbacks: chain,
+                    });
+                }
+                Ok(())
+            };
+
+        let mut section = Section::Root;
+
+        for (line_no, raw_line) in input.lines().enumerate() {
+            let line = strip_toml_comment(raw_line).trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line == "[[elements]]" {
+                finalize_element(section, &mut elements)?;
+                section = Section::Element {
+                    id: None,
+                    tags: Vec::new(),
+                    fallbacks: Vec::new(),
+                };
+                continue;
+            }
+            if line.starts_with('[') {
+                finalize_element(section, &mut elements)?;
+                section = Section::Root;
+                continue;
+            }
+
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("line {}: expected key = value", line_no + 1))?;
+            let key = key.trim();
+            let value = value.trim();
+
+            match &mut section {
+                Section::Root => match key {
+                    "id" => id = Some(parse_toml_string(value)?),
+                    "version" => version = Some(parse_toml_string(value)?),
+                    "description" => description = parse_toml_string(value)?,
+                    "wasm" => wasm_entry = Some(parse_toml_string(value)?),
+                    "capabilities" => {
+                        let raw_caps = parse_toml_string_array(value)?;
+                        for raw in raw_caps {
+                            capabilities.push(Capability::parse(&raw)?);
+                        }
+                    }
+                    _ => {}
+                },
+                Section::Element {
+                    id: elem_id,
+                    tags,
+                    fallbacks,
+                } => match key {
+                    "id" => *elem_id = Some(parse_toml_string(value)?),
+                    "tags" => *tags = parse_toml_string_array(value)?,
+                    "fallbacks" => *fallbacks = parse_toml_string_array(value)?,
+                    _ => {}
+                },
+            }
+        }
+
+        finalize_element(section, &mut elements)?;
+
+        let id = id.ok_or("manifest.toml missing required field 'id'")?;
+        if !is_valid_slice_id(&id) {
+            return Err(format!(
+                "manifest.toml has invalid slice id '{id}': must be non-empty ASCII [a-zA-Z0-9_-]"
+            ));
+        }
+        let version = version.ok_or("manifest.toml missing required field 'version'")?;
+
+        Ok(Self {
+            id,
+            version,
+            description,
+            wasm_entry,
+            capabilities,
+            elements,
+        })
+    }
+}
+
+mod lock;
+mod toml_util;
+
+pub use lock::{
+    LockedSliceEntry, PermissionDiff, RiskAssessment, SliceChangeKind, SlicesLock, ToggleDefault,
+    assess_removed_slice, assess_slice_change,
+};
+
+#[cfg(test)]
+mod tests;
