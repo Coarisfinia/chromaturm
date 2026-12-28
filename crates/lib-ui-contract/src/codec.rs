@@ -38,16 +38,6 @@ pub(crate) fn write_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-pub(crate) fn write_opt_str(out: &mut Vec<u8>, s: Option<&str>) {
-    match s {
-        Some(val) => {
-            out.push(1);
-            write_str(out, val);
-        }
-        None => out.push(0),
-    }
-}
-
 /// Bounds-checked sequential wire reader shared by `lib-ui-contract` and `slice-ui-base`.
 #[derive(Debug)]
 pub struct UiByteReader<'a> {

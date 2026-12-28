@@ -1,23 +1,23 @@
 //! Roundtrip & wire-bounds tests for `lib-ui-contract`.
 
+use std::collections::BTreeSet;
+
 use chromaturm_slice_sdk::{
     CodecError, ContractError, EntityId, SchemaTyped, SliceContractCommand, SliceContractEvent,
 };
 use lib_ui_contract::{
-    CloseDocsPopoverCmd, OpenDocsPopoverCmd, RegisterUiPanelCmd, RemoveUiPanelCmd, SelectPawnCmd,
-    UiAction, UiDock, UiFocusState, UiModifierDoc, UiNode, UiPanel, UiPopover, UiTone, UiTree,
-    UiTreeUpdatedEvent,
+    RegisterUiPanelCmd, RemoveUiPanelCmd, SelectPawnCmd, ToggleExpandCmd, UiAccordionDetail,
+    UiAction, UiChip, UiDock, UiFocusState, UiModifierDoc, UiNode, UiPanel, UiSourceCardKind,
+    UiTone, UiTree, UiTreeUpdatedEvent,
 };
 
-fn sample_popover() -> UiPopover {
-    UiPopover {
-        topic_id: "stat:slice_stat_baseline:tempo".into(),
-        title: "Tempo".into(),
+fn sample_detail() -> UiAccordionDetail {
+    UiAccordionDetail {
         summary: "Physical pace, reflexes, work & movement cadence.".into(),
-        value_line: "Effective: 32.0 (Base 15.0 + Modifiers +17.0)".into(),
-        ceiling_line: "Ceiling: 36.0 (Base 30.0 + Overclock +6.0)".into(),
+        math_line: "Base 15.0 + Modifiers +17.0 = 32.0".into(),
+        ceiling_line: "Ceiling 36.0 = Base 30 + Overclock +6.0 — 30+ ACTIVE".into(),
         modifiers: vec![UiModifierDoc {
-            label: "caffeine_tempo_jolt".into(),
+            label: "Caffeine Tempo Jolt".into(),
             flat_delta: 4.0,
             max_delta: 0.0,
             remaining_ticks: Some(18),
@@ -40,20 +40,46 @@ fn sample_panel() -> UiPanel {
         nodes: vec![
             UiNode::SectionHeader("CORE BASELINE (0-30+)".into()),
             UiNode::StatRow {
+                item_id: "stat:slice_stat_baseline:tempo".into(),
                 stat_id: 42,
                 label: "Tempo".into(),
                 value: 32.0,
+                net_delta: 17.0,
                 min: 0.0,
                 base_max: 30.0,
                 effective_max: 36.0,
-                help_topic_id: Some("stat:slice_stat_baseline:tempo".into()),
-                accent_tag: UiTone::Amber,
+                accent_tag: UiTone::Magenta,
+                detail: Some(sample_detail()),
             },
-            UiNode::ModifierRow {
-                label: "caffeine_tempo_jolt".into(),
-                delta: 4.0,
-                max_delta: 0.0,
+            UiNode::SourceCard {
+                item_id: "source:slice-coffee".into(),
+                title: "Caffeinated".into(),
                 source_slice: "slice-coffee".into(),
+                accent_tag: UiTone::Amber,
+                kind: UiSourceCardKind::TimedCondition {
+                    remaining_ticks: 18,
+                    max_ticks: 20,
+                },
+                chips: vec![
+                    UiChip::new("+4 Tempo", UiTone::Green),
+                    UiChip::new("-3 Stability", UiTone::Danger),
+                ],
+                detail: Some(sample_detail()),
+            },
+            UiNode::SourceCard {
+                item_id: "source:slice-nanomesh".into(),
+                title: "Nanomesh Active".into(),
+                source_slice: "slice-nanomesh".into(),
+                accent_tag: UiTone::Cyan,
+                kind: UiSourceCardKind::PassiveAugment {
+                    badge: "AUGMENT".into(),
+                    damaged_hp: Some((22.0, 30.0)),
+                },
+                chips: vec![
+                    UiChip::new("+5 Stability", UiTone::Green),
+                    UiChip::new("-3 Bandwidth", UiTone::Danger),
+                ],
+                detail: None,
             },
             UiNode::KeyValue {
                 key: "Focus".into(),
@@ -64,8 +90,8 @@ fn sample_panel() -> UiPanel {
                 tone: UiTone::Magenta,
             },
             UiNode::Button {
-                label: "Inspect".into(),
-                action: UiAction::OpenPopover("stat:slice_stat_baseline:tempo".into()),
+                label: "Toggle Tempo".into(),
+                action: UiAction::ToggleExpand("stat:slice_stat_baseline:tempo".into()),
             },
         ],
     }
@@ -74,11 +100,15 @@ fn sample_panel() -> UiPanel {
 #[test]
 fn ui_tree_and_focus_state_roundtrip() {
     let pawn = EntityId::new(4, 1);
+    let mut expanded_ids = BTreeSet::new();
+    expanded_ids.insert("stat:slice_stat_baseline:tempo".into());
+    expanded_ids.insert("source:slice-coffee".into());
+
     let tree = UiTree {
         top_bar_title: "CHROMATURM // ENCLAVE HUD".into(),
         selected_pawn: Some(pawn),
         panels: vec![sample_panel()],
-        active_popover: Some(sample_popover()),
+        expanded_ids: expanded_ids.clone(),
     };
     let encoded = tree.encode();
     let decoded = UiTree::decode(&encoded).expect("UiTree decodes cleanly");
@@ -86,7 +116,7 @@ fn ui_tree_and_focus_state_roundtrip() {
 
     let focus = UiFocusState {
         selected_pawn: Some(pawn),
-        open_popover_topic: Some("stat:slice_stat_baseline:tempo".into()),
+        expanded_ids,
     };
     let encoded_focus = focus.encode();
     let decoded_focus = UiFocusState::decode(&encoded_focus).expect("UiFocusState decodes");
@@ -97,7 +127,7 @@ fn ui_tree_and_focus_state_roundtrip() {
 fn contract_commands_and_events_roundtrip_and_reject_corrupt_bytes() {
     let pawn = EntityId::new(2, 1);
 
-    let reg = RegisterUiPanelCmd::new(sample_panel()).with_popovers(vec![sample_popover()]);
+    let reg = RegisterUiPanelCmd::new(sample_panel());
     assert_eq!(
         reg.to_envelope().decode::<RegisterUiPanelCmd>().unwrap(),
         reg
@@ -109,37 +139,31 @@ fn contract_commands_and_events_roundtrip_and_reject_corrupt_bytes() {
     let sel = SelectPawnCmd { pawn: Some(pawn) };
     assert_eq!(sel.to_envelope().decode::<SelectPawnCmd>().unwrap(), sel);
 
-    let open = OpenDocsPopoverCmd::new("stat:slice_stat_baseline:tempo");
+    let toggle = ToggleExpandCmd::new("stat:slice_stat_baseline:tempo");
     assert_eq!(
-        open.to_envelope().decode::<OpenDocsPopoverCmd>().unwrap(),
-        open
-    );
-
-    let close = CloseDocsPopoverCmd;
-    assert_eq!(
-        close.to_envelope().decode::<CloseDocsPopoverCmd>().unwrap(),
-        close
+        toggle.to_envelope().decode::<ToggleExpandCmd>().unwrap(),
+        toggle
     );
     assert_eq!(
-        CloseDocsPopoverCmd::decode_contract(&[1]),
-        Err(CodecError::TrailingBytes)
+        ToggleExpandCmd::decode_contract(&[0, 0, 0, 0]),
+        Err(CodecError::InvalidValue("identifier must not be empty"))
     );
 
     let evt = UiTreeUpdatedEvent {
         tick: 7,
         panel_count: 1,
         selected_pawn: Some(pawn),
-        active_popover_topic: Some("stat:slice_stat_baseline:tempo".into()),
+        expanded_count: 1,
     };
     assert_eq!(
         evt.to_envelope().decode::<UiTreeUpdatedEvent>().unwrap(),
         evt
     );
 
-    let mut bad = open.to_envelope();
+    let mut bad = toggle.to_envelope();
     bad.schema_hash ^= 1;
     assert!(matches!(
-        bad.decode::<OpenDocsPopoverCmd>(),
+        bad.decode::<ToggleExpandCmd>(),
         Err(ContractError::SchemaMismatch { .. })
     ));
 }

@@ -1,11 +1,13 @@
 //! Tier 3 `SchemaTyped` snapshots & Tier 4 contract commands/events for `lib-ui-contract`.
 
+use std::collections::BTreeSet;
+
 use chromaturm_slice_sdk::{
     CodecError, EntityId, SchemaTyped, SliceContractCommand, SliceContractEvent, fnv1a_64_str,
 };
 
-use crate::codec::{UiByteReader, write_opt_entity, write_opt_str, write_str, write_u32_len};
-use crate::{MAX_PANELS, MAX_POPOVERS_PER_PANEL, UiPanel, UiPopover};
+use crate::codec::{UiByteReader, write_opt_entity, write_str, write_u32_len};
+use crate::{MAX_EXPANDED_IDS, MAX_PANELS, UiPanel};
 
 /// Composed HUD snapshot published by `slice-ui-base` and rendered by `core-shell`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -13,11 +15,12 @@ pub struct UiTree {
     pub top_bar_title: String,
     pub selected_pawn: Option<EntityId>,
     pub panels: Vec<UiPanel>,
-    pub active_popover: Option<UiPopover>,
+    /// Accordion item IDs currently unfolded in-place.
+    pub expanded_ids: BTreeSet<String>,
 }
 
 impl SchemaTyped for UiTree {
-    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_tree:v1";
+    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_tree:v2";
 
     fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(256);
@@ -27,12 +30,9 @@ impl SchemaTyped for UiTree {
         for panel in &self.panels {
             panel.encode_bytes(&mut out);
         }
-        match &self.active_popover {
-            Some(pop) => {
-                out.push(1);
-                pop.encode_bytes(&mut out);
-            }
-            None => out.push(0),
+        write_u32_len(&mut out, self.expanded_ids.len());
+        for id in &self.expanded_ids {
+            write_str(&mut out, id);
         }
         out
     }
@@ -51,102 +51,95 @@ impl SchemaTyped for UiTree {
         for _ in 0..panel_count {
             panels.push(UiPanel::decode_from(&mut reader)?);
         }
-        let active_popover = match reader.read_u8()? {
-            0 => None,
-            1 => Some(UiPopover::decode_from(&mut reader)?),
-            _ => return Err(CodecError::InvalidValue("Option tag must be 0 or 1")),
-        };
+        let expanded_count = reader.read_u32()? as usize;
+        if expanded_count > MAX_EXPANDED_IDS {
+            return Err(CodecError::InvalidValue(
+                "UiTree expanded_ids count exceeds maximum",
+            ));
+        }
+        let mut expanded_ids = BTreeSet::new();
+        for _ in 0..expanded_count {
+            expanded_ids.insert(reader.read_non_empty_id()?);
+        }
         reader.finish()?;
         Ok(Self {
             top_bar_title,
             selected_pawn,
             panels,
-            active_popover,
+            expanded_ids,
         })
     }
 }
 
-/// Lightweight focus/popover state published at [`crate::UI_FOCUS_KEY`] for feature slices.
+/// Lightweight focus & expanded-accordion state published at [`crate::UI_FOCUS_KEY`] for slices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiFocusState {
     pub selected_pawn: Option<EntityId>,
-    pub open_popover_topic: Option<String>,
+    pub expanded_ids: BTreeSet<String>,
 }
 
 impl SchemaTyped for UiFocusState {
-    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_focus_state:v1";
+    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_focus_state:v2";
 
     fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(32);
         write_opt_entity(&mut out, self.selected_pawn);
-        write_opt_str(&mut out, self.open_popover_topic.as_deref());
+        write_u32_len(&mut out, self.expanded_ids.len());
+        for id in &self.expanded_ids {
+            write_str(&mut out, id);
+        }
         out
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = UiByteReader::new(bytes);
         let selected_pawn = reader.read_opt_entity()?;
-        let open_popover_topic = reader.read_opt_id()?;
+        let expanded_count = reader.read_u32()? as usize;
+        if expanded_count > MAX_EXPANDED_IDS {
+            return Err(CodecError::InvalidValue(
+                "UiFocusState expanded_ids count exceeds maximum",
+            ));
+        }
+        let mut expanded_ids = BTreeSet::new();
+        for _ in 0..expanded_count {
+            expanded_ids.insert(reader.read_non_empty_id()?);
+        }
         reader.finish()?;
         Ok(Self {
             selected_pawn,
-            open_popover_topic,
+            expanded_ids,
         })
     }
 }
 
-/// Registers or replaces a vertical feature slice's UI panel (and any live `(?)` popovers it provides).
+/// Registers or replaces a vertical feature slice's UI panel (including inline accordion details).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegisterUiPanelCmd {
     pub panel: UiPanel,
-    pub popovers: Vec<UiPopover>,
 }
 
 impl RegisterUiPanelCmd {
     pub fn new(panel: UiPanel) -> Self {
-        Self {
-            panel,
-            popovers: Vec::new(),
-        }
-    }
-
-    pub fn with_popovers(mut self, popovers: Vec<UiPopover>) -> Self {
-        self.popovers = popovers;
-        self
+        Self { panel }
     }
 }
 
 impl SliceContractCommand for RegisterUiPanelCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:ui-base/register-panel@0.1.0";
-    const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:ui-base/register-panel@0.1.0|RegisterUiPanelCmd(panel:UiPanel,popovers:Vec<UiPopover>)",
-    );
+    const INTERFACE_ID: &'static str = "chromaturm:ui-base/register-panel@0.2.0";
+    const SCHEMA_HASH: u64 =
+        fnv1a_64_str("chromaturm:ui-base/register-panel@0.2.0|RegisterUiPanelCmd(panel:UiPanel)");
 
     fn encode_contract(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(256);
         self.panel.encode_bytes(&mut out);
-        write_u32_len(&mut out, self.popovers.len());
-        for pop in &self.popovers {
-            pop.encode_bytes(&mut out);
-        }
         out
     }
 
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = UiByteReader::new(bytes);
         let panel = UiPanel::decode_from(&mut reader)?;
-        let pop_count = reader.read_u32()? as usize;
-        if pop_count > MAX_POPOVERS_PER_PANEL {
-            return Err(CodecError::InvalidValue(
-                "RegisterUiPanelCmd popovers count exceeds maximum",
-            ));
-        }
-        let mut popovers = Vec::with_capacity(pop_count);
-        for _ in 0..pop_count {
-            popovers.push(UiPopover::decode_from(&mut reader)?);
-        }
         reader.finish()?;
-        Ok(Self { panel, popovers })
+        Ok(Self { panel })
     }
 }
 
@@ -216,57 +209,36 @@ impl SliceContractCommand for SelectPawnCmd {
     }
 }
 
-/// Opens a `(?)` live docs popover by topic ID in `slice-ui-base`.
+/// Toggles an inline click-to-unfold accordion item (`StatRow` or `SourceCard`) in `slice-ui-base`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenDocsPopoverCmd {
-    pub topic_id: String,
+pub struct ToggleExpandCmd {
+    pub item_id: String,
 }
 
-impl OpenDocsPopoverCmd {
-    pub fn new(topic_id: impl Into<String>) -> Self {
+impl ToggleExpandCmd {
+    pub fn new(item_id: impl Into<String>) -> Self {
         Self {
-            topic_id: topic_id.into(),
+            item_id: item_id.into(),
         }
     }
 }
 
-impl SliceContractCommand for OpenDocsPopoverCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:ui-base/open-docs-popover@0.1.0";
+impl SliceContractCommand for ToggleExpandCmd {
+    const INTERFACE_ID: &'static str = "chromaturm:ui-base/toggle-expand@0.1.0";
     const SCHEMA_HASH: u64 =
-        fnv1a_64_str("chromaturm:ui-base/open-docs-popover@0.1.0|OpenDocsPopoverCmd(topic_id:str)");
+        fnv1a_64_str("chromaturm:ui-base/toggle-expand@0.1.0|ToggleExpandCmd(item_id:str)");
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(4 + self.topic_id.len());
-        write_str(&mut out, &self.topic_id);
+        let mut out = Vec::with_capacity(4 + self.item_id.len());
+        write_str(&mut out, &self.item_id);
         out
     }
 
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = UiByteReader::new(bytes);
-        let topic_id = reader.read_non_empty_id()?;
+        let item_id = reader.read_non_empty_id()?;
         reader.finish()?;
-        Ok(Self { topic_id })
-    }
-}
-
-/// Closes any currently open `(?)` docs popover in `slice-ui-base`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CloseDocsPopoverCmd;
-
-impl SliceContractCommand for CloseDocsPopoverCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:ui-base/close-docs-popover@0.1.0";
-    const SCHEMA_HASH: u64 =
-        fnv1a_64_str("chromaturm:ui-base/close-docs-popover@0.1.0|CloseDocsPopoverCmd()");
-
-    fn encode_contract(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
-        if !bytes.is_empty() {
-            return Err(CodecError::TrailingBytes);
-        }
-        Ok(Self)
+        Ok(Self { item_id })
     }
 }
 
@@ -276,21 +248,21 @@ pub struct UiTreeUpdatedEvent {
     pub tick: u64,
     pub panel_count: u32,
     pub selected_pawn: Option<EntityId>,
-    pub active_popover_topic: Option<String>,
+    pub expanded_count: u32,
 }
 
 impl SliceContractEvent for UiTreeUpdatedEvent {
-    const INTERFACE_ID: &'static str = "chromaturm:ui-base/ui-tree-updated@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:ui-base/ui-tree-updated@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:ui-base/ui-tree-updated@0.1.0|UiTreeUpdatedEvent(tick:u64,panel_count:u32,selected_pawn:opt_u64,active_popover_topic:opt_str)",
+        "chromaturm:ui-base/ui-tree-updated@0.2.0|UiTreeUpdatedEvent(tick:u64,panel_count:u32,selected_pawn:opt_u64,expanded_count:u32)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32);
+        let mut out = Vec::with_capacity(28);
         out.extend_from_slice(&self.tick.to_le_bytes());
         out.extend_from_slice(&self.panel_count.to_le_bytes());
         write_opt_entity(&mut out, self.selected_pawn);
-        write_opt_str(&mut out, self.active_popover_topic.as_deref());
+        out.extend_from_slice(&self.expanded_count.to_le_bytes());
         out
     }
 
@@ -299,13 +271,13 @@ impl SliceContractEvent for UiTreeUpdatedEvent {
         let tick = reader.read_u64()?;
         let panel_count = reader.read_u32()?;
         let selected_pawn = reader.read_opt_entity()?;
-        let active_popover_topic = reader.read_opt_id()?;
+        let expanded_count = reader.read_u32()?;
         reader.finish()?;
         Ok(Self {
             tick,
             panel_count,
             selected_pawn,
-            active_popover_topic,
+            expanded_count,
         })
     }
 }

@@ -1,0 +1,93 @@
+use std::collections::BTreeSet;
+
+use chromaturm_core::{CoreCommand, EntityId};
+use lib_ui_contract::{
+    ToggleExpandCmd, UiAccordionDetail, UiAction, UiChip, UiDock, UiNode, UiPanel,
+    UiSourceCardKind, UiTone, UiTree,
+};
+
+use super::{draw_ui_tree, ui_action_to_core_command};
+
+#[test]
+fn toggle_expand_action_translates_to_typed_contract_command() {
+    let cmd = ui_action_to_core_command(&UiAction::ToggleExpand(
+        "stat:slice_stat_baseline:tempo".into(),
+    ))
+    .expect("ToggleExpand translates to CoreCommand");
+    match cmd {
+        CoreCommand::DispatchContract(env) => {
+            let decoded = env
+                .decode::<ToggleExpandCmd>()
+                .expect("decodes as ToggleExpandCmd");
+            assert_eq!(decoded.item_id, "stat:slice_stat_baseline:tempo");
+        }
+        other => panic!("expected DispatchContract, got {other:?}"),
+    }
+}
+
+#[test]
+fn draw_ui_tree_renders_expanded_accordion_and_conditional_equipment_hp() {
+    let ctx = egui::Context::default();
+    let mut expanded_ids = BTreeSet::new();
+    expanded_ids.insert("stat:tempo".into());
+
+    let make_tree = |damaged_hp: Option<(f32, f32)>| UiTree {
+        top_bar_title: "CHROMATURM // TEST".into(),
+        selected_pawn: Some(EntityId::new(1, 1)),
+        expanded_ids: expanded_ids.clone(),
+        panels: vec![UiPanel {
+            panel_id: "pawn-stats".into(),
+            owner_slice: "slice-pawn-stats".into(),
+            title: "PAWN STATS".into(),
+            dock: UiDock::Right,
+            order: 10,
+            nodes: vec![
+                UiNode::StatRow {
+                    item_id: "stat:tempo".into(),
+                    stat_id: 1,
+                    label: "Tempo".into(),
+                    value: 32.0,
+                    net_delta: 17.0,
+                    min: 0.0,
+                    base_max: 30.0,
+                    effective_max: 36.0,
+                    accent_tag: UiTone::Magenta,
+                    detail: Some(UiAccordionDetail {
+                        summary: "Physical pace.".into(),
+                        math_line: "Base 15.0 + Modifiers +17.0 = 32.0".into(),
+                        ceiling_line: "Ceiling 36.0 — 30+ ACTIVE".into(),
+                        modifiers: Vec::new(),
+                        influences: vec!["Canned Synth-Coffee: +4 Tempo".into()],
+                    }),
+                },
+                UiNode::SourceCard {
+                    item_id: "source:nanomesh".into(),
+                    title: "Nanomesh Active".into(),
+                    source_slice: "slice-nanomesh".into(),
+                    accent_tag: UiTone::Cyan,
+                    kind: UiSourceCardKind::PassiveAugment {
+                        badge: "AUGMENT".into(),
+                        damaged_hp,
+                    },
+                    chips: vec![UiChip::new("+5 Stability", UiTone::Green)],
+                    detail: None,
+                },
+            ],
+        }],
+    };
+
+    // Full HP (damaged_hp: None) vs Damaged HP (damaged_hp: Some((22.0, 30.0))):
+    // Damaged card renders extra shapes (the durability bar + `22 / 30` text).
+    let full_out = ctx.run(egui::RawInput::default(), |c| {
+        let _ = draw_ui_tree(c, &make_tree(None));
+    });
+    let damaged_out = ctx.run(egui::RawInput::default(), |c| {
+        let _ = draw_ui_tree(c, &make_tree(Some((22.0, 30.0))));
+    });
+    assert!(
+        damaged_out.shapes.len() > full_out.shapes.len(),
+        "damaged equipment card must emit additional HP bar & number shapes ({} vs {})",
+        damaged_out.shapes.len(),
+        full_out.shapes.len()
+    );
+}
