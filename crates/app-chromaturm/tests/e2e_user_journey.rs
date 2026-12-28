@@ -732,10 +732,21 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         );
     }
 
-    let stress_budget = PerfBudget {
-        max_p95_tick_us: 25_000,
-        max_single_tick_us: 50_000,
-        slice_soft_warn_us: SLICE_SOFT_WARN_US,
+    // Release builds enforce the tight 20 Hz simulation tick budget; unoptimized debug
+    // builds on shared CI VMs get extra headroom for single-tick OS preemption spikes
+    // while still catching O(N^2) regressions across 200+ pawns.
+    let stress_budget = if cfg!(debug_assertions) {
+        PerfBudget {
+            max_p95_tick_us: 40_000,
+            max_single_tick_us: 150_000,
+            slice_soft_warn_us: SLICE_SOFT_WARN_US,
+        }
+    } else {
+        PerfBudget {
+            max_p95_tick_us: 25_000,
+            max_single_tick_us: 50_000,
+            slice_soft_warn_us: SLICE_SOFT_WARN_US,
+        }
     };
     perf.check_budget(&stress_budget)
         .unwrap_or_else(|violation| {

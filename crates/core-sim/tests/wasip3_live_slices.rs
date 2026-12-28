@@ -60,7 +60,10 @@ fn ensure_real_wasip3_slices_built() -> PathBuf {
     BUILT_DIR
         .get_or_init(|| {
             let root = workspace_root();
-            let out_dir = root.join("target/wasm32-wasip3/release");
+            let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("target"));
+            let out_dir = target_dir.join("wasm32-wasip3/release");
             let targets = [
                 ("slice-voxel-build", "slice_voxel_build"),
                 ("slice-faulty-vending", "slice_faulty_vending"),
