@@ -5,8 +5,8 @@ use chromaturm_core::{
     SliceError, Snapshot, SpawnEntityCmd, TickOutput, Transform, TypedStore, WorldQuery,
 };
 use lib_ui_contract::{
-    CloseDocsPopoverCmd, OpenDocsPopoverCmd, RegisterUiPanelCmd, RemoveUiPanelCmd, UI_TREE_KEY,
-    UiDock, UiNode, UiPanel, UiPopover,
+    CloseDocsPopoverCmd, OpenDocsPopoverCmd, RegisterUiPanelCmd, RemoveUiPanelCmd, UI_FOCUS_KEY,
+    UI_TREE_KEY, UiDock, UiNode, UiPanel, UiPopover,
 };
 use slice_ui_base::UiBaseSlice;
 
@@ -163,5 +163,42 @@ fn unmount_event_strips_owned_panels_and_closes_orphaned_popover_and_save_load()
     sim.sim_tick();
     let tree_after = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
     assert!(tree_after.panels.is_empty());
+    assert!(tree_after.active_popover.is_none());
+}
+
+#[test]
+fn remove_ui_panel_clears_orphaned_popover_topic_so_reregister_stays_closed() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+
+    let reg = RegisterUiPanelCmd::new(test_panel("p1", "slice-alpha", UiDock::Right, 1))
+        .with_popovers(vec![test_popover("topic:a", "Topic A")]);
+    sim.dispatch_contract_command(&reg);
+    sim.dispatch_contract_command(&OpenDocsPopoverCmd::new("topic:a"));
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(UI_FOCUS_KEY)
+            .unwrap()
+            .unwrap()
+            .open_popover_topic
+            .as_deref(),
+        Some("topic:a")
+    );
+
+    // Removing the panel must clear BOTH active_popover and open_popover_topic.
+    sim.dispatch_contract_command(&RemoveUiPanelCmd::new("p1", "slice-alpha"));
+    sim.sim_tick();
+    let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
+    let focus = sim.store().get(UI_FOCUS_KEY).unwrap().unwrap();
+    assert!(tree.panels.is_empty());
+    assert!(tree.active_popover.is_none());
+    assert!(focus.open_popover_topic.is_none());
+
+    // Re-registering the panel must NOT unexpectedly re-open the previously closed popover.
+    sim.dispatch_contract_command(&reg);
+    sim.sim_tick();
+    let tree_after = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
+    assert_eq!(tree_after.panels.len(), 1);
     assert!(tree_after.active_popover.is_none());
 }

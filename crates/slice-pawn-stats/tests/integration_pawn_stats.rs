@@ -982,3 +982,100 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
         vec!["Canned Synth-Coffee: +4 Tempo / -3 Stability"]
     );
 }
+
+#[test]
+fn pawn_stats_emits_remove_panel_when_all_pawns_despawn_and_reregisters_on_spawn() {
+    use chromaturm_slice_sdk::{ContractTopic, SliceError, Snapshot, decode_contract_commands};
+    use lib_ui_contract::{RegisterUiPanelCmd, RemoveUiPanelCmd};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Default)]
+    struct UiProbe {
+        registered: Arc<Mutex<usize>>,
+        removed: Arc<Mutex<usize>>,
+    }
+
+    impl Slice for UiProbe {
+        fn id(&self) -> &'static str {
+            "slice-ui-probe"
+        }
+
+        fn subscriptions(&self) -> &[EventTopic] {
+            &[]
+        }
+
+        fn handled_contract_commands(&self) -> &[ContractTopic] {
+            const CMDS: &[ContractTopic] = &[
+                ContractTopic::of_command::<RegisterUiPanelCmd>(),
+                ContractTopic::of_command::<RemoveUiPanelCmd>(),
+            ];
+            CMDS
+        }
+
+        fn on_tick(
+            &mut self,
+            _tick: u64,
+            events: &[CoreEvent],
+            _query: &dyn WorldQuery,
+            _store: &mut dyn RawTypedStore,
+        ) -> TickOutput {
+            let regs = decode_contract_commands::<RegisterUiPanelCmd>(events)
+                .into_iter()
+                .flatten()
+                .count();
+            let rems = decode_contract_commands::<RemoveUiPanelCmd>(events)
+                .into_iter()
+                .flatten()
+                .count();
+            *self.registered.lock().unwrap() += regs;
+            *self.removed.lock().unwrap() += rems;
+            TickOutput::new()
+        }
+
+        fn save(&self) -> Result<Snapshot, SliceError> {
+            Ok(Snapshot::new(1, Vec::new()))
+        }
+
+        fn load(&mut self, _snapshot: Snapshot) -> Result<(), SliceError> {
+            Ok(())
+        }
+    }
+
+    let registered = Arc::new(Mutex::new(0usize));
+    let removed = Arc::new(Mutex::new(0usize));
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
+    sim.mount_slice(Box::new(UiProbe {
+        registered: Arc::clone(&registered),
+        removed: Arc::clone(&removed),
+    }))
+    .unwrap();
+
+    sim.dispatch_contract_command(&RegisterStatCmd::for_key(
+        TEMPO,
+        "Tempo",
+        0.0,
+        30.0,
+        15.0,
+        0.0,
+        "slice-stat-baseline",
+    ));
+    let pawn = spawn_pawn(&mut sim);
+    sim.sim_tick();
+    assert_eq!(*registered.lock().unwrap(), 1);
+    assert_eq!(*removed.lock().unwrap(), 0);
+
+    // Despawn the only pawn -> PawnStatsSlice must emit RemoveUiPanelCmd cleanly!
+    sim.enqueue_command(CoreCommand::DespawnEntity(pawn));
+    sim.sim_tick();
+    assert_eq!(*removed.lock().unwrap(), 1);
+
+    // Subsequent empty tick must NOT spam RemoveUiPanelCmd again.
+    sim.sim_tick();
+    assert_eq!(*removed.lock().unwrap(), 1);
+
+    // Spawning a new pawn re-registers the panel cleanly!
+    let _pawn2 = spawn_pawn(&mut sim);
+    sim.sim_tick();
+    assert_eq!(*registered.lock().unwrap(), 2);
+}

@@ -91,6 +91,22 @@ struct SurfaceCompositeCache {
     bind_group: wgpu::BindGroup,
 }
 
+struct EguiRenderTarget {
+    ctx: egui::Context,
+    renderer: egui_wgpu::Renderer,
+    warmed_up: bool,
+}
+
+impl EguiRenderTarget {
+    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        Self {
+            ctx: egui::Context::default(),
+            renderer: egui_wgpu::Renderer::new(device, target_format, None, 1, false),
+            warmed_up: false,
+        }
+    }
+}
+
 struct OffscreenTargets {
     width: u32,
     height: u32,
@@ -149,10 +165,8 @@ pub struct WgpuBackend {
     framebuffer: RgbaFramebuffer,
     frame_counter: u32,
     last_remesh_us: u64,
-    egui_ctx: egui::Context,
-    egui_renderer_offscreen: egui_wgpu::Renderer,
-    egui_renderer_surface: Option<(wgpu::TextureFormat, egui_wgpu::Renderer)>,
-    egui_warmed_up: bool,
+    egui_offscreen: EguiRenderTarget,
+    egui_surface: Option<(wgpu::TextureFormat, EguiRenderTarget)>,
     last_ui_actions: Vec<UiAction>,
 }
 
@@ -526,9 +540,7 @@ impl WgpuBackend {
 
         let targets =
             create_offscreen_targets(&device, w, h, &bloom_bgl, &composite_bgl, &linear_sampler);
-        let egui_ctx = egui::Context::default();
-        let egui_renderer_offscreen =
-            egui_wgpu::Renderer::new(&device, OFFSCREEN_COLOR_FORMAT, None, 1, false);
+        let egui_offscreen = EguiRenderTarget::new(&device, OFFSCREEN_COLOR_FORMAT);
 
         Self {
             adapter_info,
@@ -565,10 +577,8 @@ impl WgpuBackend {
             framebuffer: RgbaFramebuffer::new(w, h),
             frame_counter: 0,
             last_remesh_us: 0,
-            egui_ctx,
-            egui_renderer_offscreen,
-            egui_renderer_surface: None,
-            egui_warmed_up: false,
+            egui_offscreen,
+            egui_surface: None,
             last_ui_actions: Vec::new(),
         }
     }
@@ -605,9 +615,24 @@ impl WgpuBackend {
         self.gpu_chunks.len()
     }
 
-    /// Returns the shared [`egui::Context`] (used by `winit` windowed mode to bridge OS input).
-    pub fn egui_context(&self) -> &egui::Context {
-        &self.egui_ctx
+    /// Ensures the surface [`egui::Context`] + renderer exist for `surface_format` and returns
+    /// a handle to that surface context (kept separate from the offscreen screenshot context so
+    /// neither renderer ever misses initial font-atlas `textures_delta` uploads).
+    pub fn surface_egui_context(&mut self, surface_format: wgpu::TextureFormat) -> egui::Context {
+        let needs_new = self
+            .egui_surface
+            .as_ref()
+            .is_none_or(|(fmt, _)| *fmt != surface_format);
+        if needs_new {
+            let target = EguiRenderTarget::new(&self.device, surface_format);
+            self.egui_surface = Some((surface_format, target));
+        }
+        self.egui_surface
+            .as_ref()
+            .expect("surface egui target initialized")
+            .1
+            .ctx
+            .clone()
     }
 
     /// Drains any typed [`UiAction`]s emitted by the stateless `egui` HUD during the last frame.
@@ -1096,51 +1121,55 @@ impl WgpuBackend {
                 ));
             }
 
-            let (egui_renderer, color_view) =
+            let (egui_target, color_view) =
                 if let Some((surface_view, surface_format)) = surface_target {
                     let needs_new = self
-                        .egui_renderer_surface
+                        .egui_surface
                         .as_ref()
                         .is_none_or(|(fmt, _)| *fmt != surface_format);
                     if needs_new {
-                        let renderer =
-                            egui_wgpu::Renderer::new(&self.device, surface_format, None, 1, false);
-                        self.egui_renderer_surface = Some((surface_format, renderer));
+                        let target = EguiRenderTarget::new(&self.device, surface_format);
+                        self.egui_surface = Some((surface_format, target));
                     }
-                    let (_, renderer) = self
-                        .egui_renderer_surface
+                    let (_, target) = self
+                        .egui_surface
                         .as_mut()
-                        .expect("surface egui renderer initialized");
-                    (renderer, surface_view)
+                        .expect("surface egui target initialized");
+                    (target, surface_view)
                 } else {
-                    (&mut self.egui_renderer_offscreen, &self.targets.output_view)
+                    (&mut self.egui_offscreen, &self.targets.output_view)
                 };
 
-            // Warm up egui layout once on the very first frame so auto-sized popovers/panels
+            // Warm up egui layout once per independent target so auto-sized popovers/panels
             // settle cleanly even on single-frame headless `--screenshot` captures, while
-            // uploading any initial font-atlas `textures_delta` to `egui_renderer`.
-            if !self.egui_warmed_up {
-                let warmup_output = self.egui_ctx.run(raw_input.clone(), |ctx| {
+            // uploading initial font-atlas `textures_delta` to THIS target's renderer.
+            if !egui_target.warmed_up {
+                let warmup_output = egui_target.ctx.run(raw_input.clone(), |ctx| {
                     let _ = egui_hud::draw_ui_tree(ctx, ui_tree);
                 });
                 for (id, image_delta) in &warmup_output.textures_delta.set {
-                    egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+                    egui_target.renderer.update_texture(
+                        &self.device,
+                        &self.queue,
+                        *id,
+                        image_delta,
+                    );
                 }
                 for id in &warmup_output.textures_delta.free {
-                    egui_renderer.free_texture(id);
+                    egui_target.renderer.free_texture(id);
                 }
-                self.egui_warmed_up = true;
+                egui_target.warmed_up = true;
             }
 
             let mut frame_actions = Vec::new();
-            let full_output = self.egui_ctx.run(raw_input, |ctx| {
+            let full_output = egui_target.ctx.run(raw_input, |ctx| {
                 frame_actions = egui_hud::draw_ui_tree(ctx, ui_tree);
             });
             self.last_ui_actions = frame_actions;
 
             let pixels_per_point = full_output.pixels_per_point;
-            let clipped_primitives = self
-                .egui_ctx
+            let clipped_primitives = egui_target
+                .ctx
                 .tessellate(full_output.shapes, pixels_per_point);
             let screen_descriptor = egui_wgpu::ScreenDescriptor {
                 size_in_pixels: [self.width, self.height],
@@ -1148,9 +1177,11 @@ impl WgpuBackend {
             };
 
             for (id, image_delta) in &full_output.textures_delta.set {
-                egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+                egui_target
+                    .renderer
+                    .update_texture(&self.device, &self.queue, *id, image_delta);
             }
-            extra_cmd_buffers = egui_renderer.update_buffers(
+            extra_cmd_buffers = egui_target.renderer.update_buffers(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -1174,11 +1205,13 @@ impl WgpuBackend {
                     occlusion_query_set: None,
                 });
                 let mut pass = pass.forget_lifetime();
-                egui_renderer.render(&mut pass, &clipped_primitives, &screen_descriptor);
+                egui_target
+                    .renderer
+                    .render(&mut pass, &clipped_primitives, &screen_descriptor);
             }
 
             for id in &full_output.textures_delta.free {
-                egui_renderer.free_texture(id);
+                egui_target.renderer.free_texture(id);
             }
         }
 
@@ -1958,6 +1991,116 @@ mod tests {
         assert!(
             center_with[0] > 180 && center_with[0] > center_without[0].saturating_add(100),
             "dynamic mesh above cutaway_y=1 must not be clipped by chunk cutaway discard (without={center_without:?}, with={center_with:?})"
+        );
+    }
+
+    #[test]
+    fn offscreen_egui_hud_retains_font_atlas_after_surface_render() {
+        use lib_ui_contract::{UiDock, UiNode, UiPanel, UiTone, UiTree};
+
+        let mut backend = match WgpuBackend::new(640, 360) {
+            Ok(b) => b,
+            Err(WgpuInitError::NoAdapterFound) => return,
+            Err(err) => panic!("unexpected wgpu device init error: {err}"),
+        };
+
+        let camera = Camera {
+            position: Vec3f::new(0.0, 2.0, 6.0),
+            target: Vec3f::new(0.0, 2.0, 0.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 45.0,
+            near: 0.2,
+            far: 50.0,
+        };
+
+        let tree = UiTree {
+            top_bar_title: "CHROMATURM // REGRESSION TEST".into(),
+            selected_pawn: None,
+            panels: vec![UiPanel {
+                panel_id: "test-panel".into(),
+                owner_slice: "slice-test".into(),
+                title: "PAWN STATS".into(),
+                dock: UiDock::Right,
+                order: 1,
+                nodes: vec![UiNode::StatRow {
+                    stat_id: 1,
+                    label: "Tempo".into(),
+                    value: 25.0,
+                    min: 0.0,
+                    base_max: 30.0,
+                    effective_max: 30.0,
+                    help_topic_id: Some("stat:tempo".into()),
+                    accent_tag: UiTone::Amber,
+                }],
+            }],
+            active_popover: None,
+        };
+
+        // 1. Render to a simulated surface texture first (matching `--windowed --screenshot`).
+        let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let mock_surface = backend.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("mock-surface"),
+            size: wgpu::Extent3d {
+                width: 640,
+                height: 360,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let mock_view = mock_surface.create_view(&wgpu::TextureViewDescriptor::default());
+        let _ = backend.surface_egui_context(surface_format);
+        backend.render_to_surface(
+            &RenderFrameInput {
+                camera: &camera,
+                lights: &[],
+                cutaway_y: 16,
+                front_cutaway_z: None,
+                dynamic_mesh: None,
+                weather: None,
+                ui_tree: Some(&tree),
+            },
+            &mock_view,
+            surface_format,
+        );
+
+        // 2. Capture offscreen frame WITHOUT UiTree vs WITH UiTree after surface render.
+        backend.render_frame(&RenderFrameInput {
+            camera: &camera,
+            lights: &[],
+            cutaway_y: 16,
+            front_cutaway_z: None,
+            dynamic_mesh: None,
+            weather: None,
+            ui_tree: None,
+        });
+        let without_hud = backend.framebuffer().unwrap().pixels().to_vec();
+
+        backend.render_frame(&RenderFrameInput {
+            camera: &camera,
+            lights: &[],
+            cutaway_y: 16,
+            front_cutaway_z: None,
+            dynamic_mesh: None,
+            weather: None,
+            ui_tree: Some(&tree),
+        });
+        let with_hud = backend.framebuffer().unwrap().pixels().to_vec();
+
+        let changed_pixels = without_hud
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(with_hud.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed_pixels > 5_000,
+            "offscreen egui HUD must render visibly even after prior surface render (changed_pixels={changed_pixels})"
         );
     }
 }

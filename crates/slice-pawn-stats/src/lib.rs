@@ -25,7 +25,7 @@ use lib_stat_contract::{
     StatTableSnapshot, StatTag, StatThresholdCrossedEvent, StatThresholdKind, UnregisterStatCmd,
     entity_stat_snapshot_key,
 };
-use lib_ui_contract::{UI_FOCUS_KEY, UiTreeUpdatedEvent};
+use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
 pub mod ui;
 
@@ -277,12 +277,30 @@ impl PawnStatsSlice {
             .or_else(|| self.entities.keys().next().copied());
 
         let Some(pawn) = focused else {
+            if self.last_emitted_ui_hash.take().is_some() {
+                out.push_contract_command(&RemoveUiPanelCmd::new(
+                    ui::PAWN_STATS_PANEL_ID,
+                    ui::PAWN_STATS_OWNER_SLICE,
+                ));
+            }
             return;
         };
         let Some(table) = self.entities.get(&pawn) else {
+            if self.last_emitted_ui_hash.take().is_some() {
+                out.push_contract_command(&RemoveUiPanelCmd::new(
+                    ui::PAWN_STATS_PANEL_ID,
+                    ui::PAWN_STATS_OWNER_SLICE,
+                ));
+            }
             return;
         };
         if self.definitions.is_empty() {
+            if self.last_emitted_ui_hash.take().is_some() {
+                out.push_contract_command(&RemoveUiPanelCmd::new(
+                    ui::PAWN_STATS_PANEL_ID,
+                    ui::PAWN_STATS_OWNER_SLICE,
+                ));
+            }
             return;
         }
 

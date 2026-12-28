@@ -235,7 +235,7 @@ impl<'a> WindowedApp<'a> {
         self.adapter_summary = backend.adapter_summary();
 
         let egui_state = egui_winit::State::new(
-            backend.egui_context().clone(),
+            backend.surface_egui_context(surface_config.format),
             egui::ViewportId::ROOT,
             &window,
             Some(window.scale_factor() as f32),

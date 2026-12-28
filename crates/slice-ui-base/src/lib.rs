@@ -101,6 +101,18 @@ impl UiBaseSlice {
         }
     }
 
+    fn prune_orphaned_popover(&mut self) {
+        if let Some(ref open_topic) = self.open_popover_topic {
+            let still_exists = self
+                .panels
+                .values()
+                .any(|entry| entry.popovers.contains_key(open_topic));
+            if !still_exists {
+                self.open_popover_topic = None;
+            }
+        }
+    }
+
     fn publish_state(&mut self, tick: u64, store: &mut dyn RawTypedStore, out: &mut TickOutput) {
         let focus = UiFocusState {
             selected_pawn: self.selected_pawn,
@@ -171,15 +183,7 @@ impl Slice for UiBaseSlice {
                 }
                 CoreEvent::SliceUnmounted(unmounted_id) => {
                     self.panels.retain(|(owner, _), _| owner != unmounted_id);
-                    if let Some(ref open_topic) = self.open_popover_topic {
-                        let still_exists = self
-                            .panels
-                            .values()
-                            .any(|entry| entry.popovers.contains_key(open_topic));
-                        if !still_exists {
-                            self.open_popover_topic = None;
-                        }
-                    }
+                    self.prune_orphaned_popover();
                 }
                 _ => {}
             }
@@ -232,7 +236,13 @@ impl Slice for UiBaseSlice {
             .into_iter()
             .flatten()
         {
-            self.panels.remove(&(cmd.owner_slice, cmd.panel_id));
+            if self
+                .panels
+                .remove(&(cmd.owner_slice, cmd.panel_id))
+                .is_some()
+            {
+                self.prune_orphaned_popover();
+            }
         }
 
         // 5. Handle OpenDocsPopoverCmd / CloseDocsPopoverCmd.
