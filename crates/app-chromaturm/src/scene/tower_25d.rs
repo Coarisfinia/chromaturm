@@ -10,7 +10,7 @@ use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_render_desc::WeatherVisualState;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, SetStatCmd};
-use lib_ui_contract::{OpenDocsPopoverCmd, SelectPawnCmd, UI_TREE_KEY};
+use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UI_TREE_KEY};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
@@ -267,11 +267,11 @@ pub fn build_tower_25d_scene(
         consumer.consume(delta);
     }
 
-    // Tick 5: activate Dermal Nanomesh (+5 Stability / -3 Bandwidth + health regen),
-    // Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated), and a 30+
-    // Synaptic Overclock ceiling-raiser on `runner_ramen`, then focus that runner and open
-    // the live Tempo `(?)` docs popover.
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 1.0));
+    // Tick 5: keep Dermal Nanomesh at full 30/30 HP (+5 Stability / -3 Bandwidth + health regen),
+    // dispense Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated), and
+    // apply a 30+ Synaptic Overclock ceiling-raiser on `runner_ramen`, then focus that runner
+    // and unfold the Tempo `[30+]` accordion row via `ToggleExpandCmd`.
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 30.0));
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, HEALTH, 82.0));
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
@@ -292,15 +292,15 @@ pub fn build_tower_25d_scene(
     sim.dispatch_contract_command(&SelectPawnCmd {
         pawn: Some(runner_ramen),
     });
-    sim.dispatch_contract_command(&OpenDocsPopoverCmd::new(format!(
+    sim.dispatch_contract_command(&ToggleExpandCmd::new(format!(
         "stat:{}",
         TEMPO.canonical_name()
     )));
     let d5 = sim.sim_tick();
     consumer.consume(d5);
 
-    // Tick 6: `slice-nanomesh` observes `NANOMESH_ACTIVE == 1.0` and applies +5 Stability /
-    // -3 Bandwidth + Health regen; `slice-pawn-stats` projects updated UI panel + popovers.
+    // Tick 6: `slice-nanomesh` applies +5 Stability / -3 Bandwidth + Health regen while HP > 0;
+    // `slice-pawn-stats` projects the updated Approach B UI panel + inline accordion details.
     let d6 = sim.sim_tick();
     consumer.consume(d6);
 

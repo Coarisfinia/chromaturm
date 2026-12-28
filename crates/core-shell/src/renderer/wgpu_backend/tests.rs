@@ -256,17 +256,19 @@ fn offscreen_egui_hud_retains_font_atlas_after_surface_render() {
             dock: UiDock::Right,
             order: 1,
             nodes: vec![UiNode::StatRow {
+                item_id: "stat:tempo".into(),
                 stat_id: 1,
                 label: "Tempo".into(),
                 value: 25.0,
+                net_delta: 10.0,
                 min: 0.0,
                 base_max: 30.0,
                 effective_max: 30.0,
-                help_topic_id: Some("stat:tempo".into()),
                 accent_tag: UiTone::Amber,
+                detail: None,
             }],
         }],
-        active_popover: None,
+        expanded_ids: std::collections::BTreeSet::new(),
     };
 
     // 1. Render to a simulated surface texture first (matching `--windowed --screenshot`).

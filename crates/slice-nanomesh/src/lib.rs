@@ -3,9 +3,9 @@
 //! Built with co-located pure-Rust [`ContentEntry`] + [`SliceBuilder`] + strictly typed
 //! [`StatKey<S>`]:
 //! - Defines its own zero-sized stat tag via `define_stat_tag!(pub struct NanomeshActive = "slice_nanomesh:active");`
-//! - Registers `HEALTH` (`0..=100`, default `100`) and `NANOMESH_ACTIVE` (`0..=1`, default `0`)
-//!   with `slice-pawn-stats`.
-//! - When a pawn has `NANOMESH_ACTIVE >= 1.0`, passively regenerates `HEALTH` when below `100.0`
+//! - Registers `HEALTH` (`0..=100`, default `100`) and `NANOMESH_ACTIVE` / `NANOMESH_HP`
+//!   (`0..=30`, default `30`, physical durability HP) with `slice-pawn-stats`.
+//! - When a pawn has `NANOMESH_ACTIVE > 0.0`, passively regenerates `HEALTH` when below `100.0`
 //!   (`ModifyStatCmd::new(pawn, HEALTH, +2.5)`) and maintains permanent tradeoff modifiers:
 //!   `+5.0` `STABILITY` and `-3.0` `BANDWIDTH`.
 //! - Cleanly removes its stats and modifiers when `slice-nanomesh` is unmounted or disabled.
@@ -33,6 +33,9 @@ pub const HEALTH_MAX: f32 = 100.0;
 pub const HEALTH_DEFAULT: f32 = 100.0;
 pub const HEALTH_LOW_THRESHOLD: f32 = 25.0;
 pub const HEALTH_CRITICAL_THRESHOLD: f32 = 10.0;
+pub const NANOMESH_HP_MIN: f32 = 0.0;
+pub const NANOMESH_HP_MAX: f32 = 30.0;
+pub const NANOMESH_HP_DEFAULT: f32 = 30.0;
 pub const NANOMESH_REGEN_PER_TICK: f32 = 2.5;
 pub const NANOMESH_STABILITY_BONUS: f32 = 5.0;
 pub const NANOMESH_BANDWIDTH_PENALTY: f32 = -3.0;
@@ -40,12 +43,14 @@ pub const NANOMESH_BANDWIDTH_PENALTY: f32 = -3.0;
 const ENTRY_SNAPSHOT_VERSION: u32 = 1;
 
 define_stat_tag!(
-    /// Binary activation stat (`0.0` = inactive, `1.0` = active) for dermal nanomesh cyberware.
+    /// Physical durability HP (`0.0..=30.0`, default `30.0`; active while `hp > 0.0`) for dermal nanomesh cyberware.
     pub struct NanomeshActive = "slice_nanomesh:active"
 );
 
-/// Zero-sized compile-time typed key for [`NanomeshActive`].
+/// Zero-sized compile-time typed key for [`NanomeshActive`] (30 HP durability; active while `> 0.0`).
 pub const NANOMESH_ACTIVE: StatKey<NanomeshActive> = StatKey::new();
+/// Semantic alias for [`NANOMESH_ACTIVE`] emphasizing physical equipment durability HP (`0..=30`).
+pub const NANOMESH_HP: StatKey<NanomeshActive> = NANOMESH_ACTIVE;
 
 /// Co-located pure-Rust [`ContentEntry`] for `slice_nanomesh:dermal_nanomesh`.
 #[derive(Debug, Default)]
@@ -94,16 +99,16 @@ impl NanomeshImplantEntry {
             &RegisterStatCmd::for_key(
                 NANOMESH_ACTIVE,
                 "Nanomesh Active",
-                0.0,
-                1.0,
-                0.0,
+                NANOMESH_HP_MIN,
+                NANOMESH_HP_MAX,
+                NANOMESH_HP_DEFAULT,
                 0.0,
                 SLICE_ID,
             )
-            .with_thresholds(None, None, Some(1.0))
-            .with_tags(["cyberware"])
+            .with_thresholds(Some(10.0), Some(5.0), None)
+            .with_tags(["cyberware", "equipment"])
             .with_description(
-                "Sub-dermal carbon-weave implant state (1.0 = active, 0.0 = standby).",
+                "Sub-dermal carbon-weave implant (30 HP durability; online while HP > 0).",
             )
             .with_influences([
                 "While active: +5 Stability & +2.5 Health/tick regen",
@@ -207,7 +212,7 @@ impl ContentEntry for NanomeshImplantEntry {
             let Some(snap) = store.get(entity_stat_snapshot_key(pawn)).ok().flatten() else {
                 continue;
             };
-            let is_active = snap.effective(NANOMESH_ACTIVE).unwrap_or(0.0) >= 1.0;
+            let is_active = snap.effective(NANOMESH_ACTIVE).unwrap_or(0.0) > 0.0;
             if is_active {
                 if let Some(health) = snap.effective(HEALTH)
                     && health < HEALTH_MAX

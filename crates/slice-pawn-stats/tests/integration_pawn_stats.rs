@@ -870,14 +870,26 @@ fn cross_slice_modifier_and_stat_ownership_cannot_be_hijacked() {
 }
 
 #[test]
-fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() {
-    use lib_ui_contract::{UiDock, UiNode, UiTone};
-    use slice_pawn_stats::ui::{help_topic_for_stat, project_pawn_stats_panel};
+fn vertical_ui_projects_baseline_thirty_plus_accordion_details_and_source_cards() {
+    use lib_stat_contract::tags::{BANDWIDTH, HEALTH};
+    use lib_ui_contract::{UiDock, UiNode, UiSourceCardKind, UiTone};
+    use slice_pawn_stats::ui::{item_id_for_stat, project_pawn_stats_panel};
     use slice_pawn_stats::{StatInstance, StatModifier};
     use std::collections::BTreeMap;
 
     let pawn = EntityId::new(9, 1);
     let mut defs = BTreeMap::new();
+    let bw_def = StatDefinition::for_key(
+        BANDWIDTH,
+        "Bandwidth",
+        0.0,
+        30.0,
+        15.0,
+        0.0,
+        "slice-stat-baseline",
+    )
+    .with_tags(["baseline"])
+    .with_description("Cognitive & neural throughput.");
     let tempo_def =
         StatDefinition::for_key(TEMPO, "Tempo", 0.0, 30.0, 15.0, 0.0, "slice-stat-baseline")
             .with_tags(["baseline"])
@@ -895,9 +907,59 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
     .with_tags(["baseline"])
     .with_description("Mental & somatic resilience.")
     .with_influences(["Dermal Nanomesh: +5 Stability / -3 Bandwidth"]);
-    defs.insert(TEMPO.id(), tempo_def.clone());
-    defs.insert(STABILITY.id(), stab_def.clone());
+    let health_def =
+        StatDefinition::for_key(HEALTH, "Health", 0.0, 100.0, 100.0, 0.0, "slice-nanomesh")
+            .with_tags(["vital"])
+            .with_description("Physical tissue integrity.");
+    lib_stat_contract::define_stat_tag!(struct TestNanomeshHp = "slice_nanomesh:active");
+    lib_stat_contract::define_stat_tag!(struct TestCaffeinated = "slice_coffee:caffeinated");
+    const TEST_NANOMESH_HP: lib_stat_contract::StatKey<TestNanomeshHp> =
+        lib_stat_contract::StatKey::new();
+    const TEST_CAFFEINATED: lib_stat_contract::StatKey<TestCaffeinated> =
+        lib_stat_contract::StatKey::new();
 
+    let nanomesh_def = StatDefinition::for_key(
+        TEST_NANOMESH_HP,
+        "Nanomesh Active",
+        0.0,
+        30.0,
+        30.0,
+        0.0,
+        "slice-nanomesh",
+    )
+    .with_tags(["cyberware", "equipment"])
+    .with_description("Sub-dermal carbon-weave implant (30 HP durability).")
+    .with_influences(["While active: +5 Stability & +2.5 Health/tick regen"]);
+    let caffeine_def = StatDefinition::for_key(
+        TEST_CAFFEINATED,
+        "Caffeinated",
+        0.0,
+        100.0,
+        0.0,
+        1.0,
+        "slice-coffee",
+    )
+    .with_tags(["stimulant"])
+    .with_description("Active synth-caffeine rush.");
+
+    defs.insert(BANDWIDTH.id(), bw_def);
+    defs.insert(TEMPO.id(), tempo_def.clone());
+    defs.insert(STABILITY.id(), stab_def);
+    defs.insert(HEALTH.id(), health_def);
+    defs.insert(nanomesh_def.stat_id, nanomesh_def.clone());
+    defs.insert(caffeine_def.stat_id, caffeine_def.clone());
+
+    let mut bw_mods = BTreeMap::new();
+    bw_mods.insert(
+        ("slice-nanomesh".into(), "nanomesh_bandwidth_load".into()),
+        StatModifier {
+            modifier_id: "nanomesh_bandwidth_load".into(),
+            flat_delta: -3.0,
+            max_delta: 0.0,
+            remaining_ticks: None,
+            owner_slice: "slice-nanomesh".into(),
+        },
+    );
     let mut tempo_mods = BTreeMap::new();
     tempo_mods.insert(
         ("slice-coffee".into(), "caffeine_tempo_jolt".into()),
@@ -905,7 +967,7 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
             modifier_id: "caffeine_tempo_jolt".into(),
             flat_delta: 4.0,
             max_delta: 0.0,
-            remaining_ticks: Some(15),
+            remaining_ticks: Some(18),
             owner_slice: "slice-coffee".into(),
         },
     );
@@ -919,8 +981,37 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
             owner_slice: "slice-stat-baseline".into(),
         },
     );
+    let mut stab_mods = BTreeMap::new();
+    stab_mods.insert(
+        ("slice-nanomesh".into(), "nanomesh_stability".into()),
+        StatModifier {
+            modifier_id: "nanomesh_stability".into(),
+            flat_delta: 5.0,
+            max_delta: 0.0,
+            remaining_ticks: None,
+            owner_slice: "slice-nanomesh".into(),
+        },
+    );
+    stab_mods.insert(
+        ("slice-coffee".into(), "caffeine_jitter".into()),
+        StatModifier {
+            modifier_id: "caffeine_jitter".into(),
+            flat_delta: -3.0,
+            max_delta: 0.0,
+            remaining_ticks: Some(18),
+            owner_slice: "slice-coffee".into(),
+        },
+    );
 
     let mut table = BTreeMap::new();
+    table.insert(
+        BANDWIDTH.id(),
+        StatInstance {
+            base_value: 15.0,
+            modifiers: bw_mods,
+            last_effective: 12.0,
+        },
+    );
     table.insert(
         TEMPO.id(),
         StatInstance {
@@ -933,8 +1024,32 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
         STABILITY.id(),
         StatInstance {
             base_value: 15.0,
+            modifiers: stab_mods,
+            last_effective: 17.0,
+        },
+    );
+    table.insert(
+        HEALTH.id(),
+        StatInstance {
+            base_value: 87.0,
             modifiers: BTreeMap::new(),
-            last_effective: 15.0,
+            last_effective: 87.0,
+        },
+    );
+    table.insert(
+        nanomesh_def.stat_id,
+        StatInstance {
+            base_value: 30.0,
+            modifiers: BTreeMap::new(),
+            last_effective: 30.0,
+        },
+    );
+    table.insert(
+        caffeine_def.stat_id,
+        StatInstance {
+            base_value: 58.0,
+            modifiers: BTreeMap::new(),
+            last_effective: 58.0,
         },
     );
 
@@ -943,44 +1058,121 @@ fn vertical_ui_projects_baseline_thirty_plus_tradeoffs_and_live_docs_popovers() 
     assert_eq!(cmd.panel.owner_slice, "slice-pawn-stats");
     assert_eq!(cmd.panel.dock, UiDock::Right);
 
+    // Boolean flag stats (`Nanomesh Active`) and status-timer stats (`Caffeinated`) MUST NOT
+    // appear as duplicate StatRow bars!
+    let stat_row_labels: Vec<&str> = cmd
+        .panel
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            UiNode::StatRow { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        stat_row_labels,
+        vec!["Bandwidth", "Tempo", "Stability", "Health"]
+    );
+
     let tempo_row = cmd.panel.nodes.iter().find_map(|n| match n {
         UiNode::StatRow {
+            item_id,
             label,
             value,
+            net_delta,
             base_max,
             effective_max,
-            help_topic_id,
             accent_tag,
+            detail,
             ..
         } if label == "Tempo" => Some((
+            item_id.clone(),
             *value,
+            *net_delta,
             *base_max,
             *effective_max,
-            help_topic_id.clone(),
             *accent_tag,
+            detail.clone(),
         )),
         _ => None,
     });
-    let (val, base_max, eff_max, topic, tone) = tempo_row.expect("Tempo StatRow present");
+    let (item_id, val, net_delta, base_max, eff_max, tone, detail) =
+        tempo_row.expect("Tempo StatRow present");
+    assert_eq!(item_id, item_id_for_stat(&tempo_def));
     assert_eq!(val, 32.0);
+    assert_eq!(net_delta, 17.0);
     assert_eq!(base_max, 30.0);
     assert_eq!(eff_max, 36.0);
-    assert_eq!(topic, Some(help_topic_for_stat(&tempo_def)));
     assert_eq!(tone, UiTone::Magenta);
 
-    let tempo_popover = cmd
-        .popovers
-        .iter()
-        .find(|p| p.topic_id == help_topic_for_stat(&tempo_def))
-        .expect("live Tempo popover generated");
-    assert_eq!(tempo_popover.title, "Tempo");
-    assert_eq!(tempo_popover.summary, "Physical pace and reflex cadence.");
-    assert!(tempo_popover.ceiling_line.contains("30+"));
-    assert_eq!(tempo_popover.modifiers.len(), 2);
+    let tempo_detail = detail.expect("inline accordion detail attached to Tempo row");
+    assert_eq!(tempo_detail.summary, "Physical pace and reflex cadence.");
+    assert!(tempo_detail.ceiling_line.contains("30+"));
+    assert_eq!(tempo_detail.modifiers.len(), 2);
     assert_eq!(
-        tempo_popover.influences,
+        tempo_detail.influences,
         vec!["Canned Synth-Coffee: +4 Tempo / -3 Stability"]
     );
+
+    // Unified CONDITIONS & AUGMENTS source cards: Caffeinated (timed), Nanomesh Active (passive
+    // augment with NO 1.0/1 bar), and Synaptic Overclock (30+ overclock).
+    let cards: Vec<(&str, &UiSourceCardKind, Vec<&str>)> = cmd
+        .panel
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            UiNode::SourceCard {
+                title, kind, chips, ..
+            } => Some((
+                title.as_str(),
+                kind,
+                chips.iter().map(|c| c.text.as_str()).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cards.len(), 3);
+    assert_eq!(cards[0].0, "Caffeinated");
+    assert!(matches!(
+        cards[0].1,
+        UiSourceCardKind::TimedCondition {
+            remaining_ticks: 18,
+            ..
+        }
+    ));
+    assert_eq!(cards[1].0, "Nanomesh Active");
+    assert!(matches!(
+        cards[1].1,
+        UiSourceCardKind::PassiveAugment {
+            badge,
+            damaged_hp: None
+        } if badge == "AUGMENT"
+    ));
+    assert!(cards[1].2.contains(&"+2.5/t Health"));
+    assert_eq!(cards[2].0, "Synaptic Overclock");
+    assert!(matches!(
+        cards[2].1,
+        UiSourceCardKind::PassiveAugment {
+            badge,
+            damaged_hp: None
+        } if badge == "30+ OVERCLOCK"
+    ));
+
+    // When Nanomesh durability is damaged (< 30 HP), the card MUST surface damaged_hp = Some((22, 30))
+    // so the HUD renders the HP bar + `22 / 30` numbers!
+    table.get_mut(&nanomesh_def.stat_id).unwrap().base_value = 22.0;
+    let damaged_cmd = project_pawn_stats_panel(pawn, &defs, &table);
+    let damaged_card = damaged_cmd.panel.nodes.iter().find_map(|n| match n {
+        UiNode::SourceCard { title, kind, .. } if title == "Nanomesh Active" => Some(kind),
+        _ => None,
+    });
+    assert!(matches!(
+        damaged_card,
+        Some(UiSourceCardKind::PassiveAugment {
+            badge,
+            damaged_hp: Some((hp, max_hp)),
+        }) if badge == "AUGMENT" && (*hp - 22.0).abs() < 1e-4 && (*max_hp - 30.0).abs() < 1e-4
+    ));
 }
 
 #[test]

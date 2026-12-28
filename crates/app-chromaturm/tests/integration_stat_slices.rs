@@ -235,7 +235,8 @@ fn slice_nanomesh_tradeoff_and_unmount_preserves_baseline_and_coffee() {
     let dispenser = sim.entity_ids()[1];
 
     // Tick 1: slice-stat-baseline registers BANDWIDTH/TEMPO/STABILITY (15.0 on 0..=30),
-    // slice-nanomesh registers HEALTH (100.0) & NANOMESH_ACTIVE (0.0).
+    // slice-nanomesh registers HEALTH (100.0) & NANOMESH_ACTIVE (30.0 HP durability, active > 0)
+    // and immediately applies +5.0 STABILITY (20.0) and -3.0 BANDWIDTH (12.0).
     sim.sim_tick();
     let snap = sim
         .store()
@@ -243,10 +244,10 @@ fn slice_nanomesh_tradeoff_and_unmount_preserves_baseline_and_coffee() {
         .unwrap()
         .unwrap();
     assert_eq!(snap.effective(HEALTH), Some(100.0));
-    assert_eq!(snap.effective(NANOMESH_ACTIVE), Some(0.0));
-    assert_eq!(snap.effective(BANDWIDTH), Some(15.0));
+    assert_eq!(snap.effective(NANOMESH_ACTIVE), Some(30.0));
+    assert_eq!(snap.effective(BANDWIDTH), Some(12.0));
     assert_eq!(snap.effective(TEMPO), Some(15.0));
-    assert_eq!(snap.effective(STABILITY), Some(15.0));
+    assert_eq!(snap.effective(STABILITY), Some(20.0));
 
     // Reject hash collision against HEALTH even if same owner.
     sim.dispatch_contract_command(&RegisterStatCmd(StatDefinition {
@@ -266,12 +267,12 @@ fn slice_nanomesh_tradeoff_and_unmount_preserves_baseline_and_coffee() {
         influences: Vec::new(),
     }));
 
-    // Damage pawn to 80.0 and activate nanomesh (1.0).
+    // Damage pawn to 80.0 while nanomesh is active (30.0 HP).
     sim.dispatch_contract_command(&SetStatCmd::new(pawn, HEALTH, 80.0));
-    sim.dispatch_contract_command(&SetStatCmd::new(pawn, NANOMESH_ACTIVE, 1.0));
+    sim.dispatch_contract_command(&SetStatCmd::new(pawn, NANOMESH_ACTIVE, 30.0));
     sim.sim_tick();
 
-    // Next tick: nanomesh detects NANOMESH_ACTIVE >= 1.0 ->
+    // Next tick: nanomesh detects NANOMESH_ACTIVE > 0.0 ->
     // +2.5 HEALTH regen, +5.0 STABILITY (20.0), and -3.0 BANDWIDTH (12.0)!
     sim.sim_tick();
     let snap_regen1 = sim

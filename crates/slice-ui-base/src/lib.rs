@@ -3,43 +3,37 @@
 //! Owns Chromaturm's shared HUD chrome without importing any feature slice:
 //! - Top enclave bar title, dock regions (`TopBar`, `Left`, `Right`, `Bottom`)
 //! - Selected pawn focus (`EntityId`) with automatic fallback to the first live pawn
-//! - Active `(?)` docs popover state (`open_popover_topic: Option<String>`)
-//! - Accepts [`RegisterUiPanelCmd`] / [`RemoveUiPanelCmd`] from any mounted feature slice
-//! - Automatically removes a slice's panels & popovers on [`CoreEvent::SliceUnmounted`]
+//! - Reactive click-to-unfold accordion state (`expanded_ids: BTreeSet<String>`)
+//! - Accepts [`RegisterUiPanelCmd`] / [`RemoveUiPanelCmd`] / [`ToggleExpandCmd`]
+//! - Automatically removes a slice's panels & orphaned accordion IDs on [`CoreEvent::SliceUnmounted`]
 //! - Publishes the composed [`UiTree`] at [`UI_TREE_KEY`] and [`UiFocusState`] at [`UI_FOCUS_KEY`]
 //!   so `core-shell` can render the HUD cleanly without importing any `slice-*` crate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, EntityId, EventTopic, RawTypedStore, Slice, SliceError, Snapshot,
     TAG_ACTOR_PAWN, TickOutput, TypedStore, WorldQuery, decode_contract_commands,
 };
 use lib_ui_contract::{
-    CloseDocsPopoverCmd, MAX_PANELS, MAX_POPOVERS_PER_PANEL, OpenDocsPopoverCmd,
-    RegisterUiPanelCmd, RemoveUiPanelCmd, SelectPawnCmd, UI_FOCUS_KEY, UI_TREE_KEY, UiByteReader,
-    UiFocusState, UiPanel, UiPopover, UiTree, UiTreeUpdatedEvent,
+    MAX_EXPANDED_IDS, MAX_PANELS, RegisterUiPanelCmd, RemoveUiPanelCmd, SelectPawnCmd,
+    ToggleExpandCmd, UI_FOCUS_KEY, UI_TREE_KEY, UiByteReader, UiFocusState, UiPanel, UiTree,
+    UiTreeUpdatedEvent,
 };
 
 pub const SLICE_ID: &str = "slice-ui-base";
 pub const DEFAULT_TOP_BAR_TITLE: &str = "CHROMATURM // SECTOR 09 ENCLAVE";
 
-const SNAPSHOT_VERSION: u32 = 1;
-
-#[derive(Debug, Clone, PartialEq)]
-struct RegisteredPanel {
-    panel: UiPanel,
-    popovers: BTreeMap<String, UiPopover>,
-}
+const SNAPSHOT_VERSION: u32 = 2;
 
 /// Shared HUD chrome & dock compositor slice (`slice-ui-base`).
 #[derive(Debug)]
 pub struct UiBaseSlice {
     top_bar_title: String,
     selected_pawn: Option<EntityId>,
-    open_popover_topic: Option<String>,
+    expanded_ids: BTreeSet<String>,
     /// Keyed by `(owner_slice, panel_id)` so independent slices can never overwrite each other.
-    panels: BTreeMap<(String, String), RegisteredPanel>,
+    panels: BTreeMap<(String, String), UiPanel>,
     last_published_tree: Option<UiTree>,
 }
 
@@ -58,7 +52,7 @@ impl UiBaseSlice {
         Self {
             top_bar_title: title.into(),
             selected_pawn: None,
-            open_popover_topic: None,
+            expanded_ids: BTreeSet::new(),
             panels: BTreeMap::new(),
             last_published_tree: None,
         }
@@ -68,8 +62,8 @@ impl UiBaseSlice {
         self.selected_pawn
     }
 
-    pub fn open_popover_topic(&self) -> Option<&str> {
-        self.open_popover_topic.as_deref()
+    pub fn expanded_ids(&self) -> &BTreeSet<String> {
+        &self.expanded_ids
     }
 
     pub fn panel_count(&self) -> usize {
@@ -78,7 +72,7 @@ impl UiBaseSlice {
 
     /// Composes the deterministic [`UiTree`] sorted by `(dock, order, panel_id, owner_slice)`.
     pub fn compose_ui_tree(&self) -> UiTree {
-        let mut panels: Vec<UiPanel> = self.panels.values().map(|p| p.panel.clone()).collect();
+        let mut panels: Vec<UiPanel> = self.panels.values().cloned().collect();
         panels.sort_by(|a, b| {
             a.dock
                 .cmp(&b.dock)
@@ -87,36 +81,47 @@ impl UiBaseSlice {
                 .then_with(|| a.owner_slice.cmp(&b.owner_slice))
         });
 
-        let active_popover = self.open_popover_topic.as_ref().and_then(|topic| {
-            self.panels
-                .values()
-                .find_map(|entry| entry.popovers.get(topic).cloned())
-        });
-
         UiTree {
             top_bar_title: self.top_bar_title.clone(),
             selected_pawn: self.selected_pawn,
             panels,
-            active_popover,
+            expanded_ids: self.expanded_ids.clone(),
         }
     }
 
-    fn prune_orphaned_popover(&mut self) {
-        if let Some(ref open_topic) = self.open_popover_topic {
-            let still_exists = self
-                .panels
-                .values()
-                .any(|entry| entry.popovers.contains_key(open_topic));
-            if !still_exists {
-                self.open_popover_topic = None;
+    /// Removes expanded accordion IDs owned by `removed_panels` that are no longer present in any
+    /// remaining panel.
+    fn prune_removed_panel_expansions(&mut self, removed_panels: &[UiPanel]) {
+        if self.expanded_ids.is_empty() || removed_panels.is_empty() {
+            return;
+        }
+        let mut live_ids: BTreeSet<&str> = BTreeSet::new();
+        for panel in self.panels.values() {
+            for node in &panel.nodes {
+                if let Some(id) = node.expandable_item_id() {
+                    live_ids.insert(id);
+                }
             }
+        }
+        let mut to_remove: Vec<String> = Vec::new();
+        for panel in removed_panels {
+            for node in &panel.nodes {
+                if let Some(id) = node.expandable_item_id()
+                    && !live_ids.contains(id)
+                {
+                    to_remove.push(id.to_string());
+                }
+            }
+        }
+        for id in to_remove {
+            self.expanded_ids.remove(&id);
         }
     }
 
     fn publish_state(&mut self, tick: u64, store: &mut dyn RawTypedStore, out: &mut TickOutput) {
         let focus = UiFocusState {
             selected_pawn: self.selected_pawn,
-            open_popover_topic: self.open_popover_topic.clone(),
+            expanded_ids: self.expanded_ids.clone(),
         };
         let _ = store.set(UI_FOCUS_KEY, &focus);
 
@@ -127,7 +132,7 @@ impl UiBaseSlice {
                 tick,
                 panel_count: u32::try_from(tree.panels.len()).unwrap_or(u32::MAX),
                 selected_pawn: tree.selected_pawn,
-                active_popover_topic: tree.active_popover.as_ref().map(|p| p.topic_id.clone()),
+                expanded_count: u32::try_from(tree.expanded_ids.len()).unwrap_or(u32::MAX),
             });
             self.last_published_tree = Some(tree);
         }
@@ -157,8 +162,7 @@ impl Slice for UiBaseSlice {
             ContractTopic::of_command::<RegisterUiPanelCmd>(),
             ContractTopic::of_command::<RemoveUiPanelCmd>(),
             ContractTopic::of_command::<SelectPawnCmd>(),
-            ContractTopic::of_command::<OpenDocsPopoverCmd>(),
-            ContractTopic::of_command::<CloseDocsPopoverCmd>(),
+            ContractTopic::of_command::<ToggleExpandCmd>(),
         ];
         COMMANDS
     }
@@ -182,8 +186,16 @@ impl Slice for UiBaseSlice {
                     self.selected_pawn = None;
                 }
                 CoreEvent::SliceUnmounted(unmounted_id) => {
-                    self.panels.retain(|(owner, _), _| owner != unmounted_id);
-                    self.prune_orphaned_popover();
+                    let mut removed = Vec::new();
+                    self.panels.retain(|(owner, _), panel| {
+                        if owner == unmounted_id {
+                            removed.push(panel.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    self.prune_removed_panel_expansions(&removed);
                 }
                 _ => {}
             }
@@ -218,17 +230,7 @@ impl Slice for UiBaseSlice {
             if !self.panels.contains_key(&key) && self.panels.len() >= MAX_PANELS {
                 continue;
             }
-            let mut popovers = BTreeMap::new();
-            for pop in cmd.popovers.into_iter().take(MAX_POPOVERS_PER_PANEL) {
-                popovers.insert(pop.topic_id.clone(), pop);
-            }
-            self.panels.insert(
-                key,
-                RegisteredPanel {
-                    panel: cmd.panel,
-                    popovers,
-                },
-            );
+            self.panels.insert(key, cmd.panel);
         }
 
         // 4. Handle RemoveUiPanelCmd.
@@ -236,27 +238,20 @@ impl Slice for UiBaseSlice {
             .into_iter()
             .flatten()
         {
-            if self
-                .panels
-                .remove(&(cmd.owner_slice, cmd.panel_id))
-                .is_some()
-            {
-                self.prune_orphaned_popover();
+            if let Some(removed) = self.panels.remove(&(cmd.owner_slice, cmd.panel_id)) {
+                self.prune_removed_panel_expansions(&[removed]);
             }
         }
 
-        // 5. Handle OpenDocsPopoverCmd / CloseDocsPopoverCmd.
-        for cmd in decode_contract_commands::<OpenDocsPopoverCmd>(events)
+        // 5. Handle ToggleExpandCmd (click-to-unfold / click-to-collapse accordion).
+        for cmd in decode_contract_commands::<ToggleExpandCmd>(events)
             .into_iter()
             .flatten()
         {
-            self.open_popover_topic = Some(cmd.topic_id);
-        }
-        for _ in decode_contract_commands::<CloseDocsPopoverCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.open_popover_topic = None;
+            if !self.expanded_ids.remove(&cmd.item_id) && self.expanded_ids.len() < MAX_EXPANDED_IDS
+            {
+                self.expanded_ids.insert(cmd.item_id);
+            }
         }
 
         // 6. Publish UiFocusState & composed UiTree.
@@ -274,24 +269,17 @@ impl Slice for UiBaseSlice {
             }
             None => out.push(0),
         }
-        match &self.open_popover_topic {
-            Some(topic) => {
-                out.push(1);
-                write_str(&mut out, topic);
-            }
-            None => out.push(0),
+        let exp_count = u32::try_from(self.expanded_ids.len())
+            .map_err(|_| SliceError::new("too many expanded_ids in slice-ui-base snapshot"))?;
+        out.extend_from_slice(&exp_count.to_le_bytes());
+        for id in &self.expanded_ids {
+            write_str(&mut out, id);
         }
         let panel_count = u32::try_from(self.panels.len())
             .map_err(|_| SliceError::new("too many panels in slice-ui-base snapshot"))?;
         out.extend_from_slice(&panel_count.to_le_bytes());
-        for entry in self.panels.values() {
-            entry.panel.encode_bytes(&mut out);
-            let pop_count = u32::try_from(entry.popovers.len())
-                .map_err(|_| SliceError::new("too many popovers in slice-ui-base snapshot"))?;
-            out.extend_from_slice(&pop_count.to_le_bytes());
-            for pop in entry.popovers.values() {
-                pop.encode_bytes(&mut out);
-            }
+        for panel in self.panels.values() {
+            panel.encode_bytes(&mut out);
         }
         Ok(Snapshot::new(SNAPSHOT_VERSION, out))
     }
@@ -310,9 +298,20 @@ impl Slice for UiBaseSlice {
         let selected_pawn = reader
             .read_opt_entity()
             .map_err(|e| SliceError::new(format!("corrupt selected_pawn: {e}")))?;
-        let open_popover_topic = reader
-            .read_opt_id()
-            .map_err(|e| SliceError::new(format!("corrupt open_popover_topic: {e}")))?;
+        let exp_count = reader
+            .read_u32()
+            .map_err(|e| SliceError::new(format!("corrupt expanded_ids count: {e}")))?
+            as usize;
+        if exp_count > MAX_EXPANDED_IDS {
+            return Err(SliceError::new("snapshot expanded_ids count exceeds limit"));
+        }
+        let mut expanded_ids = BTreeSet::new();
+        for _ in 0..exp_count {
+            let id = reader
+                .read_non_empty_id()
+                .map_err(|e| SliceError::new(format!("corrupt expanded_id: {e}")))?;
+            expanded_ids.insert(id);
+        }
         let panel_count = reader
             .read_u32()
             .map_err(|e| SliceError::new(format!("corrupt panel_count: {e}")))?
@@ -324,23 +323,7 @@ impl Slice for UiBaseSlice {
         for _ in 0..panel_count {
             let panel = UiPanel::decode_from(&mut reader)
                 .map_err(|e| SliceError::new(format!("corrupt UiPanel: {e}")))?;
-            let pop_count = reader
-                .read_u32()
-                .map_err(|e| SliceError::new(format!("corrupt popover_count: {e}")))?
-                as usize;
-            if pop_count > MAX_POPOVERS_PER_PANEL {
-                return Err(SliceError::new("snapshot popover_count exceeds limit"));
-            }
-            let mut popovers = BTreeMap::new();
-            for _ in 0..pop_count {
-                let pop = UiPopover::decode_from(&mut reader)
-                    .map_err(|e| SliceError::new(format!("corrupt UiPopover: {e}")))?;
-                popovers.insert(pop.topic_id.clone(), pop);
-            }
-            panels.insert(
-                (panel.owner_slice.clone(), panel.panel_id.clone()),
-                RegisteredPanel { panel, popovers },
-            );
+            panels.insert((panel.owner_slice.clone(), panel.panel_id.clone()), panel);
         }
         reader
             .finish()
@@ -348,7 +331,7 @@ impl Slice for UiBaseSlice {
 
         self.top_bar_title = top_bar_title;
         self.selected_pawn = selected_pawn;
-        self.open_popover_topic = open_popover_topic;
+        self.expanded_ids = expanded_ids;
         self.panels = panels;
         self.last_published_tree = None;
         Ok(())

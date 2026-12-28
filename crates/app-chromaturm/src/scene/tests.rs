@@ -205,12 +205,12 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twelve_slices() 
     assert_eq!(ui_tree.panels.len(), 1);
     assert_eq!(ui_tree.panels[0].panel_id, "pawn-stats");
     assert_eq!(ui_tree.panels[0].owner_slice, "slice-pawn-stats");
-    let popover = ui_tree
-        .active_popover
-        .as_ref()
-        .expect("Tempo (?) live docs popover must be open");
-    assert_eq!(popover.title, "Tempo");
-    assert!(popover.ceiling_line.contains("30+"));
+    assert!(
+        ui_tree
+            .expanded_ids
+            .contains("stat:slice_stat_baseline:tempo"),
+        "Tempo [30+] accordion row must be unfolded via ToggleExpandCmd"
+    );
 
     // Verify the 8-tile-deep basement extends into negative Z (-2) while front facade exists at z=6.
     let (min_b, max_b) = scene
