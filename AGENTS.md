@@ -9,7 +9,7 @@
 - **GitHub Issues = Single Source of Truth (SSOT) for TODOs & Milestone Dependency Graph:** Track all open roadmap items, engineering TODOs, and non-voxel 3D asset requests exclusively in GitHub Issues (`https://github.com/Coarisfinia/chromaturm/issues`) — never duplicate TODO lists inside `docs/*.md`.
   - **Sensible `blocked_by` edges are mandatory:** Every issue gets `blocked_by` edges to each prerequisite issue it waits on (no cycles).
   - **Milestone issues:** File explicit milestone issues (e.g., `Milestone: Foundation & CI Hygiene`, `Milestone: Chromaturm v1`) that are **blocked by their child issues**. A `v1` milestone may be blocked by prerequisite milestones and prepwork, and the `v1` milestone itself may block post-v1 / new feature work.
-  - Push merged milestones to `origin/main` (`Coarisfinia/chromaturm`).
+  - **Merge trains:** Operate with **merge trains** (feature branches → Pull Requests → required CI checks / merge queue → squash-merge onto `main`; never push changes directly to `main`).
 
 ## Repo Layout & Worktree Conventions
 
