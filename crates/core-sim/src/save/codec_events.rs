@@ -1,10 +1,11 @@
 //! Deterministic binary codec for queued [`CoreEvent`] entries in save snapshots.
 
 use chromaturm_slice_sdk::{
-    ContractCommandEnvelope, ContractEventEnvelope, CoreEvent, EntityId, EntityMovedEvent,
-    EntitySpawnedEvent, ExpressionChangedEvent, ExpressionId, ItemDispensedEvent, NeedChangedEvent,
-    NeedKind, Quat, RenderMeshId, ReservationDeniedEvent, ReservationGrantedEvent,
-    ReservationReleasedEvent, SparkEffectEvent, Transform, Vec3, VoxelChangedEvent, VoxelPos,
+    AsyncPathResolvedEvent, ContractCommandEnvelope, ContractEventEnvelope, CoreEvent, EntityId,
+    EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent, ExpressionId, ItemDispensedEvent,
+    NeedChangedEvent, NeedKind, Quat, RenderMeshId, ReservationDeniedEvent,
+    ReservationGrantedEvent, ReservationReleasedEvent, SparkEffectEvent, Transform, Vec3,
+    VoxelChangedEvent, VoxelPos,
 };
 
 use super::SaveError;
@@ -193,6 +194,22 @@ impl SaveWriter {
                 self.str(&env.interface_id);
                 self.u64(env.schema_hash);
                 self.bytes(&env.payload);
+            }
+            CoreEvent::AsyncPathResolved(ev) => {
+                self.u8(16);
+                self.u64(ev.request_id);
+                self.entity(ev.requester_entity);
+                self.u64(ev.origin_tick);
+                match &ev.path {
+                    Some(steps) => {
+                        self.bool(true);
+                        self.u32(u32::try_from(steps.len()).expect("path exceeds u32::MAX"));
+                        for &p in steps {
+                            self.voxel_pos(p);
+                        }
+                    }
+                    None => self.bool(false),
+                }
             }
         }
     }
@@ -396,6 +413,27 @@ impl<'a> SaveReader<'a> {
                 schema_hash: self.u64()?,
                 payload: self.bytes()?,
             })),
+            16 => {
+                let request_id = self.u64()?;
+                let requester_entity = self.entity()?;
+                let origin_tick = self.u64()?;
+                let path = if self.bool()? {
+                    let count = self.count()?;
+                    let mut steps = Vec::with_capacity(count.min(4096));
+                    for _ in 0..count {
+                        steps.push(self.voxel_pos()?);
+                    }
+                    Some(steps)
+                } else {
+                    None
+                };
+                Ok(CoreEvent::AsyncPathResolved(AsyncPathResolvedEvent {
+                    request_id,
+                    requester_entity,
+                    origin_tick,
+                    path,
+                }))
+            }
             _ => Err(SaveError::InvalidData("invalid CoreEvent tag")),
         }
     }

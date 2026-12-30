@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/lib-crypto",
     "crates/lib-inventory-contract",
+    "crates/lib-jobs-contract",
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
     "crates/lib-stat-contract",
@@ -30,6 +31,7 @@ members = [
     "crates/slice-ui-base",
     "crates/slice-worldgen",
     "crates/slice-biomes-cyberpunk",
+    "crates/slice-jobs",
 ]
 
 [workspace.package]
@@ -40,6 +42,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 [workspace.dependencies]
 lib-crypto = { path = "crates/lib-crypto" }
 lib-inventory-contract = { path = "crates/lib-inventory-contract" }
+lib-jobs-contract = { path = "crates/lib-jobs-contract" }
 lib-render-desc = { path = "crates/lib-render-desc" }
 chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
 lib-stat-contract = { path = "crates/lib-stat-contract" }
@@ -65,6 +68,7 @@ slice-transport = { path = "crates/slice-transport" }
 slice-ui-base = { path = "crates/slice-ui-base" }
 slice-worldgen = { path = "crates/slice-worldgen" }
 slice-biomes-cyberpunk = { path = "crates/slice-biomes-cyberpunk" }
+slice-jobs = { path = "crates/slice-jobs" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

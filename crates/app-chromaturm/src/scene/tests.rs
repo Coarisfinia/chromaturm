@@ -195,7 +195,7 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 #[test]
 fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_seventeen_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 17);
+    assert_eq!(scene.sim.active_slice_ids().len(), 18);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
     let transport_net = scene
         .sim
@@ -220,7 +220,13 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_seventeen_slices
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 3);
+    assert_eq!(ui_tree.panels.len(), 4);
+    assert!(
+        ui_tree
+            .panels
+            .iter()
+            .any(|p| p.panel_id == "jobs" && p.owner_slice == "slice-jobs")
+    );
     assert!(
         ui_tree
             .panels

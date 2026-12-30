@@ -393,3 +393,34 @@ pub fn equip_tower_showcase_gear(
         container: pack_id,
     });
 }
+
+/// Enqueues showcase colony jobs so `slice-jobs` demonstrates live priority assignment
+/// and renders its Approach B `JOBS` HUD panel docked on the right side.
+pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromaturm_core::EntityId) {
+    use lib_jobs_contract::{EnqueueJobCmd, JobId, JobKind, JobPriority, JobSpec};
+
+    sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(101),
+            kind: JobKind::Repair,
+            title: "Repair Vender Relay".into(),
+            target_entity: Some(vender),
+            target_voxel: Some(VoxelPos::new(13, 5, 2)),
+            required_work_ticks: 12,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: Some("field_prep".into()),
+        },
+    });
+    sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(102),
+            kind: JobKind::Haul,
+            title: "Haul Coolant Cell".into(),
+            target_entity: None,
+            target_voxel: Some(VoxelPos::new(10, 1, 2)),
+            required_work_ticks: 14,
+            priority: JobPriority::HIGH,
+            pre_task_hook_tag: None,
+        },
+    });
+}

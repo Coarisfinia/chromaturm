@@ -100,6 +100,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-shell",
  "lib-inventory-contract",
+ "lib-jobs-contract",
  "lib-render-desc",
  "lib-stat-contract",
  "lib-transport-contract",
@@ -111,6 +112,7 @@ dependencies = [
  "slice-coffee",
  "slice-faulty-vending",
  "slice-inventory",
+ "slice-jobs",
  "slice-movement",
  "slice-nanomesh",
  "slice-needs",
@@ -1640,6 +1642,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-jobs-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+]
+
+[[package]]
 name = "lib-render-desc"
 version = "0.1.0"
 
@@ -2871,6 +2880,17 @@ dependencies = [
  "lib-inventory-contract",
  "lib-render-desc",
  "lib-stat-contract",
+ "lib-transport-contract",
+ "lib-ui-contract",
+]
+
+[[package]]
+name = "slice-jobs"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-jobs-contract",
  "lib-transport-contract",
  "lib-ui-contract",
 ]

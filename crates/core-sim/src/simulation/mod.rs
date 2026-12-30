@@ -3,15 +3,16 @@
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{
-    ContractError, ContractTopic, CoreCommand, CoreEvent, ElementRegistration, EntityId, Slice,
-    SliceContractCommand, SliceContractEvent, SliceError, Snapshot, Transform, Vec3,
-    VoxelMaterialId, VoxelPos, WorldQuery,
+    ContractError, ContractTopic, CoreCommand, CoreEvent, ElementRegistration, EntityId,
+    RequestAsyncPathCmd, Slice, SliceContractCommand, SliceContractEvent, SliceError, Snapshot,
+    Transform, Vec3, VoxelMaterialId, VoxelPos, WorldQuery,
 };
 
 use crate::bus::EventBus;
 use crate::entity::EntityRegistry;
 use crate::fallback::{FallbackRegistry, RemovalWarning};
 use crate::hot_reload::{AppliedSwapReport, SliceStageQueue};
+use crate::pathfinding::AsyncPathPool;
 use crate::perf::{PerfSnapshot, PerfTracker};
 use crate::render_delta::RenderDelta;
 use crate::typed_store::InMemoryTypedStore;
@@ -155,6 +156,13 @@ pub struct Simulation {
     perf: PerfTracker,
     /// Last emitted `PawnRigSnapshot` FNV-1a hash per entity (diffed into `RenderDelta::rig_updates`).
     last_rig_hashes: BTreeMap<EntityId, u64>,
+    /// Domain-agnostic background COW batch pathfinding worker pool.
+    path_pool: AsyncPathPool,
+    /// Path requests collected during the current tick, submitted as one COW batch at Phase 3.
+    pending_path_requests: Vec<(u64, RequestAsyncPathCmd)>,
+    /// When `true` (default), `sim_tick` waits at the Tick `N+1` barrier for Tick `N`'s path batch
+    /// so headless tests are 100% deterministic; set `false` for non-blocking live-frame draining.
+    deterministic_path_barrier: bool,
 }
 
 impl Default for Simulation {
@@ -217,6 +225,9 @@ impl Simulation {
             external_commands: Vec::new(),
             perf: PerfTracker::default(),
             last_rig_hashes: BTreeMap::new(),
+            path_pool: AsyncPathPool::default(),
+            pending_path_requests: Vec::new(),
+            deterministic_path_barrier: true,
         }
     }
 
@@ -264,6 +275,17 @@ impl Simulation {
 
     pub fn reservations(&self) -> &BTreeMap<EntityId, ReservationLease> {
         &self.reservations
+    }
+
+    /// Returns a reference to the background async COW pathfinding worker pool.
+    pub fn path_pool(&self) -> &AsyncPathPool {
+        &self.path_pool
+    }
+
+    /// Controls whether `sim_tick` waits at the Tick `N+1` barrier for prior async path batches
+    /// (`true`, deterministic default) or drains non-blockingly (`false`).
+    pub fn set_deterministic_path_barrier(&mut self, deterministic: bool) {
+        self.deterministic_path_barrier = deterministic;
     }
 
     /// Returns a cloneable, thread-safe handle to the background hot-reload staging queue.

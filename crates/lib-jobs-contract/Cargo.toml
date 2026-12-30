@@ -1,0 +1,12 @@
+[package]
+name = "lib-jobs-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3 / Tier 4 contract library for dynamic colony jobs, pawn work priorities, and pre-task opportunity hooks"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

@@ -29,6 +29,8 @@ pub enum EventTopic {
     ExpressionChanged,
     Reservation,
     SliceLifecycle,
+    /// Async multi-core COW batch pathfinding results resolved at the tick barrier.
+    AsyncPath,
     /// Tier 4 slice-to-slice typed contract event (routed exclusively via [`crate::ContractTopic`]).
     Contract,
     /// Tier 4 typed slice command envelope (routed exclusively via [`crate::Slice::handled_contract_commands`]).
@@ -105,6 +107,66 @@ pub struct ReservationReleasedEvent {
     pub claimant: EntityId,
 }
 
+/// Pure domain-agnostic vertical shaft column hint supplied inside [`PathCostProfile`].
+///
+/// Costs are expressed in fixed-point milli-units (`1000` = 1.0 base step cost) so A*
+/// pathfinding uses 100% deterministic integer arithmetic across all platforms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathShaftHint {
+    pub x: i32,
+    pub z: i32,
+    pub min_y: i32,
+    pub max_y: i32,
+    pub vertical_cost_milli: u32,
+    pub allow_up: bool,
+    pub allow_down: bool,
+}
+
+/// Pure domain-agnostic pathfinding cost profile passed to `core-sim`'s async COW pathfinder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathCostProfile {
+    /// Horizontal step cost in fixed-point milli-units (default `1000`).
+    pub horizontal_cost_milli: u32,
+    /// Optional free vertical climb step cost in milli-units (`None` = cannot climb without a shaft).
+    pub climb_cost_milli: Option<u32>,
+    /// Maximum A* node expansions before aborting cleanly (default `4096`).
+    pub max_expansions: u32,
+    /// Optional vertical shaft column hints (e.g. background `-Z` transport shafts).
+    pub shaft_hints: Vec<PathShaftHint>,
+}
+
+impl Default for PathCostProfile {
+    fn default() -> Self {
+        Self {
+            horizontal_cost_milli: 1000,
+            climb_cost_milli: Some(2850),
+            max_expansions: 4096,
+            shaft_hints: Vec::new(),
+        }
+    }
+}
+
+/// Domain-agnostic async pathfinding request submitted at Tick `N` and resolved off-thread
+/// against a zero-copy `Arc<VoxelChunk>` COW snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestAsyncPathCmd {
+    pub request_id: u64,
+    pub requester_entity: EntityId,
+    pub start: VoxelPos,
+    pub goal: VoxelPos,
+    pub cost_profile: PathCostProfile,
+}
+
+/// Deterministic async pathfinding result emitted at the tick barrier sorted by
+/// `(origin_tick, request_id)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsyncPathResolvedEvent {
+    pub request_id: u64,
+    pub requester_entity: EntityId,
+    pub origin_tick: u64,
+    pub path: Option<Vec<VoxelPos>>,
+}
+
 /// Strictly typed Core events delivered in a single contiguous batch per tick (or reactive sub-pass).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
@@ -122,6 +184,8 @@ pub enum CoreEvent {
     ReservationReleased(ReservationReleasedEvent),
     SliceMounted(String),
     SliceUnmounted(String),
+    /// Resolved async multi-core COW batch pathfinding result.
+    AsyncPathResolved(AsyncPathResolvedEvent),
     /// Tier 4 strongly typed cross-slice contract event envelope.
     Contract(ContractEventEnvelope),
     /// Tier 4 strongly typed slice command envelope routed via [`CoreCommand::DispatchContract`].
@@ -144,6 +208,7 @@ impl CoreEvent {
             | Self::ReservationDenied(_)
             | Self::ReservationReleased(_) => EventTopic::Reservation,
             Self::SliceMounted(_) | Self::SliceUnmounted(_) => EventTopic::SliceLifecycle,
+            Self::AsyncPathResolved(_) => EventTopic::AsyncPath,
             Self::Contract(_) => EventTopic::Contract,
             Self::ContractCommand(_) => EventTopic::ContractCommand,
         }
@@ -319,6 +384,8 @@ pub enum CoreCommand {
     PurgeDormantTombstones {
         slice_id: Option<String>,
     },
+    /// Submits a domain-agnostic async pathfinding request to `core-sim`'s COW worker pool.
+    RequestAsyncPath(RequestAsyncPathCmd),
 }
 
 impl CoreCommand {

@@ -21,6 +21,7 @@ use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::build_coffee_slice;
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
 use slice_inventory::InventorySlice;
+use slice_jobs::JobsSlice;
 use slice_movement::MovementSlice;
 use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
@@ -35,8 +36,8 @@ use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the seventeen uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 17] = [
+/// Ordered canonical IDs of the eighteen uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 18] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -54,6 +55,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 17] = [
     "slice-ui-base",
     "slice-worldgen",
     "slice-biomes-cyberpunk",
+    "slice-jobs",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -291,6 +293,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-biomes-cyberpunk" => Some(Box::new(move || {
                 Box::new(build_cyberpunk_biomes_slice()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-jobs" => Some(Box::new(move || {
+                Box::new(JobsSlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

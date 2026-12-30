@@ -15,8 +15,9 @@ use app_chromaturm::catalog::{
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    AsyncAutosaveWorker, Capability, ChunkCoord, CoreCommand, DeterministicWorkBudget,
-    ExpressionId, PerfBudget, SLICE_SOFT_WARN_US, SaveGameSnapshot, SetVoxelCmd, Simulation,
+    AsyncAutosaveWorker, AsyncPathPool, Capability, ChunkCoord, CoreCommand,
+    DeterministicWorkBudget, EntityId, ExpressionId, PathCostProfile, PerfBudget,
+    RequestAsyncPathCmd, SLICE_SOFT_WARN_US, SaveGameSnapshot, SetVoxelCmd, Simulation,
     SimulationConfig, SliceChangeKind, SliceManifest, SlicesLock, SpawnEntityCmd, Transform,
     TypedStore, Vec3, VoxelPos,
 };
@@ -33,6 +34,10 @@ use chromaturm_shell::window::VisualScale;
 use lib_inventory_contract::{
     ApplyShrinkCmd, DropEntityCmd, EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition,
     PickUpEntityCmd, RegisterItemCmd, StoreInContainerCmd, entity_inventory_snapshot_key,
+};
+use lib_jobs_contract::{
+    EnqueueJobCmd, JOBS_SUMMARY_KEY, JobId, JobKind, JobPriority, JobSpec, JobStatus,
+    PrependSubJobCmd, RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
 };
 use lib_render_desc::{ExpressionVisual, SocketId, SocketZone, WeatherVisualPhase};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
@@ -53,7 +58,8 @@ use slice_inventory::{
     ballistic_vest_equipment_spec, builtin_materials, courier_pack_equipment_spec,
     cyber_earring_equipment_spec, fingerless_gloves_equipment_spec, padded_jacket_equipment_spec,
 };
-use slice_movement::SetMoveTarget;
+use slice_jobs::JobsSlice;
+use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
@@ -1909,4 +1915,206 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         VoxelPos::new(15, 21, 4),
     ));
     wg_restored.sim_tick();
+
+    // -------------------------------------------------------------------------
+    // 10. Async multi-core COW batch pathfinding + dirty-chunk invalidation +
+    //     dynamic `slice-jobs` queue, atomic reservations, pre-task hooks, and
+    //     save/load round-trip (Issue #38):
+    // -------------------------------------------------------------------------
+    let mut job_sim = Simulation::new(SimulationConfig::default());
+    job_sim
+        .mount_slice(Box::new(MovementSlice::new(0.5)))
+        .unwrap();
+    job_sim.mount_slice(Box::new(JobsSlice::new())).unwrap();
+
+    // Build a solid wall at x=3, y=0..=3, z=-2..=2 with a doorway at z=3.
+    for y in 0..=3 {
+        for z in -2..=2 {
+            job_sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
+                pos: VoxelPos::new(3, y, z),
+                material: MAT_NEON_CONCRETE,
+            }));
+        }
+    }
+    job_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(1.5, 1.0, 1.5),
+        mesh: None,
+    }));
+    job_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(1.5, 1.0, 0.5),
+        mesh: None,
+    }));
+    job_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:prop_static".into(),
+        transform: Transform::from_xyz(5.5, 1.0, 1.5),
+        mesh: None,
+    }));
+    job_sim.sim_tick(); // Tick 0: wall + entities spawned
+
+    // Verify bit-for-bit determinism across 1 vs 4 worker threads on the COW snapshot.
+    let cow_snap = job_sim.voxels().chunks_cow_snapshot();
+    let sample_reqs = vec![
+        (
+            1,
+            RequestAsyncPathCmd {
+                request_id: 20,
+                requester_entity: EntityId::new(1, 0),
+                start: VoxelPos::new(1, 1, 1),
+                goal: VoxelPos::new(5, 1, 1),
+                cost_profile: PathCostProfile::default(),
+            },
+        ),
+        (
+            1,
+            RequestAsyncPathCmd {
+                request_id: 5,
+                requester_entity: EntityId::new(2, 0),
+                start: VoxelPos::new(1, 1, 0),
+                goal: VoxelPos::new(5, 1, 1),
+                cost_profile: PathCostProfile::default(),
+            },
+        ),
+    ];
+    let pool_single = AsyncPathPool::new(1);
+    pool_single.submit_batch(cow_snap.clone(), sample_reqs.clone());
+    let single_res = pool_single.drain_all_blocking();
+
+    let pool_quad = AsyncPathPool::new(4);
+    pool_quad.submit_batch(cow_snap, sample_reqs);
+    let quad_res = pool_quad.drain_all_blocking();
+    assert_eq!(
+        single_res, quad_res,
+        "async COW pathfinding must be bit-identical across 1 vs 4 workers"
+    );
+    assert_eq!(single_res[0].request_id, 5);
+    assert_eq!(single_res[1].request_id, 20);
+    assert!(
+        single_res[0]
+            .path
+            .as_ref()
+            .expect("path around wall")
+            .iter()
+            .all(|&p| job_sim.voxels().get(p) == 0),
+        "resolved async path must avoid solid wall voxels"
+    );
+
+    // Enqueue two competing jobs targeting the same entity + register a pre-task hook.
+    let j_ids = job_sim.entity_ids();
+    let j_pawn_a = j_ids[0];
+    let j_pawn_b = j_ids[1];
+    let j_target = j_ids[2];
+
+    job_sim.dispatch_contract_command(&RegisterPreTaskHookCmd {
+        hook_id: "e2e:prep_hook".into(),
+        owner_slice: "slice-jobs".into(),
+        match_kind: Some(JobKind::Repair),
+        match_tag: Some("prep".into()),
+    });
+    job_sim.dispatch_contract_command(&SetPawnWorkPriorityCmd {
+        pawn: j_pawn_a,
+        kind: JobKind::Repair,
+        priority: JobPriority::URGENT,
+        enabled: true,
+    });
+    job_sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(10),
+            kind: JobKind::Repair,
+            title: "Repair Relay".into(),
+            target_entity: Some(j_target),
+            target_voxel: Some(VoxelPos::new(5, 1, 1)),
+            required_work_ticks: 2,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: Some("prep".into()),
+        },
+    });
+    job_sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(11),
+            kind: JobKind::Build,
+            title: "Competing Target Job".into(),
+            target_entity: Some(j_target),
+            target_voxel: Some(VoxelPos::new(5, 1, 1)),
+            required_work_ticks: 2,
+            priority: JobPriority::NORMAL,
+            pre_task_hook_tag: None,
+        },
+    });
+    job_sim.sim_tick(); // Tick 1: pawn A reserves & claims job 10, job 11 stays queued
+    let jobs_snap_1 = job_sim.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    let job_10 = jobs_snap_1
+        .jobs
+        .iter()
+        .find(|j| j.job_id == JobId::new(10))
+        .unwrap();
+    let job_11 = jobs_snap_1
+        .jobs
+        .iter()
+        .find(|j| j.job_id == JobId::new(11))
+        .unwrap();
+    assert_eq!(job_10.assigned_pawn, Some(j_pawn_a));
+    assert_eq!(job_10.status, JobStatus::InProgress);
+    assert_eq!(job_11.status, JobStatus::Queued);
+    assert_ne!(job_11.assigned_pawn, Some(j_pawn_b));
+
+    // Prepend an opportunistic sub-job ahead of job 10 -> pauses job 10 until sub-job completes!
+    job_sim.dispatch_contract_command(&PrependSubJobCmd {
+        parent_job_id: JobId::new(10),
+        sub_job: JobSpec {
+            job_id: JobId::new(100),
+            kind: JobKind::Custom(1),
+            title: "Pocket Fill Prep".into(),
+            target_entity: None,
+            target_voxel: None,
+            required_work_ticks: 1,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: None,
+        },
+    });
+    job_sim.sim_tick();
+    let jobs_snap_blocked = job_sim.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(
+        jobs_snap_blocked
+            .jobs
+            .iter()
+            .find(|j| j.job_id == JobId::new(10))
+            .unwrap()
+            .status,
+        JobStatus::Blocked
+    );
+
+    // Trigger a dirty-chunk voxel edit along the path, then step until sub-job finishes & parent resumes.
+    job_sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
+        pos: VoxelPos::new(3, 1, 4),
+        material: MAT_NEON_CONCRETE,
+    }));
+    job_sim.sim_tick();
+    let jobs_snap_resumed = job_sim.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(
+        jobs_snap_resumed
+            .jobs
+            .iter()
+            .find(|j| j.job_id == JobId::new(10))
+            .unwrap()
+            .status,
+        JobStatus::InProgress
+    );
+
+    // Save/load round-trip preserves `slice-jobs` state & hooks deterministically.
+    let job_save = job_sim.capture_save_snapshot().encode();
+    let job_decoded = SaveGameSnapshot::decode(&job_save).unwrap();
+    let mut job_restored = Simulation::new(SimulationConfig::default());
+    job_restored
+        .mount_slice(Box::new(MovementSlice::new(0.5)))
+        .unwrap();
+    job_restored
+        .mount_slice(Box::new(JobsSlice::new()))
+        .unwrap();
+    job_restored.restore_save_snapshot(&job_decoded).unwrap();
+    job_restored.sim_tick();
+    let restored_jobs = job_restored.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(restored_jobs.registered_hooks, 1);
+    assert!(restored_jobs.total_completed >= 1);
 }

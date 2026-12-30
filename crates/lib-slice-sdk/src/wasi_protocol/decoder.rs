@@ -1,9 +1,9 @@
 use crate::bus::{
-    CoreCommand, CoreEvent, DispenseItemCmd, EntityMovedEvent, EntitySpawnedEvent, EventTopic,
-    ExpressionChangedEvent, ItemDispensedEvent, MoveEntityCmd, NeedChangedEvent,
-    ReleaseReservationCmd, ReservationDeniedEvent, ReservationGrantedEvent,
-    ReservationReleasedEvent, SetExpressionCmd, SetVoxelCmd, SparkEffectEvent, SpawnEntityCmd,
-    TickOutput, TryReserveCmd, VoxelChangedEvent,
+    AsyncPathResolvedEvent, CoreCommand, CoreEvent, DispenseItemCmd, EntityMovedEvent,
+    EntitySpawnedEvent, EventTopic, ExpressionChangedEvent, ItemDispensedEvent, MoveEntityCmd,
+    NeedChangedEvent, PathCostProfile, PathShaftHint, ReleaseReservationCmd, RequestAsyncPathCmd,
+    ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent, SetExpressionCmd,
+    SetVoxelCmd, SparkEffectEvent, SpawnEntityCmd, TickOutput, TryReserveCmd, VoxelChangedEvent,
 };
 use crate::contract::{ContractCommandEnvelope, ContractEventEnvelope};
 use crate::fallback::{CorePrimitive, ElementRegistration, FallbackChain, FallbackEntry};
@@ -151,6 +151,7 @@ impl<'a> Decoder<'a> {
             9 => Ok(EventTopic::SliceLifecycle),
             10 => Ok(EventTopic::Contract),
             11 => Ok(EventTopic::ContractCommand),
+            12 => Ok(EventTopic::AsyncPath),
             _ => Err(CodecError::InvalidValue("invalid EventTopic tag")),
         }
     }
@@ -269,6 +270,30 @@ impl<'a> Decoder<'a> {
                 schema_hash: self.u64()?,
                 payload: self.bytes()?,
             })),
+            16 => {
+                let request_id = self.u64()?;
+                let requester_entity = self.entity()?;
+                let origin_tick = self.u64()?;
+                let path = if self.bool()? {
+                    let count = self.u32()? as usize;
+                    if count > 65_536 {
+                        return Err(CodecError::InvalidValue("async path exceeds max length"));
+                    }
+                    let mut steps = Vec::with_capacity(count.min(4096));
+                    for _ in 0..count {
+                        steps.push(self.voxel_pos()?);
+                    }
+                    Some(steps)
+                } else {
+                    None
+                };
+                Ok(CoreEvent::AsyncPathResolved(AsyncPathResolvedEvent {
+                    request_id,
+                    requester_entity,
+                    origin_tick,
+                    path,
+                }))
+            }
             _ => Err(CodecError::InvalidValue("invalid CoreEvent tag")),
         }
     }
@@ -335,6 +360,47 @@ impl<'a> Decoder<'a> {
                     None
                 };
                 Ok(CoreCommand::PurgeDormantTombstones { slice_id })
+            }
+            11 => {
+                let request_id = self.u64()?;
+                let requester_entity = self.entity()?;
+                let start = self.voxel_pos()?;
+                let goal = self.voxel_pos()?;
+                let horizontal_cost_milli = self.u32()?;
+                let climb_cost_milli = if self.bool()? {
+                    Some(self.u32()?)
+                } else {
+                    None
+                };
+                let max_expansions = self.u32()?;
+                let hint_count = self.u32()? as usize;
+                if hint_count > 1024 {
+                    return Err(CodecError::InvalidValue("shaft hints exceed max limit"));
+                }
+                let mut shaft_hints = Vec::with_capacity(hint_count.min(128));
+                for _ in 0..hint_count {
+                    shaft_hints.push(PathShaftHint {
+                        x: self.i32()?,
+                        z: self.i32()?,
+                        min_y: self.i32()?,
+                        max_y: self.i32()?,
+                        vertical_cost_milli: self.u32()?,
+                        allow_up: self.bool()?,
+                        allow_down: self.bool()?,
+                    });
+                }
+                Ok(CoreCommand::RequestAsyncPath(RequestAsyncPathCmd {
+                    request_id,
+                    requester_entity,
+                    start,
+                    goal,
+                    cost_profile: PathCostProfile {
+                        horizontal_cost_milli,
+                        climb_cost_milli,
+                        max_expansions,
+                        shaft_hints,
+                    },
+                }))
             }
             _ => Err(CodecError::InvalidValue("invalid CoreCommand tag")),
         }

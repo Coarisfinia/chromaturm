@@ -19,6 +19,7 @@ slice-needs.workspace = true
 slice-faulty-vending.workspace = true
 slice-acid-rain.workspace = true
 lib-inventory-contract.workspace = true
+lib-jobs-contract.workspace = true
 lib-stat-contract.workspace = true
 lib-transport-contract.workspace = true
 lib-ui-contract.workspace = true
@@ -35,6 +36,7 @@ slice-transport.workspace = true
 slice-ui-base.workspace = true
 slice-worldgen.workspace = true
 slice-biomes-cyberpunk.workspace = true
+slice-jobs.workspace = true
 
 [lints]
 workspace = true
