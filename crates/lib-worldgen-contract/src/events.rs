@@ -1,0 +1,194 @@
+//! Tier 4 [`SliceContractEvent`] types and Tier 3 [`SchemaTyped`] snapshots published by `slice-worldgen`.
+
+use chromaturm_slice_sdk::{
+    ChunkCoord, CodecError, SchemaTyped, SliceContractEvent, VoxelPos, fnv1a_64_str,
+};
+
+use crate::codec::{
+    ByteReader, write_chunk_coord, write_u16, write_u32, write_u64, write_voxel_pos,
+};
+use crate::{BiomeId, StratumLayer, WorldSeed};
+
+/// Published on the Central Event Bus whenever `slice-worldgen` generates a chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkGeneratedEvent {
+    pub chunk: ChunkCoord,
+    pub seed: WorldSeed,
+    pub primary_biome_id: BiomeId,
+    pub stratum: StratumLayer,
+    pub voxels_written: u32,
+    pub prefabs_stamped: u16,
+}
+
+impl SliceContractEvent for ChunkGeneratedEvent {
+    const INTERFACE_ID: &'static str = "chromaturm:worldgen/chunk-generated@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str(
+        "chromaturm:worldgen/chunk-generated@0.1.0|ChunkGeneratedEvent(chunk:i32x3,seed:u64,biome:u64,stratum:u8,voxels:u32,prefabs:u16)",
+    );
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(35);
+        write_chunk_coord(&mut out, self.chunk);
+        write_u64(&mut out, self.seed.as_u64());
+        write_u64(&mut out, self.primary_biome_id.as_u64());
+        out.push(self.stratum.as_u8());
+        write_u32(&mut out, self.voxels_written);
+        write_u16(&mut out, self.prefabs_stamped);
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let chunk = r.read_chunk_coord()?;
+        let seed = r.read_world_seed()?;
+        let primary_biome_id = BiomeId::from_u64(r.read_u64()?);
+        let stratum = StratumLayer::from_u8(r.read_u8()?)?;
+        let voxels_written = r.read_u32()?;
+        let prefabs_stamped = r.read_u16()?;
+        r.finish()?;
+        Ok(Self {
+            chunk,
+            seed,
+            primary_biome_id,
+            stratum,
+            voxels_written,
+            prefabs_stamped,
+        })
+    }
+}
+
+/// Published on the Central Event Bus when 2.5D fog-of-war reveals newly explored cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FogRevealedEvent {
+    pub chunk: ChunkCoord,
+    pub center: VoxelPos,
+    pub newly_revealed_cells: u32,
+    pub total_revealed_cells: u32,
+    pub biome_id: BiomeId,
+}
+
+impl SliceContractEvent for FogRevealedEvent {
+    const INTERFACE_ID: &'static str = "chromaturm:worldgen/fog-revealed@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str(
+        "chromaturm:worldgen/fog-revealed@0.1.0|FogRevealedEvent(chunk:i32x3,center:i32x3,new:u32,total:u32,biome:u64)",
+    );
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(40);
+        write_chunk_coord(&mut out, self.chunk);
+        write_voxel_pos(&mut out, self.center);
+        write_u32(&mut out, self.newly_revealed_cells);
+        write_u32(&mut out, self.total_revealed_cells);
+        write_u64(&mut out, self.biome_id.as_u64());
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let chunk = r.read_chunk_coord()?;
+        let center = r.read_voxel_pos()?;
+        let newly_revealed_cells = r.read_u32()?;
+        let total_revealed_cells = r.read_u32()?;
+        let biome_id = BiomeId::from_u64(r.read_u64()?);
+        r.finish()?;
+        Ok(Self {
+            chunk,
+            center,
+            newly_revealed_cells,
+            total_revealed_cells,
+            biome_id,
+        })
+    }
+}
+
+/// Tier 3 `TypedStore` summary snapshot published at [`crate::WORLDGEN_STATUS_KEY`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorldgenSummarySnapshot {
+    pub seed: WorldSeed,
+    pub registered_biomes: u32,
+    pub registered_prefabs: u32,
+    pub generated_chunks: u32,
+    pub modified_chunks: u32,
+    pub revealed_cells: u32,
+}
+
+impl SchemaTyped for WorldgenSummarySnapshot {
+    const SCHEMA_NAME: &'static str =
+        "chromaturm:worldgen/WorldgenSummarySnapshot@0.1.0(u64,u32,u32,u32,u32,u32)";
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(28);
+        write_u64(&mut out, self.seed.as_u64());
+        write_u32(&mut out, self.registered_biomes);
+        write_u32(&mut out, self.registered_prefabs);
+        write_u32(&mut out, self.generated_chunks);
+        write_u32(&mut out, self.modified_chunks);
+        write_u32(&mut out, self.revealed_cells);
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let seed = r.read_world_seed()?;
+        let registered_biomes = r.read_u32()?;
+        let registered_prefabs = r.read_u32()?;
+        let generated_chunks = r.read_u32()?;
+        let modified_chunks = r.read_u32()?;
+        let revealed_cells = r.read_u32()?;
+        r.finish()?;
+        Ok(Self {
+            seed,
+            registered_biomes,
+            registered_prefabs,
+            generated_chunks,
+            modified_chunks,
+            revealed_cells,
+        })
+    }
+}
+
+/// Tier 3 `TypedStore` per-chunk metadata published at [`crate::chunk_metadata_key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkWorldgenSnapshot {
+    pub chunk: ChunkCoord,
+    pub primary_biome_id: BiomeId,
+    pub stratum: StratumLayer,
+    pub modified: bool,
+    pub revealed_cells: u32,
+    pub prefabs_stamped: u16,
+}
+
+impl SchemaTyped for ChunkWorldgenSnapshot {
+    const SCHEMA_NAME: &'static str =
+        "chromaturm:worldgen/ChunkWorldgenSnapshot@0.1.0(i32x3,u64,u8,u8,u32,u16)";
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(28);
+        write_chunk_coord(&mut out, self.chunk);
+        write_u64(&mut out, self.primary_biome_id.as_u64());
+        out.push(self.stratum.as_u8());
+        out.push(u8::from(self.modified));
+        write_u32(&mut out, self.revealed_cells);
+        write_u16(&mut out, self.prefabs_stamped);
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let chunk = r.read_chunk_coord()?;
+        let primary_biome_id = BiomeId::from_u64(r.read_u64()?);
+        let stratum = StratumLayer::from_u8(r.read_u8()?)?;
+        let modified = r.read_bool()?;
+        let revealed_cells = r.read_u32()?;
+        let prefabs_stamped = r.read_u16()?;
+        r.finish()?;
+        Ok(Self {
+            chunk,
+            primary_biome_id,
+            stratum,
+            modified,
+            revealed_cells,
+            prefabs_stamped,
+        })
+    }
+}

@@ -17,6 +17,7 @@ use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, MAT_ACID_GREEN, MAT_ACID_RAIN_STREAK, WEATHER_STATE_KEY,
 };
 use slice_anatomy::AnatomySlice;
+use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::build_coffee_slice;
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
 use slice_movement::MovementSlice;
@@ -29,11 +30,12 @@ use slice_stat_thirst::StatThirstSlice;
 use slice_transport::TransportSlice;
 use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, DesignateBuild, MAT_NEON_AMBER, VoxelBuildSlice};
+use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the fourteen uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 14] = [
+/// Ordered canonical IDs of the sixteen uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 16] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -48,6 +50,8 @@ pub const WORKSPACE_SLICE_IDS: [&str; 14] = [
     "slice-anatomy",
     "slice-transport",
     "slice-ui-base",
+    "slice-worldgen",
+    "slice-biomes-cyberpunk",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -275,6 +279,12 @@ pub fn build_native_slice_catalog(
             })),
             "slice-ui-base" => Some(Box::new(move || {
                 Box::new(UiBaseSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-worldgen" => Some(Box::new(move || {
+                Box::new(WorldgenSlice::default()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-biomes-cyberpunk" => Some(Box::new(move || {
+                Box::new(build_cyberpunk_biomes_slice()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

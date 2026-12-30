@@ -21,6 +21,7 @@ slice-acid-rain.workspace = true
 lib-stat-contract.workspace = true
 lib-transport-contract.workspace = true
 lib-ui-contract.workspace = true
+lib-worldgen-contract.workspace = true
 slice-pawn-stats.workspace = true
 slice-stat-baseline.workspace = true
 slice-stat-mood.workspace = true
@@ -30,6 +31,8 @@ slice-coffee.workspace = true
 slice-anatomy.workspace = true
 slice-transport.workspace = true
 slice-ui-base.workspace = true
+slice-worldgen.workspace = true
+slice-biomes-cyberpunk.workspace = true
 
 [lints]
 workspace = true

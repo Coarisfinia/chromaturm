@@ -103,8 +103,10 @@ dependencies = [
  "lib-stat-contract",
  "lib-transport-contract",
  "lib-ui-contract",
+ "lib-worldgen-contract",
  "slice-acid-rain",
  "slice-anatomy",
+ "slice-biomes-cyberpunk",
  "slice-coffee",
  "slice-faulty-vending",
  "slice-movement",
@@ -117,6 +119,7 @@ dependencies = [
  "slice-transport",
  "slice-ui-base",
  "slice-voxel-build",
+ "slice-worldgen",
 ]
 
 [[package]]
@@ -1653,6 +1656,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-worldgen-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2818,6 +2828,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "slice-biomes-cyberpunk"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-worldgen-contract",
+]
+
+[[package]]
 name = "slice-coffee"
 version = "0.1.0"
 dependencies = [
@@ -2923,6 +2942,15 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
  "lib-render-desc",
+]
+
+[[package]]
+name = "slice-worldgen"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-worldgen-contract",
 ]
 
 [[package]]

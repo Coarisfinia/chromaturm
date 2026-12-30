@@ -2,7 +2,7 @@ use std::ops::Add;
 
 use chromaturm_core::{
     CoreCommand, DispenseItemCmd, Simulation, SimulationConfig, SpawnEntityCmd, Transform,
-    TypedStore, Vec3,
+    TypedStore, Vec3, VoxelPos,
 };
 use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
@@ -12,10 +12,12 @@ use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, SetRigAttachmentCmd, SetStatCmd};
 use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UI_TREE_KEY};
+use lib_worldgen_contract::{GenerateRegionCmd, RevealFogCmd, WorldSeed};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
 use slice_anatomy::AnatomySlice;
+use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
@@ -31,6 +33,7 @@ use slice_transport::{
 };
 use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::VoxelBuildSlice;
+use slice_worldgen::WorldgenSlice;
 
 use super::RooftopDemoScene;
 use super::tower_25d_voxels::dispatch_tower_25d_voxels;
@@ -146,6 +149,10 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-transport");
     sim.mount_slice(Box::new(UiBaseSlice::new()))
         .expect("mount slice-ui-base");
+    sim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(0x2077_7000))))
+        .expect("mount slice-worldgen");
+    sim.mount_slice(Box::new(build_cyberpunk_biomes_slice()))
+        .expect("mount slice-biomes-cyberpunk");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -276,9 +283,18 @@ pub fn build_tower_25d_scene(
         }));
     }
 
-    // Tick 0: spawn all entities & place the 4-story tower voxels.
+    // Tick 0: spawn all entities, place the 4-story tower voxels, and let
+    // `slice-biomes-cyberpunk` register all 9 biomes & 5 modular prefabs with `slice-worldgen`.
     let d0 = sim.sim_tick();
     consumer.consume(d0);
+
+    // Request a deterministic procedural Undercity sub-stratum cross-section directly beneath
+    // Floor 0 (`y = -5..=-1`, `z = 0..=5`) and reveal its 2.5D fog-of-war pocket.
+    sim.dispatch_contract_command(&GenerateRegionCmd::new(
+        VoxelPos::new(0, -5, 0),
+        VoxelPos::new(21, -1, 5),
+    ));
+    sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(10, -3, 2), 10));
 
     let ids = sim.entity_ids();
     let vender = ids[0];

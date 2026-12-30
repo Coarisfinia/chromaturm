@@ -7,6 +7,7 @@ members = [
     "crates/lib-stat-contract",
     "crates/lib-transport-contract",
     "crates/lib-ui-contract",
+    "crates/lib-worldgen-contract",
     "crates/core-sim",
     "crates/core-shell",
     "crates/app-chromaturm",
@@ -25,6 +26,8 @@ members = [
     "crates/slice-anatomy",
     "crates/slice-transport",
     "crates/slice-ui-base",
+    "crates/slice-worldgen",
+    "crates/slice-biomes-cyberpunk",
 ]
 
 [workspace.package]
@@ -39,6 +42,7 @@ chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
 lib-stat-contract = { path = "crates/lib-stat-contract" }
 lib-transport-contract = { path = "crates/lib-transport-contract" }
 lib-ui-contract = { path = "crates/lib-ui-contract" }
+lib-worldgen-contract = { path = "crates/lib-worldgen-contract" }
 chromaturm-core = { path = "crates/core-sim" }
 chromaturm-shell = { path = "crates/core-shell" }
 slice-voxel-build = { path = "crates/slice-voxel-build" }
@@ -55,6 +59,8 @@ slice-coffee = { path = "crates/slice-coffee" }
 slice-anatomy = { path = "crates/slice-anatomy" }
 slice-transport = { path = "crates/slice-transport" }
 slice-ui-base = { path = "crates/slice-ui-base" }
+slice-worldgen = { path = "crates/slice-worldgen" }
+slice-biomes-cyberpunk = { path = "crates/slice-biomes-cyberpunk" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

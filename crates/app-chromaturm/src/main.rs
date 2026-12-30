@@ -458,6 +458,8 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-anatomy/manifest.toml",
         "crates/slice-transport/manifest.toml",
         "crates/slice-ui-base/manifest.toml",
+        "crates/slice-worldgen/manifest.toml",
+        "crates/slice-biomes-cyberpunk/manifest.toml",
     ];
 
     for rel in manifest_paths {
