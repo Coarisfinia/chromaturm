@@ -1,6 +1,6 @@
 //! Native dev-mode slice catalog & visual descriptor assembly for `app-chromaturm`.
 //!
-//! Bridges the twenty-one workspace `slice-*` crates into `core-shell`'s slice-agnostic
+//! Bridges the twenty-two workspace `slice-*` crates into `core-shell`'s slice-agnostic
 //! [`SliceCatalog`] and `lib-render-desc`'s [`MaterialPalette`] / [`VoxelPrefabRegistry`].
 
 use std::path::{Path, PathBuf};
@@ -34,13 +34,14 @@ use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
 use slice_transport::TransportSlice;
 use slice_ui_base::UiBaseSlice;
+use slice_vending::VendingSlice;
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, DesignateBuild, MAT_NEON_AMBER, VoxelBuildSlice};
 use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the twenty-one uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 21] = [
+/// Ordered canonical IDs of the twenty-two uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 22] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -62,6 +63,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 21] = [
     "slice-disassembly",
     "slice-common-sense",
     "slice-provenance",
+    "slice-vending",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -182,7 +184,7 @@ pub fn build_material_palette() -> MaterialPalette {
     palette
 }
 
-/// Builds a complete [`SliceCatalog`] wired to the twenty-one native workspace slices.
+/// Builds a complete [`SliceCatalog`] wired to the twenty-two native workspace slices.
 pub fn build_native_slice_catalog(
     cfg: &NativeCatalogConfig,
 ) -> Result<SliceCatalog, CatalogLoadError> {
@@ -311,6 +313,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-provenance" => Some(Box::new(move || {
                 Box::new(ProvenanceSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-vending" => Some(Box::new(move || {
+                Box::new(VendingSlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

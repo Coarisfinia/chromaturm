@@ -193,9 +193,9 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 }
 
 #[test]
-fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_one_slices() {
+fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_two_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 21);
+    assert_eq!(scene.sim.active_slice_ids().len(), 22);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
     let transport_net = scene
         .sim
@@ -220,7 +220,22 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_one_slice
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 7);
+    assert_eq!(ui_tree.panels.len(), 8);
+    assert!(
+        ui_tree
+            .panels
+            .iter()
+            .any(|p| p.panel_id == "vending" && p.owner_slice == "slice-vending")
+    );
+    let vend_summary = scene
+        .sim
+        .store()
+        .get(lib_vending_contract::VENDING_SUMMARY_KEY)
+        .unwrap()
+        .expect("slice-vending must publish VendingSummarySnapshot");
+    assert_eq!(vend_summary.ancient_count, 1);
+    assert_eq!(vend_summary.living_count, 1);
+    assert!(vend_summary.focused_disassembly_preview.is_some());
     assert!(
         ui_tree
             .panels

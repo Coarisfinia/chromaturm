@@ -108,6 +108,7 @@ dependencies = [
  "lib-stat-contract",
  "lib-transport-contract",
  "lib-ui-contract",
+ "lib-vending-contract",
  "lib-worldgen-contract",
  "slice-acid-rain",
  "slice-anatomy",
@@ -128,6 +129,7 @@ dependencies = [
  "slice-stat-thirst",
  "slice-transport",
  "slice-ui-base",
+ "slice-vending",
  "slice-voxel-build",
  "slice-worldgen",
 ]
@@ -1707,6 +1709,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-vending-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-disassembly-contract",
+ "lib-inventory-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+]
+
+[[package]]
 name = "lib-worldgen-contract"
 version = "0.1.0"
 dependencies = [
@@ -3050,6 +3064,20 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-ui-contract",
+]
+
+[[package]]
+name = "slice-vending"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-disassembly-contract",
+ "lib-inventory-contract",
+ "lib-provenance-contract",
+ "lib-stat-contract",
+ "lib-ui-contract",
+ "lib-vending-contract",
 ]
 
 [[package]]

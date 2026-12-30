@@ -37,13 +37,14 @@ use slice_transport::{
     RegisterTransportShaftCmd, TransportShaftKind, TransportSlice,
 };
 use slice_ui_base::UiBaseSlice;
+use slice_vending::VendingSlice;
 use slice_voxel_build::VoxelBuildSlice;
 use slice_worldgen::WorldgenSlice;
 
 use super::RooftopDemoScene;
 use super::tower_25d_voxels::{
     dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
-    seed_tower_showcase_provenance,
+    seed_tower_showcase_provenance, seed_tower_showcase_vending,
 };
 use crate::catalog::{build_material_palette, build_prefab_registry};
 
@@ -77,12 +78,7 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 21 uniform vertical slices via the Central Event Bus:
-/// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep 8-tile (`z=-2..=5`) server vault.
-/// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`).
-/// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`) with rear windows.
-/// - **Floor 3 (Rooftop Terrace, y=14..=17):** Exposed to live Acid Rain (`slice-acid-rain`).
-/// - **Front Facade Auto-Culling:** `z=6` front facade auto-hidden via `front_cutaway_z = Some(5)`.
+/// driven by all 22 uniform vertical slices via the Central Event Bus.
 pub fn build_tower_25d_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
@@ -98,7 +94,7 @@ pub fn build_tower_25d_scene(
     let palette = build_material_palette();
     let prefabs = build_prefab_registry();
 
-    // Mount all 21 uniform vertical slices.
+    // Mount all 22 uniform vertical slices.
     sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
         .expect("mount slice-voxel-build");
     sim.mount_slice(Box::new(MovementSlice::new(0.32)))
@@ -163,6 +159,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-common-sense");
     sim.mount_slice(Box::new(ProvenanceSlice::new()))
         .expect("mount slice-provenance");
+    sim.mount_slice(Box::new(VendingSlice::new()))
+        .expect("mount slice-vending");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -359,6 +357,7 @@ pub fn build_tower_25d_scene(
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, ASSEMBLY_XP, 18.0));
     equip_tower_showcase_gear(&mut sim, runner_ramen);
     seed_tower_showcase_provenance(&mut sim, runner_ramen);
+    seed_tower_showcase_vending(&mut sim, vender, rooftop_kiosk);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

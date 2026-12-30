@@ -57,6 +57,13 @@ use lib_transport_contract::{
     TRANSPORT_NETWORK_KEY, TransportShaftKind, VerticalTravelMode, entity_movement_status_key,
 };
 use lib_ui_contract::{SelectPawnCmd, UI_TREE_KEY, UiNode, UiSourceCardKind};
+use lib_vending_contract::{
+    BuyVendingItemCmd, DEFAULT_VENDING_CHASSIS_KG, DesignateVendingDisassembleCmd,
+    DesignateVendingHackCmd, LockState, RegisterVendingMachineCmd, SetPawnCreditsCmd,
+    SetVendingBuyAllowedCmd, TICKS_PER_LOCKOUT_DAY, VENDING_SUMMARY_KEY, VendingDisassemblyInput,
+    VendingMachineKind, VendingStockItem, compute_vending_disassembly_chances,
+    entity_vending_machine_key,
+};
 use lib_worldgen_contract::{
     GenerateRegionCmd, RevealFogCmd, WORLDGEN_STATUS_KEY, WorldSeed, chunk_metadata_key,
 };
@@ -82,6 +89,9 @@ use slice_pawn_stats::PawnStatsSlice;
 use slice_provenance::ProvenanceSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_ui_base::UiBaseSlice;
+use slice_vending::{
+    ELEMENT_ANCIENT_VENDING_MACHINE, ELEMENT_LIVING_MEGACORP_VENDING_MACHINE, VendingSlice,
+};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 use slice_worldgen::WorldgenSlice;
 
@@ -2768,7 +2778,295 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     );
 
     // -------------------------------------------------------------------------
-    // 14. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 14. Ancient & Living Megacorp Vending Machines (Issue #35):
+    //     - Ancient machine haul preserving EntityId & stock, manual buy toggle
+    //       blocking auto-buy until enabled, and dead-corp credit sink
+    //     - Hack outcomes (CriticalFail, TimedLockout, PartialSuccess, FullSuccess)
+    //       + Living Megacorp permanent restock disable & retaliation
+    //     - Stat-gated field disassembly invariants (blow_up == 0% & free_items == 0%
+    //       for healthy vanilla pawn; blow_up > 0% for severely under-statted pawn;
+    //       free_items > 0% for skilled/chromed pawn; co-occurring outcomes)
+    //     - Lossless binary save/load roundtrip
+    // -------------------------------------------------------------------------
+    let mut vend_sim = Simulation::new(SimulationConfig::default());
+    vend_sim
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    vend_sim
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    vend_sim.mount_slice(Box::new(AnatomySlice::new())).unwrap();
+    vend_sim
+        .mount_slice(Box::new(InventorySlice::new()))
+        .unwrap();
+    vend_sim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+    vend_sim
+        .mount_slice(Box::new(ProvenanceSlice::new()))
+        .unwrap();
+    vend_sim
+        .mount_slice(Box::new(DisassemblySlice::new()))
+        .unwrap();
+    vend_sim.mount_slice(Box::new(VendingSlice::new())).unwrap();
+
+    vend_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:actor_pawn".into(),
+        transform: Transform::from_xyz(2.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    vend_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_ANCIENT_VENDING_MACHINE.into(),
+        transform: Transform::from_xyz(4.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    vend_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_LIVING_MEGACORP_VENDING_MACHINE.into(),
+        transform: Transform::from_xyz(6.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    vend_sim.sim_tick();
+
+    let v_ids = vend_sim.entity_ids();
+    let v_pawn = v_ids[0];
+    let v_ancient = v_ids[1];
+    let v_living = v_ids[2];
+    let v_item_a1 = EntityId::from_u64(0x35_0001);
+    let v_item_a2 = EntityId::from_u64(0x35_0002);
+    let v_item_l1 = EntityId::from_u64(0x35_0003);
+    let v_item_l2 = EntityId::from_u64(0x35_0004);
+
+    vend_sim.dispatch_contract_command(&SetPawnCreditsCmd {
+        pawn: v_pawn,
+        credits: 500,
+    });
+    vend_sim.dispatch_contract_command(&RegisterVendingMachineCmd {
+        machine_id: v_ancient,
+        kind: VendingMachineKind::Ancient,
+        corp_name: "Pre-Megablock OmniVend".into(),
+        allow_buying: None,
+        location: EntityLocation::Placed(VoxelPos::new(4, 1, 2)),
+        stock: vec![
+            VendingStockItem::new(v_item_a1, "Ancient Synth-Ramen", 50),
+            VendingStockItem::new(v_item_a2, "Ancient Fizz-Can", 35),
+        ],
+    });
+    vend_sim.dispatch_contract_command(&RegisterVendingMachineCmd {
+        machine_id: v_living,
+        kind: VendingMachineKind::LivingMegacorp,
+        corp_name: "Kuroda-Sato Corp".into(),
+        allow_buying: None,
+        location: EntityLocation::Placed(VoxelPos::new(6, 1, 2)),
+        stock: vec![
+            VendingStockItem::new(v_item_l1, "Kuroda Stim-Bar", 40),
+            VendingStockItem::new(v_item_l2, "Kuroda Cold Brew", 30),
+        ],
+    });
+    vend_sim.sim_tick();
+    vend_sim.sim_tick();
+
+    // Haul ancient machine via universal carry (#29): EntityId, stock, and provenance stay intact!
+    vend_sim.dispatch_contract_command(&PickUpEntityCmd {
+        carrier: v_pawn,
+        item: v_ancient,
+    });
+    vend_sim.sim_tick();
+    vend_sim.dispatch_contract_command(&DropEntityCmd {
+        actor: v_pawn,
+        item: v_ancient,
+        pos: VoxelPos::new(1, 1, 1),
+    });
+    vend_sim.sim_tick();
+    let hauled_ancient = vend_sim
+        .store()
+        .get(entity_vending_machine_key(v_ancient))
+        .unwrap()
+        .expect("ancient machine snapshot after haul");
+    assert_eq!(hauled_ancient.machine_id, v_ancient);
+    assert_eq!(
+        hauled_ancient.location,
+        EntityLocation::Placed(VoxelPos::new(1, 1, 1))
+    );
+    assert_eq!(hauled_ancient.stock.len(), 2);
+    assert!(!hauled_ancient.allow_buying);
+
+    // Buying blocked while allow_buying == false, then succeeds after explicit toggle & sinks dead credits.
+    vend_sim.dispatch_contract_command(&BuyVendingItemCmd {
+        buyer: v_pawn,
+        machine_id: v_ancient,
+        item_entity: v_item_a1,
+    });
+    vend_sim.sim_tick();
+    assert_eq!(
+        vend_sim
+            .store()
+            .get(entity_vending_machine_key(v_ancient))
+            .unwrap()
+            .unwrap()
+            .stock
+            .len(),
+        2
+    );
+    vend_sim.dispatch_contract_command(&SetVendingBuyAllowedCmd {
+        machine_id: v_ancient,
+        allowed: true,
+    });
+    vend_sim.dispatch_contract_command(&BuyVendingItemCmd {
+        buyer: v_pawn,
+        machine_id: v_ancient,
+        item_entity: v_item_a1,
+    });
+    vend_sim.sim_tick();
+    assert_eq!(
+        vend_sim
+            .store()
+            .get(VENDING_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .dead_ledger_credits_lost,
+        50
+    );
+
+    // Verify all 4 hack outcomes + Living Megacorp restocking disable & retaliation across deterministic seeds.
+    let (mut saw_crit, mut saw_timed, mut saw_partial, mut saw_full, mut saw_retal) =
+        (false, false, false, false, false);
+    for seed in 1u64..=64 {
+        let mut hsim = Simulation::new(SimulationConfig::default());
+        hsim.mount_slice(Box::new(VendingSlice::with_seed(seed * 7919)))
+            .unwrap();
+        hsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "core:actor_pawn".into(),
+            transform: Transform::from_xyz(1.0, 1.0, 1.0),
+            mesh: None,
+        }));
+        hsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_LIVING_MEGACORP_VENDING_MACHINE.into(),
+            transform: Transform::from_xyz(2.0, 1.0, 1.0),
+            mesh: None,
+        }));
+        hsim.sim_tick();
+        let h_ids = hsim.entity_ids();
+        hsim.dispatch_contract_command(&RegisterVendingMachineCmd {
+            machine_id: h_ids[1],
+            kind: VendingMachineKind::LivingMegacorp,
+            corp_name: "Kuroda-Sato Corp".into(),
+            allow_buying: None,
+            location: EntityLocation::Placed(VoxelPos::new(2, 1, 1)),
+            stock: vec![
+                VendingStockItem::new(EntityId::from_u64(0x35_1001), "A", 10),
+                VendingStockItem::new(EntityId::from_u64(0x35_1002), "B", 20),
+                VendingStockItem::new(EntityId::from_u64(0x35_1003), "C", 30),
+                VendingStockItem::new(EntityId::from_u64(0x35_1004), "D", 40),
+            ],
+        });
+        hsim.sim_tick();
+        hsim.dispatch_contract_command(&DesignateVendingHackCmd {
+            hacker: h_ids[0],
+            machine_id: h_ids[1],
+        });
+        hsim.sim_tick();
+        let snap = hsim
+            .store()
+            .get(entity_vending_machine_key(h_ids[1]))
+            .unwrap()
+            .unwrap();
+        assert!(snap.restocking_disabled);
+        saw_retal |= snap.retaliation_triggered;
+        let free_n = snap.stock.iter().filter(|i| i.price_credits == 0).count();
+        match (snap.lock_state, free_n) {
+            (LockState::Permanent, 0) => saw_crit = true,
+            (LockState::Timed { unlock_tick }, 0) if unlock_tick >= TICKS_PER_LOCKOUT_DAY => {
+                saw_timed = true;
+            }
+            (LockState::Unlocked, n) if n > 0 && n < 4 => saw_partial = true,
+            (LockState::Unlocked, 4) => saw_full = true,
+            _ => {}
+        }
+        if saw_crit && saw_timed && saw_partial && saw_full && saw_retal {
+            break;
+        }
+    }
+    assert!(saw_crit && saw_timed && saw_partial && saw_full && saw_retal);
+
+    // Verify disassembly probability invariants (vanilla vs impaired vs chromed).
+    let vanilla_prev = compute_vending_disassembly_chances(VendingDisassemblyInput::default());
+    assert_eq!(vanilla_prev.blow_up_pct, 0);
+    assert_eq!(vanilla_prev.free_items_pct, 0);
+    assert_eq!(vanilla_prev.burn_items_pct, 100);
+    let impaired_prev = compute_vending_disassembly_chances(VendingDisassemblyInput {
+        skill_input: lib_disassembly_contract::AssemblySkillInput {
+            tempo: 3.0,
+            assembly_xp: 0.0,
+            tool_implant_bonus: 0.0,
+            dexterity: lib_disassembly_contract::HandDexterityReport {
+                intact_hands: 1,
+                intact_fingers: 4,
+                dexterity_factor: 0.45,
+            },
+        },
+        kind: VendingMachineKind::Ancient,
+        chassis_weight_kg: DEFAULT_VENDING_CHASSIS_KG,
+    });
+    assert!(impaired_prev.blow_up_pct > 0);
+    let chromed_prev = compute_vending_disassembly_chances(VendingDisassemblyInput {
+        skill_input: lib_disassembly_contract::AssemblySkillInput {
+            tempo: 18.0,
+            assembly_xp: 45.0,
+            tool_implant_bonus: 11.0,
+            dexterity: lib_disassembly_contract::HandDexterityReport::default(),
+        },
+        kind: VendingMachineKind::LivingMegacorp,
+        chassis_weight_kg: DEFAULT_VENDING_CHASSIS_KG,
+    });
+    assert_eq!(chromed_prev.blow_up_pct, 0);
+    assert!(chromed_prev.free_items_pct > 0);
+    assert!(chromed_prev.retaliation_pct > 0);
+
+    // Disassemble the living machine in vend_sim and verify lossless binary save/load roundtrip.
+    vend_sim.dispatch_contract_command(&DesignateVendingDisassembleCmd {
+        worker: v_pawn,
+        machine_id: v_living,
+    });
+    vend_sim.sim_tick();
+    let v_save = vend_sim.capture_save_snapshot().encode();
+    let v_decoded = SaveGameSnapshot::decode(&v_save).unwrap();
+    let mut vend_restored = Simulation::new(SimulationConfig::default());
+    vend_restored
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(AnatomySlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(InventorySlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(UiBaseSlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(ProvenanceSlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(DisassemblySlice::new()))
+        .unwrap();
+    vend_restored
+        .mount_slice(Box::new(VendingSlice::new()))
+        .unwrap();
+    vend_restored.restore_save_snapshot(&v_decoded).unwrap();
+    vend_restored.sim_tick();
+    let v_restored_sum = vend_restored
+        .store()
+        .get(VENDING_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v_restored_sum.dead_ledger_credits_lost, 50);
+    assert_eq!(v_restored_sum.total_disassembled, 1);
+    assert_eq!(v_restored_sum.ancient_count, 1);
+    assert_eq!(v_restored_sum.living_count, 0);
+
+    // -------------------------------------------------------------------------
+    // 15. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()
