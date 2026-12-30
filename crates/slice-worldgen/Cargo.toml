@@ -1,0 +1,16 @@
+[package]
+name = "slice-worldgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Data-driven deterministic procedural worldgen slice: multi-layer horizontal+vertical biomes, hybrid strata noise + modular room prefabs, 2.5D fog-of-war, and lazy modified-chunk tracking"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-worldgen-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

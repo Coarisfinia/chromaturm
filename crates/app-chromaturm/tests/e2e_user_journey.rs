@@ -15,10 +15,10 @@ use app_chromaturm::catalog::{
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    AsyncAutosaveWorker, Capability, CoreCommand, DeterministicWorkBudget, ExpressionId,
-    PerfBudget, SLICE_SOFT_WARN_US, SaveGameSnapshot, Simulation, SimulationConfig,
-    SliceChangeKind, SliceManifest, SlicesLock, SpawnEntityCmd, Transform, TypedStore, Vec3,
-    VoxelPos,
+    AsyncAutosaveWorker, Capability, ChunkCoord, CoreCommand, DeterministicWorkBudget,
+    ExpressionId, PerfBudget, SLICE_SOFT_WARN_US, SaveGameSnapshot, SetVoxelCmd, Simulation,
+    SimulationConfig, SliceChangeKind, SliceManifest, SlicesLock, SpawnEntityCmd, Transform,
+    TypedStore, Vec3, VoxelPos,
 };
 use chromaturm_shell::app_session::{
     ClickOutcome, SessionError, ShellAppSession, ShellSessionConfig,
@@ -39,12 +39,17 @@ use lib_transport_contract::{
     TRANSPORT_NETWORK_KEY, TransportShaftKind, VerticalTravelMode, entity_movement_status_key,
 };
 use lib_ui_contract::{SelectPawnCmd, UI_TREE_KEY, UiNode, UiSourceCardKind};
+use lib_worldgen_contract::{
+    GenerateRegionCmd, RevealFogCmd, WORLDGEN_STATUS_KEY, WorldSeed, chunk_metadata_key,
+};
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
+use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
 use slice_movement::SetMoveTarget;
 use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
+use slice_worldgen::WorldgenSlice;
 
 #[test]
 fn e2e_player_clickthrough_from_start_to_finish() {
@@ -1586,4 +1591,129 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         session.click(UiClick::Quit),
         Err(SessionError::AlreadyExited)
     );
+
+    // -------------------------------------------------------------------------
+    // 9. Deterministic procedural worldgen slices (`slice-worldgen` + `slice-biomes-cyberpunk`):
+    //    same seed -> bit-identical multi-stratum generation, modular prefab stamping,
+    //    2.5D fog-of-war reveal, modified-chunk tracking, save/load round-trip, and
+    //    clean unmount of `slice-biomes-cyberpunk`.
+    // -------------------------------------------------------------------------
+    let wg_seed = WorldSeed(0x2077_0027_5EED_0001);
+    let run_worldgen = |seed: WorldSeed| {
+        let mut sim = Simulation::new(SimulationConfig::default());
+        sim.mount_slice(Box::new(WorldgenSlice::new(seed))).unwrap();
+        sim.mount_slice(Box::new(build_cyberpunk_biomes_slice()))
+            .unwrap();
+        // Tick 0: register all 9 cyberpunk biomes & 5 modular room prefabs.
+        sim.sim_tick();
+        // Generate two vertical strata (Undercity + SunkenOldCity) across horizontal districts.
+        sim.dispatch_contract_command(&GenerateRegionCmd::new(
+            VoxelPos::new(0, -10, 0),
+            VoxelPos::new(35, -1, 4),
+        ));
+        sim.dispatch_contract_command(&GenerateRegionCmd::new(
+            VoxelPos::new(0, -42, 0),
+            VoxelPos::new(21, -33, 4),
+        ));
+        sim.sim_tick();
+        sim.sim_tick();
+
+        let mut sample = Vec::new();
+        for y in (-10..=-1).chain(-42..=-33) {
+            for x in 0..=21 {
+                for z in 0..=4 {
+                    sample.push(sim.voxels().get(VoxelPos::new(x, y, z)));
+                }
+            }
+        }
+        (sim, sample)
+    };
+
+    let (mut wg_sim, sample_a) = run_worldgen(wg_seed);
+    let (_wg_sim_b, sample_b) = run_worldgen(wg_seed);
+    assert_eq!(
+        sample_a, sample_b,
+        "same WorldSeed must produce bit-identical multi-stratum voxels"
+    );
+    assert!(sample_a.iter().any(|&m| m != 0));
+
+    let undercity_chunk = ChunkCoord::new(0, -1, 0);
+    let sunken_chunk = ChunkCoord::new(0, -2, 0);
+    let undercity_meta = wg_sim
+        .store()
+        .get(chunk_metadata_key(undercity_chunk))
+        .unwrap()
+        .expect("undercity chunk metadata");
+    let sunken_meta = wg_sim
+        .store()
+        .get(chunk_metadata_key(sunken_chunk))
+        .unwrap()
+        .expect("sunken old city chunk metadata");
+    assert_ne!(
+        undercity_meta.primary_biome_id, sunken_meta.primary_biome_id,
+        "vertical strata must select distinct registered biomes"
+    );
+    assert!(
+        undercity_meta.prefabs_stamped >= 1,
+        "modular room prefabs must stamp into generated strata"
+    );
+    assert!(!undercity_meta.modified);
+
+    // 2.5D Fog-of-War reveal + external player modification tracking
+    wg_sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(8, -5, 2), 8));
+    wg_sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
+        pos: VoxelPos::new(4, -3, 2),
+        material: 6,
+    }));
+    wg_sim.sim_tick();
+    wg_sim.sim_tick();
+
+    let updated_meta = wg_sim
+        .store()
+        .get(chunk_metadata_key(undercity_chunk))
+        .unwrap()
+        .unwrap();
+    assert!(updated_meta.revealed_cells > 0);
+    assert!(updated_meta.modified);
+    assert!(
+        !wg_sim
+            .store()
+            .get(chunk_metadata_key(sunken_chunk))
+            .unwrap()
+            .unwrap()
+            .modified,
+        "unmodified chunk must remain clean for lazy seed regeneration"
+    );
+
+    // Save/load round-trip preserves worldgen seed, fog, and modified chunks
+    let wg_summary_before = wg_sim.store().get(WORLDGEN_STATUS_KEY).unwrap().unwrap();
+    let wg_save_bytes = wg_sim.capture_save_snapshot().encode();
+    let wg_decoded = SaveGameSnapshot::decode(&wg_save_bytes).unwrap();
+    let mut wg_restored = Simulation::new(SimulationConfig::default());
+    wg_restored
+        .mount_slice(Box::new(WorldgenSlice::default()))
+        .unwrap();
+    wg_restored
+        .mount_slice(Box::new(build_cyberpunk_biomes_slice()))
+        .unwrap();
+    wg_restored.restore_save_snapshot(&wg_decoded).unwrap();
+    wg_restored.sim_tick();
+    assert_eq!(
+        wg_restored
+            .store()
+            .get(WORLDGEN_STATUS_KEY)
+            .unwrap()
+            .unwrap(),
+        wg_summary_before
+    );
+
+    // Unmounting `slice-biomes-cyberpunk` leaves `slice-worldgen` cleanly intact with zero panics
+    wg_restored.queue_unmount_slice("slice-biomes-cyberpunk");
+    wg_restored.sim_tick();
+    assert_eq!(wg_restored.active_slice_ids(), vec!["slice-worldgen"]);
+    wg_restored.dispatch_contract_command(&GenerateRegionCmd::new(
+        VoxelPos::new(0, 16, 0),
+        VoxelPos::new(15, 21, 4),
+    ));
+    wg_restored.sim_tick();
 }

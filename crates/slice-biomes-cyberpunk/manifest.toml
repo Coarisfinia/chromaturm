@@ -1,0 +1,10 @@
+id = "slice-biomes-cyberpunk"
+version = "0.1.0"
+description = "Cyberpunk multi-stratum biomes (Skyline to Geothermal Core) and modular room prefabs registered via lib-worldgen-contract"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_biomes_cyberpunk:megacity_biomes"
+tags = ["worldgen_content", "cyberpunk_biomes"]
+fallbacks = ["core:prop_static"]
