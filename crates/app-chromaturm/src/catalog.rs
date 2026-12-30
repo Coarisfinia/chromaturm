@@ -28,6 +28,7 @@ use slice_movement::MovementSlice;
 use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
 use slice_pawn_stats::PawnStatsSlice;
+use slice_provenance::ProvenanceSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
@@ -38,8 +39,8 @@ use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the twenty uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 20] = [
+/// Ordered canonical IDs of the twenty-one uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 21] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -60,6 +61,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 20] = [
     "slice-jobs",
     "slice-disassembly",
     "slice-common-sense",
+    "slice-provenance",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -306,6 +308,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-common-sense" => Some(Box::new(move || {
                 Box::new(CommonSenseSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-provenance" => Some(Box::new(move || {
+                Box::new(ProvenanceSlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };

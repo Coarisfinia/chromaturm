@@ -1,0 +1,20 @@
+[package]
+name = "slice-provenance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice implementing Entity Provenance History, Deterministic Cyberpunk Name Registry, and Field Jury-Rigging (GitHub Issue #31)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-disassembly-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-render-desc.workspace = true
+lib-stat-contract.workspace = true
+lib-ui-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

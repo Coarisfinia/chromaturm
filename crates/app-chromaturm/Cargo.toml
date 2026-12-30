@@ -22,6 +22,7 @@ lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
+lib-provenance-contract.workspace = true
 lib-stat-contract.workspace = true
 lib-transport-contract.workspace = true
 lib-ui-contract.workspace = true
@@ -41,6 +42,7 @@ slice-biomes-cyberpunk.workspace = true
 slice-jobs.workspace = true
 slice-disassembly.workspace = true
 slice-common-sense.workspace = true
+slice-provenance.workspace = true
 
 [lints]
 workspace = true

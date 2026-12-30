@@ -103,6 +103,7 @@ dependencies = [
  "lib-disassembly-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
+ "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
  "lib-transport-contract",
@@ -121,6 +122,7 @@ dependencies = [
  "slice-nanomesh",
  "slice-needs",
  "slice-pawn-stats",
+ "slice-provenance",
  "slice-stat-baseline",
  "slice-stat-mood",
  "slice-stat-thirst",
@@ -1671,6 +1673,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-provenance-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
 name = "lib-render-desc"
 version = "0.1.0"
 
@@ -2979,6 +2989,19 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-stat-contract",
+ "lib-ui-contract",
+]
+
+[[package]]
+name = "slice-provenance"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-disassembly-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
  "lib-stat-contract",
  "lib-ui-contract",
 ]

@@ -469,28 +469,26 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-jobs/manifest.toml",
         "crates/slice-disassembly/manifest.toml",
         "crates/slice-common-sense/manifest.toml",
+        "crates/slice-provenance/manifest.toml",
     ];
-
     for rel in manifest_paths {
-        let path = Path::new(rel);
-        if let Ok(raw) = fs::read_to_string(path) {
-            match SliceManifest::parse_toml(&raw) {
-                Ok(manifest) => {
-                    let assessment = assess_slice_change(&manifest, "dev-local-sha256", None);
-                    let row = SliceModalRow::from_assessment(&assessment);
-                    println!(
-                        "  [manifest] {} v{} -> default_checked={} ({:?}), elements={}",
-                        row.slice_id,
-                        manifest.version,
-                        row.checked,
-                        row.badge.unwrap_or("none"),
-                        manifest.elements.len(),
-                    );
-                }
-                Err(err) => {
-                    eprintln!("  [manifest] FAILED to parse {rel}: {err}");
-                }
+        let Ok(raw) = fs::read_to_string(Path::new(rel)) else {
+            continue;
+        };
+        match SliceManifest::parse_toml(&raw) {
+            Ok(manifest) => {
+                let assessment = assess_slice_change(&manifest, "dev-local-sha256", None);
+                let row = SliceModalRow::from_assessment(&assessment);
+                println!(
+                    "  [manifest] {} v{} -> default_checked={} ({:?}), elements={}",
+                    row.slice_id,
+                    manifest.version,
+                    row.checked,
+                    row.badge.unwrap_or("none"),
+                    manifest.elements.len(),
+                );
             }
+            Err(err) => eprintln!("  [manifest] FAILED to parse {rel}: {err}"),
         }
     }
 }

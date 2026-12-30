@@ -1,0 +1,13 @@
+[package]
+name = "lib-provenance-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3 / Tier 4 contract library for Entity Provenance History, Deterministic Cyberpunk Name Registry, and Field Jury-Rigging (GitHub Issue #31)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-stat-contract.workspace = true
+
+[lints]
+workspace = true
