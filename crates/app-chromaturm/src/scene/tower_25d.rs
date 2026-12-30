@@ -77,7 +77,7 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 20 uniform vertical slices via the Central Event Bus:
+/// driven by all 21 uniform vertical slices via the Central Event Bus:
 /// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep 8-tile (`z=-2..=5`) server vault.
 /// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`).
 /// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`) with rear windows.
@@ -98,7 +98,7 @@ pub fn build_tower_25d_scene(
     let palette = build_material_palette();
     let prefabs = build_prefab_registry();
 
-    // Mount all 20 uniform vertical slices.
+    // Mount all 21 uniform vertical slices.
     sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
         .expect("mount slice-voxel-build");
     sim.mount_slice(Box::new(MovementSlice::new(0.32)))

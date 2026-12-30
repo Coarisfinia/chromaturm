@@ -140,6 +140,12 @@ const fn splitmix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// Deterministic table lookup using `u64` modulo before `usize` cast so 32-bit
+/// `wasm32-wasip3` guests and 64-bit native hosts select identical entries.
+fn pick<'a>(h: u64, table: &'a [&'a str]) -> &'a str {
+    table[(h % (table.len() as u64)) as usize]
+}
+
 /// Generates a deterministic, human-readable cyberpunk name from `(seed, entity, archetype)`
 /// plus an optional corporation hint (e.g. `"Fibblecorp Security Drone Herbert"`).
 pub fn generate_cyberpunk_name(
@@ -158,43 +164,43 @@ pub fn generate_cyberpunk_name(
     let corp = corp_hint
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(CORP_NAMES[(h1 as usize) % CORP_NAMES.len()]);
+        .unwrap_or_else(|| pick(h1, CORP_NAMES));
 
     match archetype {
         EntityArchetype::Pawn => {
-            let first = PAWN_FIRST_NAMES[(h1 as usize) % PAWN_FIRST_NAMES.len()];
-            let handle = PAWN_HANDLES[(h2 as usize) % PAWN_HANDLES.len()];
+            let first = pick(h1, PAWN_FIRST_NAMES);
+            let handle = pick(h2, PAWN_HANDLES);
             format!("{first} \"{handle}\"")
         }
         EntityArchetype::SecurityDrone => {
-            let given = DRONE_GIVEN_NAMES[(h2 as usize) % DRONE_GIVEN_NAMES.len()];
+            let given = pick(h2, DRONE_GIVEN_NAMES);
             format!("{corp} Security Drone {given}")
         }
         EntityArchetype::Corporation => {
             format!("{corp} Holdings")
         }
         EntityArchetype::VendingMachine => {
-            let model = VENDING_MODELS[(h2 as usize) % VENDING_MODELS.len()];
+            let model = pick(h2, VENDING_MODELS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {model}-{serial:02}")
         }
         EntityArchetype::Turret => {
-            let model = TURRET_MODELS[(h2 as usize) % TURRET_MODELS.len()];
-            let given = DRONE_GIVEN_NAMES[(h3 as usize) % DRONE_GIVEN_NAMES.len()];
+            let model = pick(h2, TURRET_MODELS);
+            let given = pick(h3, DRONE_GIVEN_NAMES);
             format!("{corp} {model} Turret {given}")
         }
         EntityArchetype::SalvagedPart => {
-            let part = SALVAGE_PARTS[(h2 as usize) % SALVAGE_PARTS.len()];
+            let part = pick(h2, SALVAGE_PARTS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {part} #{serial:02}")
         }
         EntityArchetype::Equipment => {
-            let tier = EQUIPMENT_TIERS[(h2 as usize) % EQUIPMENT_TIERS.len()];
+            let tier = pick(h2, EQUIPMENT_TIERS);
             let serial = (h3 % 90) + 10;
             format!("{tier} {corp} Unit #{serial:02}")
         }
         EntityArchetype::Machine => {
-            let model = MACHINE_MODELS[(h2 as usize) % MACHINE_MODELS.len()];
+            let model = pick(h2, MACHINE_MODELS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {model} #{serial:02}")
         }

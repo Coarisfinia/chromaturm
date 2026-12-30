@@ -353,6 +353,7 @@ pub enum JuryRigRejectReason {
     SalvageEntityMissing = 3,
     SalvageAlreadyInstalled = 4,
     PartNotRigSocket = 5,
+    ParentPartMissing = 6,
 }
 
 impl JuryRigRejectReason {
@@ -368,6 +369,7 @@ impl JuryRigRejectReason {
             3 => Ok(Self::SalvageEntityMissing),
             4 => Ok(Self::SalvageAlreadyInstalled),
             5 => Ok(Self::PartNotRigSocket),
+            6 => Ok(Self::ParentPartMissing),
             _ => Err(CodecError::InvalidValue("unknown JuryRigRejectReason")),
         }
     }

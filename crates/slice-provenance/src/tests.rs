@@ -13,12 +13,13 @@ use lib_stat_contract::{
 
 use crate::ProvenanceSlice;
 
-/// Minimal test-only helper slice that seeds a `StatTableSnapshot` for a pawn so
-/// `slice-provenance` can be tested headlessly without importing `slice-anatomy`.
+/// Minimal test-only helper slice that seeds a `StatTableSnapshot` for a pawn and applies
+/// `SetStatCmd` updates so `slice-provenance` can be tested headlessly without importing `slice-anatomy`.
 #[derive(Debug)]
 struct MockAnatomyStatsSlice {
     pawn: EntityId,
     missing_part: BodyPartId,
+    restored_hp: Option<f32>,
 }
 
 impl chromaturm_core::Slice for MockAnatomyStatsSlice {
@@ -30,17 +31,34 @@ impl chromaturm_core::Slice for MockAnatomyStatsSlice {
         &[chromaturm_core::EventTopic::TickStarted]
     }
 
+    fn handled_contract_commands(&self) -> &[chromaturm_core::ContractTopic] {
+        const CMDS: &[chromaturm_core::ContractTopic] =
+            &[chromaturm_core::ContractTopic::of_command::<
+                lib_stat_contract::SetStatCmd,
+            >()];
+        CMDS
+    }
+
     fn on_tick(
         &mut self,
         _tick: u64,
-        _events: &[chromaturm_core::CoreEvent],
+        events: &[chromaturm_core::CoreEvent],
         _query: &dyn chromaturm_core::WorldQuery,
         store: &mut dyn chromaturm_core::RawTypedStore,
     ) -> chromaturm_core::TickOutput {
+        for cmd in
+            chromaturm_core::decode_contract_commands::<lib_stat_contract::SetStatCmd>(events)
+                .into_iter()
+                .flatten()
+        {
+            if cmd.entity == self.pawn && cmd.stat_id == self.missing_part.stat_id() {
+                self.restored_hp = Some(cmd.value);
+            }
+        }
         let mut entries = Vec::new();
         for part in BodyPartId::ALL {
             let hp = if part == self.missing_part {
-                0.0
+                self.restored_hp.unwrap_or(0.0)
             } else {
                 part.max_hp()
             };
@@ -156,6 +174,7 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
     sim.mount_slice(Box::new(MockAnatomyStatsSlice {
         pawn,
         missing_part: BodyPartId::LeftArm,
+        restored_hp: None,
     }))
     .unwrap();
     sim.sim_tick();
@@ -174,11 +193,15 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
     ));
     // Guard 3: internal organ without rig socket must be rejected.
     sim.dispatch_contract_command(&JuryRigPartCmd::new(pawn, BodyPartId::Heart, salvage_ok));
+    // Guard 4: child part (`LeftHand`) whose ancestor (`LeftArm`) is missing must be rejected.
+    sim.dispatch_contract_command(&JuryRigPartCmd::new(pawn, BodyPartId::LeftHand, salvage_ok));
+    // Guard 5: self-installation (`pawn == salvage_entity`) must be rejected.
+    sim.dispatch_contract_command(&JuryRigPartCmd::new(pawn, BodyPartId::LeftArm, pawn));
     sim.sim_tick();
 
     let sum_before = sim.store().get(PROVENANCE_SUMMARY_KEY).unwrap().unwrap();
     assert_eq!(sum_before.active_jury_rigs, 0);
-    assert_eq!(sum_before.rejected_jury_rigs, 3);
+    assert_eq!(sum_before.rejected_jury_rigs, 5);
 
     // Valid field jury-rig on missing LeftArm with on-the-spot disassembly!
     sim.dispatch_contract_command(
@@ -188,13 +211,13 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
     );
     sim.sim_tick();
 
-    // Guard 4: double-installing the same salvage_ok onto RightArm or LeftArm must be rejected.
+    // Guard 6: double-installing the same salvage_ok onto LeftArm must be rejected.
     sim.dispatch_contract_command(&JuryRigPartCmd::new(pawn, BodyPartId::LeftArm, salvage_ok));
     sim.sim_tick();
 
     let sum_after = sim.store().get(PROVENANCE_SUMMARY_KEY).unwrap().unwrap();
     assert_eq!(sum_after.active_jury_rigs, 1);
-    assert_eq!(sum_after.rejected_jury_rigs, 4);
+    assert_eq!(sum_after.rejected_jury_rigs, 6);
 
     let pawn_snap = sim
         .store()
@@ -215,10 +238,10 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
         .unwrap();
     assert!(salvage_snap.entries.len() >= 2);
 
-    // Deterministic GenerateEntityNameCmd test.
+    // Deterministic GenerateEntityNameCmd test (explicit name without lineage entries).
+    let corp_id = EntityId::from_u64(555);
     sim.dispatch_contract_command(
-        &GenerateEntityNameCmd::new(EntityId::from_u64(555), EntityArchetype::Corporation)
-            .with_corp_hint("Vexel"),
+        &GenerateEntityNameCmd::new(corp_id, EntityArchetype::Corporation).with_corp_hint("Vexel"),
     );
     sim.sim_tick();
 
@@ -238,9 +261,15 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
         .unwrap()
         .unwrap();
     assert_eq!(restored_summary.active_jury_rigs, 1);
-    assert_eq!(restored_summary.rejected_jury_rigs, 4);
+    assert_eq!(restored_summary.rejected_jury_rigs, 6);
     assert_eq!(
         restored_summary.named_entities,
         sum_after.named_entities + 1
     );
+    let restored_corp = restored
+        .store()
+        .get(entity_provenance_key(corp_id))
+        .unwrap()
+        .expect("explicitly named entity snapshot survives save/load");
+    assert_eq!(restored_corp.display_name, "Vexel Holdings");
 }

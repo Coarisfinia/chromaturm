@@ -38,6 +38,7 @@ impl EntityLineage {
 pub struct ProvenanceSlice {
     pub(crate) seed: u64,
     pub(crate) names: BTreeMap<EntityId, (EntityArchetype, String)>,
+    pub(crate) explicit_names: BTreeSet<EntityId>,
     pub(crate) lineages: BTreeMap<EntityId, EntityLineage>,
     pub(crate) jury_rigs: BTreeMap<(EntityId, BodyPartId), JuryRigRecord>,
     pub(crate) installed_salvage: BTreeMap<EntityId, (EntityId, BodyPartId)>,
@@ -64,6 +65,7 @@ impl ProvenanceSlice {
         Self {
             seed,
             names: BTreeMap::new(),
+            explicit_names: BTreeSet::new(),
             lineages: BTreeMap::new(),
             jury_rigs: BTreeMap::new(),
             installed_salvage: BTreeMap::new(),
@@ -107,6 +109,7 @@ impl ProvenanceSlice {
         for (&entity, (arch, name)) in &self.names {
             write_entity(&mut out, entity);
             out.push(arch.as_u8());
+            out.push(u8::from(self.explicit_names.contains(&entity)));
             write_str(&mut out, name);
         }
 
@@ -156,6 +159,8 @@ impl ProvenanceSlice {
             .read_len(MAX_SNAPSHOT_ENTITIES)
             .map_err(|e| SliceError::new(format!("corrupt name_count: {e}")))?;
         let mut names = BTreeMap::new();
+        let mut explicit_names = BTreeSet::new();
+        let mut dirty_lineages = BTreeSet::new();
         for _ in 0..name_count {
             let entity = r
                 .read_entity()
@@ -165,17 +170,23 @@ impl ProvenanceSlice {
                     .map_err(|e| SliceError::new(format!("corrupt archetype: {e}")))?,
             )
             .map_err(|e| SliceError::new(format!("invalid archetype: {e}")))?;
+            let is_explicit = r
+                .read_bool()
+                .map_err(|e| SliceError::new(format!("corrupt explicit flag: {e}")))?;
             let name = r
                 .read_str()
                 .map_err(|e| SliceError::new(format!("corrupt display_name: {e}")))?;
             names.insert(entity, (arch, name));
+            if is_explicit {
+                explicit_names.insert(entity);
+                dirty_lineages.insert(entity);
+            }
         }
 
         let lineage_count = r
             .read_len(MAX_SNAPSHOT_ENTITIES)
             .map_err(|e| SliceError::new(format!("corrupt lineage_count: {e}")))?;
         let mut lineages = BTreeMap::new();
-        let mut dirty_lineages = BTreeSet::new();
         for _ in 0..lineage_count {
             let entity = r
                 .read_entity()
@@ -220,6 +231,7 @@ impl ProvenanceSlice {
 
         self.seed = seed;
         self.names = names;
+        self.explicit_names = explicit_names;
         self.lineages = lineages;
         self.jury_rigs = jury_rigs;
         self.installed_salvage = installed_salvage;

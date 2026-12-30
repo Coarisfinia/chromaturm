@@ -2737,6 +2737,36 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         "despawned actor provenance must survive save/load round-trip"
     );
 
+    // Verify destroying a jury-rigged limb back to 0 HP reconciles active rig, prosthetic, & -Stability.
+    prov_restored.dispatch_contract_command(&SetStatCmd::new(
+        prov_pawn,
+        anatomy_tags::LEFT_ARM,
+        0.0,
+    ));
+    prov_restored.sim_tick();
+    prov_restored.sim_tick();
+    let reconciled_summary = prov_restored
+        .store()
+        .get(PROVENANCE_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reconciled_summary.active_jury_rigs, 0,
+        "destroying a jury-rigged limb to 0 HP must release the active jury-rig"
+    );
+    let reconciled_rig = prov_restored
+        .store()
+        .get(chromaturm_core::entity_pawn_rig_key(prov_pawn))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !reconciled_rig
+            .attachments
+            .iter()
+            .any(|a| a.attachment_id.starts_with("slice_provenance:jury_rig:")),
+        "destroying a jury-rigged limb must detach its procedural prosthetic"
+    );
+
     // -------------------------------------------------------------------------
     // 14. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------

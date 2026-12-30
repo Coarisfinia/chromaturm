@@ -14,7 +14,7 @@ use lib_provenance_contract::{
     ProvenanceEntry, ProvenanceEventKind, ProvenanceRecordedEvent, ProvenanceSummarySnapshot,
     RecordProvenanceCmd, entity_provenance_key, generate_cyberpunk_name,
 };
-use lib_stat_contract::BodyPartId;
+use lib_stat_contract::{BodyPartId, entity_stat_snapshot_key};
 use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
 use crate::SLICE_ID;
@@ -125,6 +125,7 @@ impl ProvenanceSlice {
         let mut has_jury_rig = false;
         let mut has_disasm_done = false;
         let mut has_ui_updated = false;
+        let mut saw_tick_started = false;
 
         let assign_id = ContractTopic::of_command::<AssignEntityNameCmd>().interface_id;
         let gen_id = ContractTopic::of_command::<GenerateEntityNameCmd>().interface_id;
@@ -135,6 +136,9 @@ impl ProvenanceSlice {
 
         for ev in events {
             match ev {
+                CoreEvent::TickStarted(_) => {
+                    saw_tick_started = true;
+                }
                 CoreEvent::EntitySpawned(spawned) => {
                     let is_pawn = query.entity_has_tag(spawned.entity, TAG_ACTOR_PAWN);
                     let arch = infer_archetype(&spawned.element_id, is_pawn);
@@ -150,10 +154,14 @@ impl ProvenanceSlice {
                         .copied()
                         .filter(|(pawn, _)| pawn == id)
                         .collect();
-                    for key in owned_keys {
-                        if let Some(rec) = self.jury_rigs.remove(&key) {
+                    for key in &owned_keys {
+                        if let Some(rec) = self.jury_rigs.remove(key) {
                             self.installed_salvage.remove(&rec.salvage_entity);
                         }
+                    }
+                    if !owned_keys.is_empty() {
+                        self.dirty_lineages.insert(*id);
+                        ui_dirty = true;
                     }
                     if self.last_focused_pawn == Some(*id) {
                         ui_dirty = true;
@@ -206,6 +214,7 @@ impl ProvenanceSlice {
                 if !trimmed.is_empty() {
                     self.names
                         .insert(cmd.entity, (cmd.archetype, trimmed.to_string()));
+                    self.explicit_names.insert(cmd.entity);
                     self.dirty_lineages.insert(cmd.entity);
                     ui_dirty = true;
                 }
@@ -224,6 +233,7 @@ impl ProvenanceSlice {
                     cmd.corp_hint.as_deref(),
                 );
                 self.names.insert(cmd.entity, (cmd.archetype, generated));
+                self.explicit_names.insert(cmd.entity);
                 self.dirty_lineages.insert(cmd.entity);
                 ui_dirty = true;
             }
@@ -278,6 +288,26 @@ impl ProvenanceSlice {
                     };
                     self.append_entry(scrap_id, entry, &mut out);
                 }
+                ui_dirty = true;
+            }
+        }
+
+        if saw_tick_started && !self.jury_rigs.is_empty() {
+            let broken: Vec<(EntityId, BodyPartId)> = self
+                .jury_rigs
+                .iter()
+                .filter(|(_, rec)| tick > rec.installed_tick.saturating_add(1))
+                .filter(|((pawn, part), _)| {
+                    store
+                        .get(entity_stat_snapshot_key(*pawn))
+                        .ok()
+                        .flatten()
+                        .and_then(|snap| snap.effective_body_part(*part))
+                        .is_some_and(|hp| hp <= f32::EPSILON)
+                })
+                .map(|(&key, _)| key)
+                .collect();
+            if self.reconcile_broken_jury_rigs(tick, broken, &mut out) {
                 ui_dirty = true;
             }
         }

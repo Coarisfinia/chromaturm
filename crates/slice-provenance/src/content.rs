@@ -47,6 +47,15 @@ pub fn infer_archetype(element_id: &str, is_pawn: bool) -> EntityArchetype {
     }
 }
 
+/// Canonical procedural rig attachment ID for a field jury-rigged socket.
+pub fn jury_rig_attachment_id(part: BodyPartId, salvage_entity: EntityId) -> String {
+    format!(
+        "slice_provenance:jury_rig:{}:{}",
+        part.canonical_name(),
+        salvage_entity.to_u64()
+    )
+}
+
 /// Builds a visibly mismatched industrial salvage prosthetic [`AttachmentDesc`] for `part`
 /// (replaces the missing organic segment with blocky steel actuator struts, hazard-amber
 /// collar bands, hydraulic piston, and a sparking servo clamp).
@@ -55,11 +64,7 @@ pub fn jury_rig_prosthetic_attachment(
     salvage_entity: EntityId,
 ) -> Option<AttachmentDesc> {
     let socket = body_part_to_socket(part)?;
-    let attachment_id = format!(
-        "slice_provenance:jury_rig:{}:{}",
-        part.canonical_name(),
-        salvage_entity.to_u64()
-    );
+    let attachment_id = jury_rig_attachment_id(part, salvage_entity);
 
     let (beam_scale, collar_offset, piston_offset, spark_offset) = match part {
         BodyPartId::LeftArm | BodyPartId::RightArm => (

@@ -1,20 +1,22 @@
 //! Field jury-rigging handler (on-the-spot salvage surgery without a surgery bench).
 
-use chromaturm_slice_sdk::{RawTypedStore, TickOutput, TypedStore, WorldQuery};
+use std::collections::BTreeSet;
+
+use chromaturm_slice_sdk::{EntityId, RawTypedStore, TickOutput, TypedStore, WorldQuery};
 use lib_provenance_contract::{
     EntityArchetype, JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRecord, JuryRigRejectReason,
     JuryRigRejectedEvent, ProvenanceEntry, ProvenanceEventKind,
 };
 use lib_stat_contract::tags::STABILITY;
 use lib_stat_contract::{
-    ApplyStatModifierCmd, SetRigAttachmentCmd, SetStatCmd, body_part_to_socket,
-    entity_stat_snapshot_key,
+    ApplyStatModifierCmd, BodyPartId, RemoveRigAttachmentCmd, RemoveStatModifierCmd,
+    SetRigAttachmentCmd, SetStatCmd, body_part_to_socket, entity_stat_snapshot_key,
 };
 
 use crate::SLICE_ID;
 use crate::content::{
     JURY_RIG_RESTORE_FRACTION, JURY_RIG_STABILITY_PENALTY, MODIFIER_JURY_RIG_STABILITY,
-    jury_rig_prosthetic_attachment,
+    jury_rig_attachment_id, jury_rig_prosthetic_attachment,
 };
 use crate::state::ProvenanceSlice;
 
@@ -50,20 +52,31 @@ impl ProvenanceSlice {
             return;
         }
 
-        // Verify the target anatomical part is actually missing (`HP <= 0`).
-        let part_hp = store
-            .get(entity_stat_snapshot_key(cmd.pawn))
-            .ok()
-            .flatten()
+        // Verify the target anatomical part is missing (`HP <= 0`) AND every ancestor limb is intact.
+        let stat_snap = store.get(entity_stat_snapshot_key(cmd.pawn)).ok().flatten();
+        let part_hp = stat_snap
+            .as_ref()
             .and_then(|snap| snap.effective_body_part(cmd.target_part))
             .unwrap_or_else(|| cmd.target_part.max_hp());
         if part_hp > f32::EPSILON {
             reject(JuryRigRejectReason::PartAlreadyIntact);
             return;
         }
+        let mut cursor = cmd.target_part.parent();
+        while let Some(ancestor) = cursor {
+            let anc_hp = stat_snap
+                .as_ref()
+                .and_then(|snap| snap.effective_body_part(ancestor))
+                .unwrap_or_else(|| ancestor.max_hp());
+            if anc_hp <= f32::EPSILON {
+                reject(JuryRigRejectReason::ParentPartMissing);
+                return;
+            }
+            cursor = ancestor.parent();
+        }
 
-        // Guard against despawned/missing salvage entities and double-installation.
-        if query.entity_transform(cmd.salvage_entity).is_none() {
+        // Guard against self-installation, despawned/missing salvage entities, and double-installation.
+        if cmd.salvage_entity == cmd.pawn || query.entity_transform(cmd.salvage_entity).is_none() {
             reject(JuryRigRejectReason::SalvageEntityMissing);
             return;
         }
@@ -181,5 +194,62 @@ impl ProvenanceSlice {
             restored_hp,
             stability_penalty: JURY_RIG_STABILITY_PENALTY,
         });
+    }
+
+    /// Reconciles active jury-rigs whose rigged body part (or an ancestor) dropped to `0 HP`.
+    /// Clears the socket & salvage lock, detaches the procedural prosthetic, and recalculates
+    /// or removes the pawn's `-Stability` tradeoff modifier.
+    pub(super) fn reconcile_broken_jury_rigs(
+        &mut self,
+        tick: u64,
+        broken: Vec<(EntityId, BodyPartId)>,
+        out: &mut TickOutput,
+    ) -> bool {
+        let mut affected_pawns: BTreeSet<EntityId> = BTreeSet::new();
+        for key in broken {
+            if let Some(rec) = self.jury_rigs.remove(&key) {
+                self.installed_salvage.remove(&rec.salvage_entity);
+                out.push_contract_command(&RemoveRigAttachmentCmd::new(
+                    rec.pawn,
+                    jury_rig_attachment_id(rec.part, rec.salvage_entity),
+                ));
+                let part_label = rec.part.display_name();
+                self.append_entry(
+                    rec.pawn,
+                    ProvenanceEntry {
+                        tick,
+                        kind: ProvenanceEventKind::Removed,
+                        actor_id: Some(rec.salvage_entity),
+                        actor_display_name: rec.salvage_name,
+                        target_part: Some(rec.part),
+                        detail: format!("lost jury-rigged {part_label} prosthetic"),
+                    },
+                    out,
+                );
+                self.dirty_lineages.insert(rec.pawn);
+                affected_pawns.insert(rec.pawn);
+            }
+        }
+        for pawn in &affected_pawns {
+            let remaining = self.jury_rigs.keys().filter(|(p, _)| p == pawn).count() as f32;
+            if remaining > 0.0 {
+                out.push_contract_command(&ApplyStatModifierCmd::new(
+                    *pawn,
+                    STABILITY,
+                    MODIFIER_JURY_RIG_STABILITY,
+                    JURY_RIG_STABILITY_PENALTY * remaining,
+                    None,
+                    SLICE_ID,
+                ));
+            } else {
+                out.push_contract_command(&RemoveStatModifierCmd::new(
+                    *pawn,
+                    STABILITY,
+                    MODIFIER_JURY_RIG_STABILITY,
+                    SLICE_ID,
+                ));
+            }
+        }
+        !affected_pawns.is_empty()
     }
 }
