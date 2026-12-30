@@ -1,0 +1,15 @@
+id = "slice-vending"
+version = "0.1.0"
+description = "Ancient & Living Megacorp vending machines with universal hauling, dead-corp credit sinks, hacking lockouts, megacorp retaliation, and stat-gated field disassembly"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_vending:ancient_vending_machine"
+tags = ["food_dispenser", "cyberpunk_prop", "vending_machine", "ancient_ruin"]
+fallbacks = ["tag:food_dispenser", "core:prop_static"]
+
+[[elements]]
+id = "slice_vending:living_megacorp_vending_machine"
+tags = ["food_dispenser", "cyberpunk_prop", "vending_machine", "powered_electronic"]
+fallbacks = ["tag:food_dispenser", "core:prop_static"]

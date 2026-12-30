@@ -26,6 +26,7 @@ lib-provenance-contract.workspace = true
 lib-stat-contract.workspace = true
 lib-transport-contract.workspace = true
 lib-ui-contract.workspace = true
+lib-vending-contract.workspace = true
 lib-worldgen-contract.workspace = true
 slice-pawn-stats.workspace = true
 slice-stat-baseline.workspace = true
@@ -43,6 +44,7 @@ slice-jobs.workspace = true
 slice-disassembly.workspace = true
 slice-common-sense.workspace = true
 slice-provenance.workspace = true
+slice-vending.workspace = true
 
 [lints]
 workspace = true

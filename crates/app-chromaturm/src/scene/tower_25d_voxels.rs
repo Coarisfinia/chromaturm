@@ -457,3 +457,39 @@ pub(super) fn seed_tower_showcase_provenance(
             .with_tick(cyberpunk_day_tick(3, 'z', 5)),
     );
 }
+
+/// Registers Floor 1 Ancient & Floor 3 Living Megacorp vending units with `slice-vending`.
+pub(super) fn seed_tower_showcase_vending(
+    sim: &mut Simulation,
+    ancient_id: chromaturm_core::EntityId,
+    living_id: Option<chromaturm_core::EntityId>,
+) {
+    use chromaturm_core::EntityId;
+    use lib_inventory_contract::EntityLocation;
+    use lib_vending_contract::{RegisterVendingMachineCmd, VendingMachineKind, VendingStockItem};
+
+    let item = |id: u64, name: &str, price: u32| {
+        VendingStockItem::new(EntityId::from_u64(id), name, price)
+    };
+    sim.dispatch_contract_command(&RegisterVendingMachineCmd {
+        machine_id: ancient_id,
+        kind: VendingMachineKind::Ancient,
+        corp_name: "Old-World OmniVend".into(),
+        allow_buying: None,
+        location: EntityLocation::Placed(VoxelPos::new(13, 5, 2)),
+        stock: vec![
+            item(0x3501, "Pre-Collapse Ramen", 45),
+            item(0x3502, "Vintage Synth-Cola", 30),
+        ],
+    });
+    if let Some(id) = living_id {
+        sim.dispatch_contract_command(&RegisterVendingMachineCmd {
+            machine_id: id,
+            kind: VendingMachineKind::LivingMegacorp,
+            corp_name: "Kuroda-Sato Corp".into(),
+            allow_buying: None,
+            location: EntityLocation::Placed(VoxelPos::new(16, 15, 2)),
+            stock: vec![item(0x3503, "Kuroda Energy Shot", 55)],
+        });
+    }
+}

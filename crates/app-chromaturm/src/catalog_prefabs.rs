@@ -12,6 +12,7 @@ use slice_transport::{
     ELEMENT_FREIGHT_LIFT_CAGE, ELEMENT_MAG_RAIL_SPINE, ELEMENT_PNEUMATIC_TUBE, MAT_ACRYLIC_GLASS,
     MAT_FREIGHT_HAZARD, MAT_MAG_RAIL_GLOW,
 };
+use slice_vending::{ELEMENT_ANCIENT_VENDING_MACHINE, ELEMENT_LIVING_MEGACORP_VENDING_MACHINE};
 use slice_voxel_build::{
     MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE, MAT_NEON_CYAN,
     MAT_NEON_MAGENTA,
@@ -28,6 +29,8 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
 
     let vending = vending_machine_prefab();
     registry.register_element("slice_faulty_vending:synth_noodle_vender", vending.clone());
+    registry.register_element(ELEMENT_ANCIENT_VENDING_MACHINE, vending.clone());
+    registry.register_element(ELEMENT_LIVING_MEGACORP_VENDING_MACHINE, vending.clone());
     registry.register_tag("food_dispenser", vending);
 
     let pawn = runner_pawn_prefab();

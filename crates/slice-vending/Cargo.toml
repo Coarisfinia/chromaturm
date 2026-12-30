@@ -1,0 +1,21 @@
+[package]
+name = "slice-vending"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice implementing Ancient & Living Megacorp Vending Machines (GitHub Issue #35)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-disassembly-contract.workspace = true
+lib-inventory-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-stat-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-vending-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
