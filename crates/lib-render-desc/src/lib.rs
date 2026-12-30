@@ -9,12 +9,18 @@
 
 pub mod material;
 pub mod prefab;
+pub mod rig;
 pub mod weather;
 
 pub use material::{EffectMaterials, MaterialDef, MaterialId, MaterialPalette, SurfacePattern};
 pub use prefab::{
     BoxMaterial, ExpressionVisorTable, ExpressionVisual, LightColorSource, PrefabLightSpec,
     VisorStyle, VoxelBoxSpec, VoxelPrefab, VoxelPrefabRegistry,
+};
+pub use rig::{
+    AttachmentDesc, FaceplateMood, HoloFaceplateState, PAWN_RIG_KEY_SALT, PAWN_RIG_NAMESPACE,
+    PawnRigSnapshot, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketAnchors, SocketId,
+    SocketLayout, default_socket_layout,
 };
 pub use weather::{
     WEATHER_VISUAL_KEY_ID, WEATHER_VISUAL_KEY_NAMESPACE, WeatherVisualPhase, WeatherVisualState,

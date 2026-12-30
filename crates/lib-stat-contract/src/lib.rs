@@ -31,9 +31,11 @@ mod codec;
 mod commands;
 mod definition;
 mod events;
+pub mod rig;
 pub mod tags;
 
 pub use anatomy::{BodyPartId, BodyPartKind};
+pub use rig::{RemoveRigAttachmentCmd, SetRigAttachmentCmd, body_part_to_socket};
 
 pub use codec::ByteReader;
 pub use commands::{

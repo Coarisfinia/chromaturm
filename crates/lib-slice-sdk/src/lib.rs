@@ -34,7 +34,7 @@ pub use fallback::{
 pub use slice::{Slice, SliceError};
 pub use typed_key::{
     CodecError, RawTypedStore, SchemaTyped, StoreError, TypedKey, TypedStore,
-    canonical_slice_namespace, fnv1a_64, fnv1a_64_pair, fnv1a_64_str,
+    canonical_slice_namespace, entity_pawn_rig_key, fnv1a_64, fnv1a_64_pair, fnv1a_64_str,
 };
 pub use types::{
     ChunkCoord, EntityId, ExpressionId, NeedKind, Quat, RenderMeshId, Snapshot, Transform,

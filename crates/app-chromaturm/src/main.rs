@@ -27,7 +27,7 @@ use app_chromaturm::scene::{
     build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
 };
 use chromaturm_core::{SliceManifest, assess_slice_change};
-use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
+use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh_for_view;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
@@ -224,17 +224,19 @@ fn main() {
     };
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
-    let dynamic_mesh = build_dynamic_voxel_mesh(
+    let camera_dist = scene.camera.position.sub(scene.camera.target).length();
+    let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
+
+    let dynamic_mesh = build_dynamic_voxel_mesh_for_view(
         &scene.consumer,
         &scene.prefabs,
         &scene.palette,
         scene.interpolation_alpha,
         scene.consumer.cutaway_y(),
+        scene.consumer.front_cutaway_z(),
+        Some(camera_dist),
         scene.weather,
     );
-
-    let camera_dist = scene.camera.position.sub(scene.camera.target).length();
-    let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
 
     if opts.windowed {
         let report = match run_windowed_wgpu(

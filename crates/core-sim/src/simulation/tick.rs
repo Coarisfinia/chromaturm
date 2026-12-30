@@ -3,13 +3,13 @@ use std::time::Instant;
 use chromaturm_slice_sdk::{
     CoreCommand, CoreEvent, EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent,
     ItemDispensedEvent, ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent,
-    Vec3, VoxelChangedEvent,
+    TypedStore, Vec3, VoxelChangedEvent, entity_pawn_rig_key,
 };
 
 use crate::bus::CommandBatch;
 use crate::perf::{RenderDeltaMetrics, TickWorkCounters};
 use crate::render_delta::{
-    ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
+    ExpressionDelta, LightDelta, PawnRigDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
 
 use super::{
@@ -221,6 +221,22 @@ impl Simulation {
 
         // Commit staged TypedStore writes atomically at tick boundary.
         let kv_stats = self.store.commit_tick();
+
+        // Diff committed procedural pawn rig snapshots into `RenderDelta::rig_updates`.
+        self.last_rig_hashes
+            .retain(|&id, _| self.entities.is_alive(id));
+        for record in self.entities.iter() {
+            if let Ok(Some(rig)) = self.store.get(entity_pawn_rig_key(record.id)) {
+                let hash = rig.fnv1a_hash();
+                if self.last_rig_hashes.get(&record.id).copied() != Some(hash) {
+                    self.last_rig_hashes.insert(record.id, hash);
+                    delta.rig_updates.push(PawnRigDelta {
+                        entity: record.id,
+                        rig,
+                    });
+                }
+            }
+        }
 
         // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunk_snapshots();

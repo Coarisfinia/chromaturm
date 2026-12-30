@@ -155,6 +155,7 @@ impl Simulation {
         // Restore Core tables atomically.
         self.tick = snapshot.tick;
         self.accumulator = 0.0;
+        self.last_rig_hashes.clear();
 
         // Reconcile entity records with explicit `dormant_tombstones` map from snapshot.
         let mut records = snapshot.entities.records.clone();

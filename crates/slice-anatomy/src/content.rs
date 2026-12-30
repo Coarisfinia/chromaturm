@@ -1,8 +1,21 @@
-//! Pure content definitions & stat contribution tables for `slice-anatomy`.
+//! Pure content definitions, stat contribution tables, and procedural rig projection for `slice-anatomy`.
 
-use lib_stat_contract::{BodyPartId, BodyPartKind, RegisterStatCmd};
+use lib_render_desc::{AttachmentDesc, HoloFaceplateState, PawnRigSnapshot, SocketId};
+use lib_stat_contract::tags::{MOOD, STABILITY};
+use lib_stat_contract::{
+    BodyPartId, BodyPartKind, RegisterStatCmd, StatId, StatTableSnapshot, body_part_to_socket,
+};
 
 use crate::SLICE_ID;
+
+/// Outward dermal clearance shift (meters) applied to `outer_skin_point` while Dermal Nanomesh is online.
+pub const NANOMESH_DERMAL_OFFSET_METERS: f32 = 0.025;
+
+/// Default outerwear jacket thickness (meters) applied to `outermost_layer_point`.
+pub const DEFAULT_OUTERWEAR_OFFSET_METERS: f32 = 0.032;
+
+const STAT_CAFFEINATED: StatId = StatId::from_canonical_name("slice_coffee:caffeinated");
+const STAT_NANOMESH_ACTIVE: StatId = StatId::from_canonical_name("slice_nanomesh:active");
 
 /// Additive baseline stat boost contributed by a body part at full durability HP.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -154,4 +167,79 @@ pub fn build_register_cmd(part: BodyPartId) -> RegisterStatCmd {
         .with_thresholds(Some(max_hp * 0.5), Some(max_hp * 0.2), None)
         .with_description(body_part_description(part))
         .with_influences(influences)
+}
+
+/// Projects a pawn's live [`StatTableSnapshot`] + registered [`AttachmentDesc`]s into a compact
+/// [`PawnRigSnapshot`] (SSOT from `slice-anatomy` + `slice-nanomesh` + `slice-pawn-stats`).
+pub fn project_pawn_rig(
+    snap: &StatTableSnapshot,
+    attachments: &[AttachmentDesc],
+) -> PawnRigSnapshot {
+    let mut missing_body = [false; BodyPartId::COUNT];
+    let mut missing_mask: u64 = 0;
+    let mut damaged_parts: Vec<(SocketId, f32)> = Vec::new();
+
+    for part in BodyPartId::ALL {
+        let idx = part.as_u8() as usize;
+        let parent_missing = part
+            .parent()
+            .is_some_and(|parent| missing_body[parent.as_u8() as usize]);
+        let raw_hp = snap
+            .effective_body_part(part)
+            .unwrap_or_else(|| part.max_hp());
+        let is_missing = parent_missing || raw_hp <= f32::EPSILON;
+        missing_body[idx] = is_missing;
+
+        if let Some(socket) = body_part_to_socket(part) {
+            if is_missing {
+                missing_mask |= socket.bit_mask();
+            } else {
+                let ratio = (raw_hp / part.max_hp().max(f32::EPSILON)).clamp(0.0, 1.0);
+                if ratio < 0.999 {
+                    damaged_parts.push((socket, (ratio * 100.0).round() / 100.0));
+                }
+            }
+        }
+    }
+
+    let stat_val = |id: StatId| -> Option<f32> {
+        snap.entries
+            .iter()
+            .find(|entry| entry.stat_id == id)
+            .map(|entry| entry.effective_value)
+    };
+    let mood_score = snap.effective(MOOD).unwrap_or(75.0).round();
+    let stability = snap.effective(STABILITY).unwrap_or(15.0).round();
+    let caffeinated = (stat_val(STAT_CAFFEINATED).unwrap_or(0.0) / 5.0).round() * 5.0;
+    let nanomesh_online = stat_val(STAT_NANOMESH_ACTIVE).unwrap_or(0.0) > 0.0;
+
+    let faceplate_intact = !missing_body[BodyPartId::HoloFaceplate.as_u8() as usize];
+    let faceplate_hp = if faceplate_intact {
+        snap.effective_body_part(BodyPartId::HoloFaceplate)
+            .unwrap_or_else(|| BodyPartId::HoloFaceplate.max_hp())
+    } else {
+        0.0
+    };
+
+    let faceplate = HoloFaceplateState::from_stats(
+        mood_score,
+        caffeinated,
+        stability,
+        faceplate_hp,
+        BodyPartId::HoloFaceplate.max_hp(),
+        faceplate_intact,
+    );
+
+    PawnRigSnapshot {
+        missing_mask,
+        damaged_parts,
+        global_dermal_offset: if nanomesh_online {
+            NANOMESH_DERMAL_OFFSET_METERS
+        } else {
+            0.0
+        },
+        global_outerwear_offset: DEFAULT_OUTERWEAR_OFFSET_METERS,
+        faceplate,
+        attachments: attachments.to_vec(),
+    }
 }

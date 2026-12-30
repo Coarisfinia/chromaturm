@@ -31,7 +31,7 @@ pub use chromaturm_slice_sdk::{
     SpawnEntityCmd, StoreError, TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC, TickOutput, Transform,
     TryReserveCmd, TypedKey, TypedKeyHeader, TypedStore, Vec3, VoxelChangedEvent, VoxelMaterialId,
     VoxelPos, WorldQuery, canonical_slice_namespace, decode_contract_commands,
-    decode_contract_events,
+    decode_contract_events, entity_pawn_rig_key,
 };
 
 pub use bus::{CommandBatch, EventBus};
@@ -53,7 +53,8 @@ pub use permissions::{
     is_valid_slice_id,
 };
 pub use render_delta::{
-    DirtyChunkSnapshot, ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
+    DirtyChunkSnapshot, ExpressionDelta, LightDelta, PawnRigDelta, RenderDelta, RenderableSpawn,
+    TransformDelta,
 };
 pub use save::{
     AsyncAutosaveWorker, AutosaveError, AutosaveOutcome, AutosaveReceipt, DormantTombstone,

@@ -19,6 +19,8 @@ use crate::render_consumer::{ChunkSnapshotCache, RenderDeltaConsumer};
 use super::PointLight;
 use super::math::Vec3f;
 use super::mesher::VoxelVertex;
+pub use super::rig::push_voxel_box;
+use super::rig::{MACRO_LEAF_DIGIT_CULL_DISTANCE, append_procedural_pawn_rig};
 
 /// Dynamic voxel-box mesh built per frame from `RenderDeltaConsumer` entities, sparks, and weather.
 #[derive(Debug, Clone, Default)]
@@ -81,10 +83,37 @@ pub fn build_dynamic_voxel_mesh_with_cutaways(
     front_cutaway_z: Option<i32>,
     weather: Option<WeatherVisualState>,
 ) -> DynamicVoxelMesh {
+    build_dynamic_voxel_mesh_for_view(
+        consumer,
+        prefabs,
+        palette,
+        alpha,
+        cutaway_y,
+        front_cutaway_z,
+        None,
+        weather,
+    )
+}
+
+/// Builds dynamic entity & procedural pawn rig meshes with optional camera-distance
+/// sub-pixel leaf-socket culling (fingers/toes culled beyond [`MACRO_LEAF_DIGIT_CULL_DISTANCE`]).
+#[allow(clippy::too_many_arguments)]
+pub fn build_dynamic_voxel_mesh_for_view(
+    consumer: &RenderDeltaConsumer,
+    prefabs: &VoxelPrefabRegistry,
+    palette: &MaterialPalette,
+    alpha: f32,
+    cutaway_y: i32,
+    front_cutaway_z: Option<i32>,
+    camera_distance: Option<f32>,
+    weather: Option<WeatherVisualState>,
+) -> DynamicVoxelMesh {
     let mut mesh = DynamicVoxelMesh::default();
     let cutaway_limit = cutaway_y as f32 + 0.05;
     let front_z_limit = front_cutaway_z.map(|z| z as f32 + 0.95);
     let effects = palette.effects();
+    let cull_leaf_digits =
+        camera_distance.is_some_and(|dist| dist > MACRO_LEAF_DIGIT_CULL_DISTANCE);
 
     for (&entity_id, renderable) in consumer.renderables() {
         let transform = consumer
@@ -100,7 +129,19 @@ pub fn build_dynamic_voxel_mesh_with_cutaways(
         mesh.entity_count += 1;
         let prefab = prefabs.resolve(&renderable.active_element_id, &renderable.tags);
         let expr_visual = expression_to_visual(renderable.expression);
-        append_voxel_prefab(&mut mesh, pos, prefab, expr_visual);
+        if let Some(ref rig) = renderable.procedural_rig {
+            append_procedural_pawn_rig(
+                &mut mesh,
+                pos,
+                rig,
+                expr_visual,
+                prefab,
+                effects,
+                cull_leaf_digits,
+            );
+        } else {
+            append_voxel_prefab(&mut mesh, pos, prefab, expr_visual);
+        }
     }
 
     for spark in consumer.recent_sparks() {
@@ -357,113 +398,6 @@ fn append_spark_burst(
         intensity: 1.9 * scale,
         radius: 6.0,
     });
-}
-
-/// Emits one axis-aligned blocky voxel box `[min, max]` with CCW outward-facing quads.
-pub fn push_voxel_box(
-    mesh: &mut DynamicVoxelMesh,
-    min: Vec3f,
-    max: Vec3f,
-    material: VoxelMaterialId,
-) {
-    struct BoxFace {
-        normal: [f32; 3],
-        corners: [[f32; 3]; 4],
-        aos: [f32; 4],
-    }
-
-    let faces = [
-        // +X
-        BoxFace {
-            normal: [1.0, 0.0, 0.0],
-            corners: [
-                [max.x, min.y, max.z],
-                [max.x, min.y, min.z],
-                [max.x, max.y, min.z],
-                [max.x, max.y, max.z],
-            ],
-            aos: [0.78, 0.78, 1.0, 1.0],
-        },
-        // -X
-        BoxFace {
-            normal: [-1.0, 0.0, 0.0],
-            corners: [
-                [min.x, min.y, min.z],
-                [min.x, min.y, max.z],
-                [min.x, max.y, max.z],
-                [min.x, max.y, min.z],
-            ],
-            aos: [0.78, 0.78, 1.0, 1.0],
-        },
-        // +Y
-        BoxFace {
-            normal: [0.0, 1.0, 0.0],
-            corners: [
-                [min.x, max.y, max.z],
-                [max.x, max.y, max.z],
-                [max.x, max.y, min.z],
-                [min.x, max.y, min.z],
-            ],
-            aos: [1.0, 1.0, 1.0, 1.0],
-        },
-        // -Y
-        BoxFace {
-            normal: [0.0, -1.0, 0.0],
-            corners: [
-                [min.x, min.y, min.z],
-                [max.x, min.y, min.z],
-                [max.x, min.y, max.z],
-                [min.x, min.y, max.z],
-            ],
-            aos: [0.65, 0.65, 0.65, 0.65],
-        },
-        // +Z
-        BoxFace {
-            normal: [0.0, 0.0, 1.0],
-            corners: [
-                [min.x, min.y, max.z],
-                [max.x, min.y, max.z],
-                [max.x, max.y, max.z],
-                [min.x, max.y, max.z],
-            ],
-            aos: [0.78, 0.78, 1.0, 1.0],
-        },
-        // -Z
-        BoxFace {
-            normal: [0.0, 0.0, -1.0],
-            corners: [
-                [max.x, min.y, min.z],
-                [min.x, min.y, min.z],
-                [min.x, max.y, min.z],
-                [max.x, max.y, min.z],
-            ],
-            aos: [0.78, 0.78, 1.0, 1.0],
-        },
-    ];
-
-    const UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-
-    for face in faces {
-        let base_idx = mesh.vertices.len() as u32;
-        let normal_v = Vec3f::from(face.normal);
-        for i in 0..4 {
-            mesh.vertices.push(VoxelVertex {
-                position: Vec3f::from(face.corners[i]),
-                normal: normal_v,
-                uv: UVS[i],
-                ao: face.aos[i],
-                material,
-            });
-        }
-        mesh.indices.extend_from_slice(&[
-            base_idx,
-            base_idx + 1,
-            base_idx + 2,
-            base_idx,
-            base_idx + 2,
-            base_idx + 3,
-        ]);
-    }
 }
 
 #[cfg(test)]

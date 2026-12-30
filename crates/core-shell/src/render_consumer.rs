@@ -12,6 +12,7 @@ use chromaturm_core::{
     ChunkCoord, DirtyChunkSnapshot, EntityId, ExpressionId, LightDelta, RenderDelta, RenderMeshId,
     SparkEffectEvent, Transform, VoxelChunk, VoxelMaterialId, VoxelPos, world_to_chunk_and_local,
 };
+use lib_render_desc::PawnRigSnapshot;
 
 use crate::renderer::FrameStats;
 
@@ -139,6 +140,7 @@ pub struct InterpolatedRenderable {
     pub mesh: Option<RenderMeshId>,
     pub expression: ExpressionId,
     pub expression_atlas_index: u32,
+    pub procedural_rig: Option<PawnRigSnapshot>,
 }
 
 /// Shell-side rendering & chunk-remeshing performance telemetry wired into [`crate::ui::PerfAnalyzerPanel`].
@@ -283,6 +285,7 @@ impl RenderDeltaConsumer {
                     mesh: spawn.mesh,
                     expression: ExpressionId::Neutral,
                     expression_atlas_index: ExpressionId::Neutral.atlas_index(),
+                    procedural_rig: None,
                 },
             );
         }
@@ -302,6 +305,12 @@ impl RenderDeltaConsumer {
             if let Some(entry) = self.renderables.get_mut(&expr.entity) {
                 entry.expression = expr.expression;
                 entry.expression_atlas_index = expr.atlas_index;
+            }
+        }
+
+        for rig_update in delta.rig_updates {
+            if let Some(entry) = self.renderables.get_mut(&rig_update.entity) {
+                entry.procedural_rig = Some(rig_update.rig);
             }
         }
 
