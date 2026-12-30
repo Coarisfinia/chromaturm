@@ -26,11 +26,14 @@ pub const MAX_STAT_INFLUENCES: usize = 32;
 /// Maximum number of stat entries permitted in a single [`StatTableSnapshot`].
 pub const MAX_SNAPSHOT_ENTRIES: usize = 4096;
 
+pub mod anatomy;
 mod codec;
 mod commands;
 mod definition;
 mod events;
 pub mod tags;
+
+pub use anatomy::{BodyPartId, BodyPartKind};
 
 pub use codec::ByteReader;
 pub use commands::{

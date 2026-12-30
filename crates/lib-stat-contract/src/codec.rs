@@ -14,6 +14,16 @@ pub(crate) fn write_stat_id(out: &mut Vec<u8>, stat_id: StatId) {
     out.extend_from_slice(&stat_id.as_u64().to_le_bytes());
 }
 
+pub(crate) fn write_opt_stat_id(out: &mut Vec<u8>, value: Option<StatId>) {
+    match value {
+        Some(id) => {
+            out.push(1);
+            write_stat_id(out, id);
+        }
+        None => out.push(0),
+    }
+}
+
 pub(crate) fn write_f32(out: &mut Vec<u8>, value: f32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
@@ -100,6 +110,14 @@ impl<'a> ByteReader<'a> {
             return Err(CodecError::InvalidValue("StatId must be non-zero"));
         }
         Ok(id)
+    }
+
+    pub fn read_opt_stat_id(&mut self) -> Result<Option<StatId>, CodecError> {
+        match self.read_u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.read_stat_id()?)),
+            _ => Err(CodecError::InvalidValue("Option tag must be 0 or 1")),
+        }
     }
 
     pub fn read_finite_f32(&mut self) -> Result<f32, CodecError> {

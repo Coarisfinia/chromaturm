@@ -53,6 +53,12 @@ pub fn is_status_timer_stat(def: &StatDefinition) -> bool {
         .any(|t| t == "stimulant" || t == "condition" || t == "status")
 }
 
+/// Returns `true` when `def` is a hierarchical anatomy body-part/organ durability stat owned
+/// vertically by `slice-anatomy` (which projects its own collapsed `ANATOMY` panel).
+pub fn is_anatomy_stat(def: &StatDefinition) -> bool {
+    def.tags.iter().any(|t| t == "anatomy")
+}
+
 /// Pure stateless projection of a focused pawn's live stats & active conditions/augments into a
 /// [`RegisterUiPanelCmd`] carrying the docked [`UiPanel`] and inline [`UiAccordionDetail`]s.
 pub fn project_pawn_stats_panel(
@@ -83,7 +89,7 @@ pub fn project_pawn_stats_panel(
         nodes.push(build_stat_row(def, inst, default_tone));
     }
 
-    // 2. Vitals & Needs (excludes baseline stats, equipment/flag stats, and status-timer conditions).
+    // 2. Vitals & Needs (excludes baseline, equipment/flag, status-timer, and anatomy stats).
     let baseline_ids = [BANDWIDTH.id(), TEMPO.id(), STABILITY.id()];
     let mut vital_stats: Vec<(&StatDefinition, &StatInstance)> = definitions
         .iter()
@@ -91,6 +97,7 @@ pub fn project_pawn_stats_panel(
             !baseline_ids.contains(id)
                 && !is_equipment_or_flag_stat(def)
                 && !is_status_timer_stat(def)
+                && !is_anatomy_stat(def)
         })
         .filter_map(|(id, def)| table.get(id).map(|inst| (def, inst)))
         .collect();

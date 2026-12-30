@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chromaturm_slice_sdk::{EntityId, SliceError, Snapshot};
 use lib_stat_contract::{ByteReader, StatDefinition, StatId, StatKey, StatTag};
 
-const SNAPSHOT_VERSION: u32 = 4;
+const SNAPSHOT_VERSION: u32 = 5;
 pub(crate) const MAX_SNAPSHOT_DEFS: usize = 4096;
 const MAX_SNAPSHOT_ENTITIES: usize = 65_536;
 pub(crate) const MAX_SNAPSHOT_MODIFIERS: usize = 256;

@@ -4,7 +4,10 @@ use core::marker::PhantomData;
 
 use chromaturm_slice_sdk::{CodecError, EntityId, TypedKey, fnv1a_64_str};
 
-use crate::codec::{ByteReader, write_f32, write_opt_f32, write_stat_id, write_str};
+use crate::anatomy::BodyPartId;
+use crate::codec::{
+    ByteReader, write_f32, write_opt_f32, write_opt_stat_id, write_stat_id, write_str,
+};
 use crate::{
     MAX_DOC_TEXT_LEN, MAX_IDENTIFIER_LEN, MAX_STAT_INFLUENCES, MAX_STAT_TAGS, PAWN_STATS_NAMESPACE,
     StatTableSnapshot,
@@ -190,6 +193,8 @@ pub struct StatDefinition {
     pub owner_slice: String,
     /// Optional free-form tags (e.g. for UI grouping or filtering); `slice-pawn-stats` assigns no semantics to them.
     pub tags: Vec<String>,
+    /// Optional parent [`StatId`] for hierarchical anatomy/organ/cyberware attachment topology.
+    pub parent_stat_id: Option<StatId>,
     /// Transparent player-facing description surfaced in live `(?)` docs popovers.
     pub description: String,
     /// Transparent cross-stat and slice influence notes surfaced in live `(?)` docs popovers.
@@ -220,9 +225,41 @@ impl StatDefinition {
             high_threshold: None,
             owner_slice: owner_slice.into(),
             tags: Vec::new(),
+            parent_stat_id: None,
             description: String::new(),
             influences: Vec::new(),
         }
+    }
+
+    /// Constructs a strongly typed durability HP [`StatDefinition`] for a [`BodyPartId`],
+    /// automatically wiring its canonical name, display name, `0..=max_hp` bounds, and parent
+    /// topology [`StatId`].
+    pub fn for_body_part(part: BodyPartId, owner_slice: impl Into<String>) -> Self {
+        let max_hp = part.max_hp();
+        Self {
+            stat_id: part.stat_id(),
+            canonical_name: part.canonical_name().to_string(),
+            display_name: part.display_name().to_string(),
+            min_value: 0.0,
+            max_value: max_hp,
+            default_value: max_hp,
+            decay_per_tick: 0.0,
+            low_threshold: None,
+            critical_threshold: None,
+            high_threshold: None,
+            owner_slice: owner_slice.into(),
+            tags: vec!["anatomy".into(), part.kind().tag_label().into()],
+            parent_stat_id: part.parent_stat_id(),
+            description: String::new(),
+            influences: Vec::new(),
+        }
+    }
+
+    /// Attaches an optional parent [`StatId`] (e.g., attaching an optical augment to
+    /// [`crate::anatomy::tags::HOLO_FACEPLATE`] or a bionic hand to [`crate::anatomy::tags::LEFT_ARM`]).
+    pub const fn with_parent_stat(mut self, parent_stat_id: Option<StatId>) -> Self {
+        self.parent_stat_id = parent_stat_id;
+        self
     }
 
     /// Configures optional low/critical/high threshold crossings.
@@ -341,6 +378,16 @@ impl StatDefinition {
                 "StatDefinition thresholds must be finite when set",
             ));
         }
+        if self.parent_stat_id.is_some_and(|p| p.as_u64() == 0) {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition parent_stat_id must be non-zero when set",
+            ));
+        }
+        if self.parent_stat_id == Some(self.stat_id) {
+            return Err(CodecError::InvalidValue(
+                "StatDefinition parent_stat_id must not equal stat_id",
+            ));
+        }
         Ok(())
     }
 
@@ -377,6 +424,7 @@ impl StatDefinition {
         for tag in &self.tags {
             write_str(out, tag);
         }
+        write_opt_stat_id(out, self.parent_stat_id);
         write_str(out, &self.description);
         let inf_count = u32::try_from(self.influences.len()).unwrap_or(u32::MAX);
         out.extend_from_slice(&inf_count.to_le_bytes());
@@ -408,6 +456,7 @@ impl StatDefinition {
         for _ in 0..tag_count {
             tags.push(reader.read_non_empty_str()?);
         }
+        let parent_stat_id = reader.read_opt_stat_id()?;
         let description = reader.read_doc_str()?;
         let inf_count = reader.read_u32()? as usize;
         if inf_count > MAX_STAT_INFLUENCES {
@@ -438,6 +487,7 @@ impl StatDefinition {
             high_threshold,
             owner_slice,
             tags,
+            parent_stat_id,
             description,
             influences,
         };

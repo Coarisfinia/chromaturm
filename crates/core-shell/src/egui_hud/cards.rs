@@ -286,12 +286,15 @@ fn draw_tradeoff_chip(ui: &mut egui::Ui, chip: &UiChip) {
         .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::symmetric(5, 1))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(&chip.text)
-                    .color(color)
-                    .size(9.5)
-                    .strong()
-                    .monospace(),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&chip.text)
+                        .color(color)
+                        .size(9.5)
+                        .strong()
+                        .monospace(),
+                )
+                .extend(),
             );
         });
 }

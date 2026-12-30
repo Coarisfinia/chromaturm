@@ -8,12 +8,14 @@ use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
 use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_render_desc::WeatherVisualState;
+use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, SetStatCmd};
 use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UI_TREE_KEY};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
 };
+use slice_anatomy::AnatomySlice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
@@ -134,6 +136,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-nanomesh");
     sim.mount_slice(Box::new(build_coffee_slice()))
         .expect("mount slice-coffee");
+    sim.mount_slice(Box::new(AnatomySlice::new()))
+        .expect("mount slice-anatomy");
     sim.mount_slice(Box::new(UiBaseSlice::new()))
         .expect("mount slice-ui-base");
 
@@ -268,11 +272,18 @@ pub fn build_tower_25d_scene(
     }
 
     // Tick 5: keep Dermal Nanomesh at full 30/30 HP (+5 Stability / -3 Bandwidth + health regen),
-    // dispense Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated), and
-    // apply a 30+ Synaptic Overclock ceiling-raiser on `runner_ramen`, then focus that runner
-    // and unfold the Tempo `[30+]` accordion row via `ToggleExpandCmd`.
+    // dispense Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated),
+    // apply a 30+ Synaptic Overclock ceiling-raiser, and showcase hierarchical anatomy on
+    // `runner_ramen` (missing Left Hand collapsing all 5 left fingers + damaged Holo Faceplate
+    // at 14/25 HP), then focus that runner and unfold the Tempo `[30+]` accordion row.
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 30.0));
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, HEALTH, 82.0));
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, anatomy_tags::LEFT_HAND, 0.0));
+    sim.dispatch_contract_command(&SetStatCmd::new(
+        runner_ramen,
+        anatomy_tags::HOLO_FACEPLATE,
+        14.0,
+    ));
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,
@@ -295,6 +306,10 @@ pub fn build_tower_25d_scene(
     sim.dispatch_contract_command(&ToggleExpandCmd::new(format!(
         "stat:{}",
         TEMPO.canonical_name()
+    )));
+    sim.dispatch_contract_command(&ToggleExpandCmd::new(format!(
+        "anatomy:{}",
+        anatomy_tags::LEFT_HAND.canonical_name()
     )));
     let d5 = sim.sim_tick();
     consumer.consume(d5);

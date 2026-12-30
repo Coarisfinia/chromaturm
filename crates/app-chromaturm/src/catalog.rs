@@ -20,6 +20,7 @@ use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, MAT_ACID_GREEN,
     MAT_ACID_RAIN_STREAK, WEATHER_STATE_KEY,
 };
+use slice_anatomy::AnatomySlice;
 use slice_coffee::build_coffee_slice;
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
 use slice_movement::MovementSlice;
@@ -35,8 +36,8 @@ use slice_voxel_build::{
     MAT_NEON_CYAN, MAT_NEON_MAGENTA, VoxelBuildSlice,
 };
 
-/// Ordered canonical IDs of the twelve uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 12] = [
+/// Ordered canonical IDs of the thirteen uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 13] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -48,6 +49,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 12] = [
     "slice-stat-thirst",
     "slice-nanomesh",
     "slice-coffee",
+    "slice-anatomy",
     "slice-ui-base",
 ];
 
@@ -304,6 +306,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-coffee" => Some(Box::new(move || {
                 Box::new(build_coffee_slice()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-anatomy" => Some(Box::new(move || {
+                Box::new(AnatomySlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             "slice-ui-base" => Some(Box::new(move || {
                 Box::new(UiBaseSlice::new()) as Box<dyn chromaturm_core::Slice>

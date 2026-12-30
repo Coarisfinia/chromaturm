@@ -21,6 +21,7 @@ members = [
     "crates/slice-stat-thirst",
     "crates/slice-nanomesh",
     "crates/slice-coffee",
+    "crates/slice-anatomy",
     "crates/slice-ui-base",
 ]
 
@@ -48,6 +49,7 @@ slice-stat-mood = { path = "crates/slice-stat-mood" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst" }
 slice-nanomesh = { path = "crates/slice-nanomesh" }
 slice-coffee = { path = "crates/slice-coffee" }
+slice-anatomy = { path = "crates/slice-anatomy" }
 slice-ui-base = { path = "crates/slice-ui-base" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):

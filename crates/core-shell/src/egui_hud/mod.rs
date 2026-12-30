@@ -149,12 +149,19 @@ pub fn draw_ui_tree(ctx: &egui::Context, tree: &UiTree) -> Vec<UiAction> {
             .inner_margin(Margin::symmetric(12, 10));
         egui::SidePanel::left("chromaturm_left_dock")
             .resizable(false)
-            .exact_width(260.0)
+            .exact_width(292.0)
             .frame(left_frame)
             .show(ctx, |ui| {
-                for panel in &left_panels {
-                    widgets::draw_panel(ui, panel, &tree.expanded_ids, &mut actions);
-                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (idx, panel) in left_panels.iter().enumerate() {
+                            if idx > 0 {
+                                ui.add_space(10.0);
+                            }
+                            widgets::draw_panel(ui, panel, &tree.expanded_ids, &mut actions);
+                        }
+                    });
             });
     }
 

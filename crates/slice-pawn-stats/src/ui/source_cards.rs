@@ -6,7 +6,8 @@ use lib_stat_contract::{StatDefinition, StatId};
 use lib_ui_contract::{UiAccordionDetail, UiChip, UiModifierDoc, UiNode, UiSourceCardKind, UiTone};
 
 use super::{
-    format_modifier_label, is_equipment_or_flag_stat, is_status_timer_stat, item_id_for_source_stat,
+    format_modifier_label, is_anatomy_stat, is_equipment_or_flag_stat, is_status_timer_stat,
+    item_id_for_source_stat,
 };
 use crate::{StatInstance, StatModifier};
 
@@ -42,6 +43,14 @@ pub(super) fn build_source_cards(
     });
 
     let mut claimed_slices: BTreeSet<&str> = BTreeSet::new();
+    // Slices that own anatomy body-part stats project their own vertical ANATOMY panel,
+    // so their aggregate body-integrity modifiers stay inside unfolded stat accordions rather
+    // than duplicating as standalone CONDITIONS & AUGMENTS cards.
+    for def in definitions.values() {
+        if is_anatomy_stat(def) {
+            claimed_slices.insert(def.owner_slice.as_str());
+        }
+    }
     let mut cards: Vec<UiNode> = Vec::new();
 
     // A. Active timed status/stimulant stats (e.g., Caffeinated from slice-coffee).

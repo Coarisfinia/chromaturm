@@ -171,3 +171,54 @@ fn events_and_snapshot_roundtrip_with_typed_keys() {
     assert_eq!(decoded.effective(tags::BANDWIDTH), None);
     assert_eq!(decoded.effective(tags::STABILITY), None);
 }
+
+#[test]
+fn anatomy_tree_has_42_unique_parts_and_valid_parent_topology() {
+    use std::collections::BTreeSet;
+
+    assert_eq!(BodyPartId::ALL.len(), 42);
+    let mut seen_ids = BTreeSet::new();
+    let mut seen_names = BTreeSet::new();
+    for (idx, &part) in BodyPartId::ALL.iter().enumerate() {
+        assert_eq!(part.as_u8() as usize, idx);
+        assert_eq!(BodyPartId::from_u8(part.as_u8()), Ok(part));
+        assert!(seen_ids.insert(part.stat_id()));
+        assert!(seen_names.insert(part.canonical_name()));
+        assert_eq!(BodyPartId::from_stat_id(part.stat_id()), Some(part));
+        assert!(part.max_hp() > 0.0);
+        // Zero vanilla human eyes anywhere in the anatomy tree.
+        assert!(!part.canonical_name().contains("eye"));
+        assert!(!part.display_name().to_ascii_lowercase().contains("eye"));
+        // Strict parent-before-child topological ordering.
+        if let Some(parent) = part.parent() {
+            assert!(
+                (parent.as_u8() as usize) < idx,
+                "parent {parent:?} must precede child {part:?}"
+            );
+            assert!(part.is_descendant_of(parent));
+            assert!(part.is_descendant_of(BodyPartId::Torso));
+        } else {
+            assert_eq!(part, BodyPartId::Torso);
+        }
+    }
+
+    assert_eq!(BodyPartId::HoloFaceplate.parent(), Some(BodyPartId::Head));
+    assert_eq!(BodyPartId::Brain.parent(), Some(BodyPartId::Head));
+    assert_eq!(BodyPartId::Heart.parent(), Some(BodyPartId::Torso));
+    assert_eq!(
+        BodyPartId::LeftIndexFinger.parent(),
+        Some(BodyPartId::LeftHand)
+    );
+    assert_eq!(BodyPartId::LeftHand.parent(), Some(BodyPartId::LeftArm));
+    assert_eq!(BodyPartId::LeftHand.descendants().len(), 5);
+    assert_eq!(BodyPartId::LeftArm.descendants().len(), 6);
+    assert_eq!(BodyPartId::LeftFoot.descendants().len(), 5);
+    assert_eq!(BodyPartId::LeftLeg.descendants().len(), 6);
+    assert_eq!(BodyPartId::Head.descendants().len(), 6);
+
+    // StatDefinition::for_body_part preserves parent_stat_id across wire round-trip.
+    let def = StatDefinition::for_body_part(BodyPartId::HoloFaceplate, "slice-anatomy");
+    assert_eq!(def.parent_stat_id, Some(BodyPartId::Head.stat_id()));
+    let cmd = RegisterStatCmd(def);
+    assert_eq!(cmd.to_envelope().decode::<RegisterStatCmd>().unwrap(), cmd);
+}

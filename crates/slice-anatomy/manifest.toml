@@ -1,0 +1,10 @@
+id = "slice-anatomy"
+version = "0.1.0"
+description = "Hierarchical pawn anatomy tree: 42 strictly typed body-part, organ, holo faceplate, and digit durability HP stats with cascading missing state and collapsed Approach B HUD"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_anatomy:humanoid_anatomy"
+tags = ["anatomy", "pawn_profile"]
+fallbacks = ["core:prop_static"]

@@ -1,5 +1,6 @@
 use chromaturm_slice_sdk::{CodecError, EntityId, SliceContractCommand, fnv1a_64_str};
 
+use crate::anatomy::BodyPartId;
 use crate::codec::{ByteReader, write_entity, write_f32, write_opt_u32, write_stat_id, write_str};
 use crate::{StatDefinition, StatId, StatKey, StatTag};
 
@@ -31,6 +32,17 @@ impl RegisterStatCmd {
             decay_per_tick,
             owner_slice,
         ))
+    }
+
+    /// Strongly typed constructor binding this registration to a [`BodyPartId`].
+    pub fn for_body_part(part: BodyPartId, owner_slice: impl Into<String>) -> Self {
+        Self(StatDefinition::for_body_part(part, owner_slice))
+    }
+
+    /// Attaches an optional parent [`StatId`] for hierarchical anatomy/cyberware topology.
+    pub fn with_parent_stat(mut self, parent_stat_id: Option<StatId>) -> Self {
+        self.0 = self.0.with_parent_stat(parent_stat_id);
+        self
     }
 
     /// Configures optional low/critical/high threshold crossings.
@@ -74,7 +86,7 @@ impl RegisterStatCmd {
 impl SliceContractCommand for RegisterStatCmd {
     const INTERFACE_ID: &'static str = "chromaturm:pawn-stats/register-stat@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:pawn-stats/register-stat@0.2.0|RegisterStatCmd(StatDefinition:v4:stat_id_u64+docs)",
+        "chromaturm:pawn-stats/register-stat@0.2.0|RegisterStatCmd(StatDefinition:v5:stat_id_u64+docs+parent_stat)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
@@ -103,6 +115,14 @@ impl UnregisterStatCmd {
     pub fn new<S: StatTag>(key: StatKey<S>, owner_slice: impl Into<String>) -> Self {
         Self {
             stat_id: key.id(),
+            owner_slice: owner_slice.into(),
+        }
+    }
+
+    /// Strongly typed constructor bound to a [`BodyPartId`].
+    pub fn for_body_part(part: BodyPartId, owner_slice: impl Into<String>) -> Self {
+        Self {
+            stat_id: part.stat_id(),
             owner_slice: owner_slice.into(),
         }
     }
@@ -150,6 +170,15 @@ impl ModifyStatCmd {
             delta,
         }
     }
+
+    /// Strongly typed constructor bound to a [`BodyPartId`].
+    pub const fn for_body_part(entity: EntityId, part: BodyPartId, delta: f32) -> Self {
+        Self {
+            entity,
+            stat_id: part.stat_id(),
+            delta,
+        }
+    }
 }
 
 impl SliceContractCommand for ModifyStatCmd {
@@ -194,6 +223,15 @@ impl SetStatCmd {
         Self {
             entity,
             stat_id: key.id(),
+            value,
+        }
+    }
+
+    /// Strongly typed constructor bound to a [`BodyPartId`].
+    pub const fn for_body_part(entity: EntityId, part: BodyPartId, value: f32) -> Self {
+        Self {
+            entity,
+            stat_id: part.stat_id(),
             value,
         }
     }
