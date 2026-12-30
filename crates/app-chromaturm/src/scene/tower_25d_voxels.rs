@@ -424,3 +424,36 @@ pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromatu
         },
     });
 }
+
+/// Seeds realistic showcase provenance lineage entries on the focused runner so the
+/// Approach B `PROVENANCE` accordion panel displays persistent cyberpunk history live.
+pub(super) fn seed_tower_showcase_provenance(
+    sim: &mut Simulation,
+    runner: chromaturm_core::EntityId,
+) {
+    use lib_provenance_contract::{
+        AssignEntityNameCmd, EntityArchetype, ProvenanceEventKind, RecordProvenanceCmd,
+        cyberpunk_day_tick,
+    };
+    use lib_stat_contract::BodyPartId;
+
+    sim.dispatch_contract_command(&AssignEntityNameCmd::new(
+        runner,
+        "Kira \"Wire\"",
+        EntityArchetype::Pawn,
+    ));
+    sim.dispatch_contract_command(
+        &RecordProvenanceCmd::new(
+            runner,
+            ProvenanceEventKind::Salvaged,
+            "Salvaged from derelict drone",
+        )
+        .with_tick(cyberpunk_day_tick(4, 'a', 1)),
+    );
+    sim.dispatch_contract_command(
+        &RecordProvenanceCmd::new(runner, ProvenanceEventKind::Shot, "shot this arm")
+            .with_actor_name("Fibblecorp Security Drone Herbert")
+            .with_part(BodyPartId::LeftHand)
+            .with_tick(cyberpunk_day_tick(3, 'z', 5)),
+    );
+}

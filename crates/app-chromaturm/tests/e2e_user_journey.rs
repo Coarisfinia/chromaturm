@@ -43,9 +43,14 @@ use lib_jobs_contract::{
     EnqueueJobCmd, JOBS_SUMMARY_KEY, JobId, JobKind, JobPriority, JobSpec, JobStatus,
     PrependSubJobCmd, RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
 };
+use lib_provenance_contract::{
+    AssignEntityNameCmd, EntityArchetype, GenerateEntityNameCmd, JuryRigPartCmd,
+    PROVENANCE_SUMMARY_KEY, ProvenanceEventKind, RecordProvenanceCmd, cyberpunk_day_tick,
+    entity_provenance_key,
+};
 use lib_render_desc::{ExpressionVisual, SocketId, SocketZone, WeatherVisualPhase};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
-use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
+use lib_stat_contract::tags::{BANDWIDTH, STABILITY, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, BodyPartId, SetStatCmd, entity_stat_snapshot_key};
 use lib_transport_contract::{
     CargoClass, RegisterTransportShaftCmd, SetPawnCargoCmd, SetShaftPowerCmd,
@@ -74,6 +79,7 @@ use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_pawn_stats::PawnStatsSlice;
+use slice_provenance::ProvenanceSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
@@ -2526,7 +2532,243 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(cs_restored_summary.custom_rules_triggered, 1);
 
     // -------------------------------------------------------------------------
-    // 13. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 13. Entity Provenance History, Deterministic Cyberpunk Name Registry &
+    //     Field Jury-Rigging (Issue #31):
+    //     - Deterministic cyberpunk name generation + persistent registry
+    //     - Actor-despawn-safe provenance lineage ("Fibblecorp Security Drone
+    //       Herbert shot this arm on day 3z5")
+    //     - Field jury-rigging on a missing limb (restores partial HP, applies
+    //       -Stability tradeoff, mounts mismatched industrial prosthetic on the
+    //       procedural rig, appends lineage to both salvage part & pawn, and
+    //       guards against intact parts & double-installation)
+    //     - Lossless SaveGameSnapshot save/load round-trip
+    // -------------------------------------------------------------------------
+    let mut prov_sim = Simulation::new(SimulationConfig::default());
+    prov_sim
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    prov_sim
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    prov_sim.mount_slice(Box::new(AnatomySlice::new())).unwrap();
+    prov_sim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+    prov_sim
+        .mount_slice(Box::new(ProvenanceSlice::new()))
+        .unwrap();
+
+    prov_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:actor_pawn".into(),
+        transform: Transform::from_xyz(2.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    prov_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "corp:security_drone".into(),
+        transform: Transform::from_xyz(4.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    prov_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "salvage:derelict_drone".into(),
+        transform: Transform::from_xyz(3.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    prov_sim.sim_tick();
+
+    let prov_ids = prov_sim.entity_ids();
+    let prov_pawn = prov_ids[0];
+    let prov_drone = prov_ids[1];
+    let prov_salvage = prov_ids[2];
+
+    // Deterministic name generation + explicit actor naming.
+    prov_sim.dispatch_contract_command(
+        &GenerateEntityNameCmd::new(prov_salvage, EntityArchetype::SalvagedPart)
+            .with_corp_hint("Fibblecorp"),
+    );
+    prov_sim.dispatch_contract_command(&AssignEntityNameCmd::new(
+        prov_drone,
+        "Fibblecorp Security Drone Herbert",
+        EntityArchetype::SecurityDrone,
+    ));
+    prov_sim.dispatch_contract_command(
+        &RecordProvenanceCmd::new(prov_pawn, ProvenanceEventKind::Shot, "shot this arm")
+            .with_actor(prov_drone)
+            .with_part(BodyPartId::LeftArm)
+            .with_tick(cyberpunk_day_tick(3, 'z', 5)),
+    );
+    // Sever LeftArm so the pawn has a missing anatomical socket ready for field jury-rigging.
+    prov_sim.dispatch_contract_command(&SetStatCmd::new(prov_pawn, anatomy_tags::LEFT_ARM, 0.0));
+    prov_sim.sim_tick();
+    prov_sim.sim_tick();
+
+    // Despawn Herbert; pawn's provenance entry must remain 100% readable!
+    prov_sim.enqueue_command(CoreCommand::DespawnEntity(prov_drone));
+    prov_sim.sim_tick();
+
+    let pawn_prov_before = prov_sim
+        .store()
+        .get(entity_provenance_key(prov_pawn))
+        .unwrap()
+        .expect("pawn provenance snapshot");
+    assert_eq!(
+        pawn_prov_before.entries[0].format_line(),
+        "Fibblecorp Security Drone Herbert shot this arm on day 3z5"
+    );
+
+    let stab_before = prov_sim
+        .store()
+        .get(entity_stat_snapshot_key(prov_pawn))
+        .unwrap()
+        .unwrap()
+        .effective(STABILITY)
+        .expect("Stability stat");
+
+    // Guard check: intact RightArm must be rejected.
+    prov_sim.dispatch_contract_command(&JuryRigPartCmd::new(
+        prov_pawn,
+        BodyPartId::RightArm,
+        prov_salvage,
+    ));
+    // Valid field jury-rig on missing LeftArm (on-the-spot field disassembly + bolt-on).
+    prov_sim.dispatch_contract_command(
+        &JuryRigPartCmd::new(prov_pawn, BodyPartId::LeftArm, prov_salvage)
+            .with_field_disassembly(true),
+    );
+    prov_sim.sim_tick();
+    prov_sim.sim_tick();
+
+    // Guard check: double-installing the same salvage entity onto another missing socket must be rejected.
+    prov_sim.dispatch_contract_command(&SetStatCmd::new(prov_pawn, anatomy_tags::RIGHT_ARM, 0.0));
+    prov_sim.sim_tick();
+    prov_sim.dispatch_contract_command(&JuryRigPartCmd::new(
+        prov_pawn,
+        BodyPartId::RightArm,
+        prov_salvage,
+    ));
+    prov_sim.sim_tick();
+
+    let prov_stats_after = prov_sim
+        .store()
+        .get(entity_stat_snapshot_key(prov_pawn))
+        .unwrap()
+        .unwrap();
+    let left_arm_hp = prov_stats_after
+        .effective_body_part(BodyPartId::LeftArm)
+        .expect("LeftArm HP");
+    assert!(
+        left_arm_hp > 0.0 && left_arm_hp < BodyPartId::LeftArm.max_hp(),
+        "field jury-rigging must restore partial LeftArm HP (got {left_arm_hp})"
+    );
+    let stab_after = prov_stats_after
+        .effective(STABILITY)
+        .expect("Stability stat after jury-rig");
+    assert!(
+        stab_after < stab_before - 1.5,
+        "field jury-rigging must apply -Stability tradeoff (before={stab_before}, after={stab_after})"
+    );
+
+    // Procedural rig must carry the visibly mismatched industrial salvage prosthetic attachment.
+    let prov_rig = prov_sim
+        .store()
+        .get(chromaturm_core::entity_pawn_rig_key(prov_pawn))
+        .unwrap()
+        .expect("PawnRigSnapshot published for jury-rigged pawn");
+    assert!(
+        prov_rig.attachments.iter().any(|att| {
+            att.socket == SocketId::LeftArm
+                && att.replaces_base
+                && att.attachment_id.starts_with("slice_provenance:jury_rig:")
+        }),
+        "procedural rig must mount mismatched salvage prosthetic on LeftArm"
+    );
+
+    // Both salvage part and recipient pawn lineages record the jury-rigging event.
+    let salvage_prov = prov_sim
+        .store()
+        .get(entity_provenance_key(prov_salvage))
+        .unwrap()
+        .expect("salvage provenance");
+    assert!(
+        salvage_prov
+            .entries
+            .iter()
+            .any(|e| e.kind == ProvenanceEventKind::JuryRigged),
+        "salvage entity must record JuryRigged lineage"
+    );
+    let prov_summary = prov_sim
+        .store()
+        .get(PROVENANCE_SUMMARY_KEY)
+        .unwrap()
+        .expect("ProvenanceSummarySnapshot");
+    assert_eq!(prov_summary.active_jury_rigs, 1);
+    assert_eq!(prov_summary.rejected_jury_rigs, 2);
+
+    // Lossless save/load round-trip.
+    let prov_save = prov_sim.capture_save_snapshot().encode();
+    let prov_decoded = SaveGameSnapshot::decode(&prov_save).unwrap();
+    let mut prov_restored = Simulation::new(SimulationConfig::default());
+    prov_restored
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    prov_restored
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    prov_restored
+        .mount_slice(Box::new(AnatomySlice::new()))
+        .unwrap();
+    prov_restored
+        .mount_slice(Box::new(UiBaseSlice::new()))
+        .unwrap();
+    prov_restored
+        .mount_slice(Box::new(ProvenanceSlice::new()))
+        .unwrap();
+    prov_restored.restore_save_snapshot(&prov_decoded).unwrap();
+    prov_restored.sim_tick();
+    let prov_restored_summary = prov_restored
+        .store()
+        .get(PROVENANCE_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(prov_restored_summary.active_jury_rigs, 1);
+    assert_eq!(prov_restored_summary.rejected_jury_rigs, 2);
+    assert!(
+        prov_restored_summary
+            .focused_recent_lines
+            .iter()
+            .any(|l| l.contains("Fibblecorp Security Drone Herbert shot this arm on day 3z5")),
+        "despawned actor provenance must survive save/load round-trip"
+    );
+
+    // Verify destroying a jury-rigged limb back to 0 HP reconciles active rig, prosthetic, & -Stability.
+    prov_restored.dispatch_contract_command(&SetStatCmd::new(
+        prov_pawn,
+        anatomy_tags::LEFT_ARM,
+        0.0,
+    ));
+    prov_restored.sim_tick();
+    prov_restored.sim_tick();
+    let reconciled_summary = prov_restored
+        .store()
+        .get(PROVENANCE_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reconciled_summary.active_jury_rigs, 0,
+        "destroying a jury-rigged limb to 0 HP must release the active jury-rig"
+    );
+    let reconciled_rig = prov_restored
+        .store()
+        .get(chromaturm_core::entity_pawn_rig_key(prov_pawn))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !reconciled_rig
+            .attachments
+            .iter()
+            .any(|a| a.attachment_id.starts_with("slice_provenance:jury_rig:")),
+        "destroying a jury-rigged limb must detach its procedural prosthetic"
+    );
+
+    // -------------------------------------------------------------------------
+    // 14. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()

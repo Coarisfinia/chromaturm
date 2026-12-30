@@ -28,6 +28,7 @@ use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice, nanomesh_forearm_blade_attachment};
 use slice_needs::NeedsSlice;
 use slice_pawn_stats::PawnStatsSlice;
+use slice_provenance::ProvenanceSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
@@ -42,6 +43,7 @@ use slice_worldgen::WorldgenSlice;
 use super::RooftopDemoScene;
 use super::tower_25d_voxels::{
     dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
+    seed_tower_showcase_provenance,
 };
 use crate::catalog::{build_material_palette, build_prefab_registry};
 
@@ -75,7 +77,7 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 20 uniform vertical slices via the Central Event Bus:
+/// driven by all 21 uniform vertical slices via the Central Event Bus:
 /// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep 8-tile (`z=-2..=5`) server vault.
 /// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`).
 /// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`) with rear windows.
@@ -96,7 +98,7 @@ pub fn build_tower_25d_scene(
     let palette = build_material_palette();
     let prefabs = build_prefab_registry();
 
-    // Mount all 20 uniform vertical slices.
+    // Mount all 21 uniform vertical slices.
     sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
         .expect("mount slice-voxel-build");
     sim.mount_slice(Box::new(MovementSlice::new(0.32)))
@@ -159,6 +161,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-disassembly");
     sim.mount_slice(Box::new(CommonSenseSlice::new()))
         .expect("mount slice-common-sense");
+    sim.mount_slice(Box::new(ProvenanceSlice::new()))
+        .expect("mount slice-provenance");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -354,6 +358,7 @@ pub fn build_tower_25d_scene(
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, WRIST_TORCH_HP, 30.0));
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, ASSEMBLY_XP, 18.0));
     equip_tower_showcase_gear(&mut sim, runner_ramen);
+    seed_tower_showcase_provenance(&mut sim, runner_ramen);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,
