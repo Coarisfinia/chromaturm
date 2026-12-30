@@ -95,6 +95,7 @@ impl Slice for WorldgenSlice {
             EventTopic::TickStarted,
             EventTopic::VoxelChanged,
             EventTopic::EntityMoved,
+            EventTopic::SliceLifecycle,
         ]
     }
 
@@ -211,9 +212,24 @@ impl Slice for WorldgenSlice {
             }
         }
 
-        // 2. Track external/player voxel mutations & pawn movement in generated chunks.
+        // 2. Track external/player voxel mutations, pawn movement, and slice unmounts.
         for event in events {
             match event {
+                CoreEvent::SliceUnmounted(unmounted_id) => {
+                    let prev_biomes = self.state.biomes.len();
+                    let prev_prefabs = self.state.prefabs.len();
+                    self.state
+                        .biomes
+                        .retain(|_, spec| spec.owner_slice != *unmounted_id);
+                    self.state
+                        .prefabs
+                        .retain(|_, prefab| prefab.owner_slice != *unmounted_id);
+                    if self.state.biomes.len() != prev_biomes
+                        || self.state.prefabs.len() != prev_prefabs
+                    {
+                        self.state.dirty_summary = true;
+                    }
+                }
                 CoreEvent::VoxelChanged(changed) => {
                     if self.state.suppress_self_voxel_events.remove(&changed.pos) {
                         continue;

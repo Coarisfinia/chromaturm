@@ -1707,10 +1707,18 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         wg_summary_before
     );
 
-    // Unmounting `slice-biomes-cyberpunk` leaves `slice-worldgen` cleanly intact with zero panics
+    // Unmounting `slice-biomes-cyberpunk` prunes its biomes & prefabs and leaves
+    // `slice-worldgen` cleanly intact with zero panics.
     wg_restored.queue_unmount_slice("slice-biomes-cyberpunk");
     wg_restored.sim_tick();
     assert_eq!(wg_restored.active_slice_ids(), vec!["slice-worldgen"]);
+    let post_unmount = wg_restored
+        .store()
+        .get(WORLDGEN_STATUS_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(post_unmount.registered_biomes, 0);
+    assert_eq!(post_unmount.registered_prefabs, 0);
     wg_restored.dispatch_contract_command(&GenerateRegionCmd::new(
         VoxelPos::new(0, 16, 0),
         VoxelPos::new(15, 21, 4),

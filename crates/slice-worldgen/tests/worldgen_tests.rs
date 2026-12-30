@@ -274,3 +274,36 @@ fn empty_biomes_and_unregister_never_panic() {
     let snap = slice.save().unwrap();
     slice.load(snap).unwrap();
 }
+
+#[test]
+fn skyline_region_in_chunk_y0_reports_skyline_stratum() {
+    define_biome_tag!(pub struct TestSkyline = "test:skyline_spire", const TEST_SKYLINE);
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(123))))
+        .unwrap();
+    sim.dispatch_contract_command(&RegisterBiomeCmd::new(BiomeSpec::for_key(
+        TEST_SKYLINE,
+        "Test Skyline",
+        "slice-test",
+        StratumLayer::Skyline,
+        16,
+        128,
+        0,
+        1000,
+        5,
+        2,
+        3,
+    )));
+    sim.dispatch_contract_command(&GenerateRegionCmd::new(
+        VoxelPos::new(0, 16, 0),
+        VoxelPos::new(15, 21, 4),
+    ));
+    sim.sim_tick();
+    let meta = sim
+        .store()
+        .get(chunk_metadata_key(ChunkCoord::new(0, 0, 0)))
+        .unwrap()
+        .expect("chunk (0, 0, 0) metadata");
+    assert_eq!(meta.primary_biome_id, TEST_SKYLINE.id());
+    assert_eq!(meta.stratum, StratumLayer::Skyline);
+}

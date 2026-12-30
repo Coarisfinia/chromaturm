@@ -11,7 +11,7 @@ use chromaturm_slice_sdk::{
     VoxelPos,
 };
 use lib_worldgen_contract::{
-    BiomeId, BiomeSpec, ChunkGeneratedEvent, ChunkWorldgenSnapshot, FOG_CELL_SIZE,
+    BiomeId, BiomeSpec, CHUNK_SIZE, ChunkGeneratedEvent, ChunkWorldgenSnapshot, FOG_CELL_SIZE,
     FogRevealedEvent, GenerateRegionCmd, RevealFogCmd, RoomPrefabDesc, StratumLayer,
     WORLDGEN_STATUS_KEY, WorldSeed, WorldgenSummarySnapshot, chunk_coord_for_voxel,
     chunk_metadata_key,
@@ -340,7 +340,11 @@ pub fn generate_region(state: &mut WorldgenState, cmd: GenerateRegionCmd, out: &
                     .map(|(&id, _)| id)
             })
             .unwrap_or(BiomeId(0));
-        let stratum = StratumLayer::from_world_y(chunk.y * 32);
+        let stratum = state
+            .biomes
+            .get(&primary_biome_id)
+            .map(|b| b.stratum)
+            .unwrap_or_else(|| StratumLayer::from_world_y(chunk.y * CHUNK_SIZE));
         let voxels_written = chunk_voxels_written.get(&chunk).copied().unwrap_or(0);
         let prefabs_stamped = chunk_prefab_counts.get(&chunk).copied().unwrap_or(0);
 
