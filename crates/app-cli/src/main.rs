@@ -4,6 +4,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use app_cli::changelog;
 use app_cli::checks::{CheckConfig, format_check_suite, run_all_checks};
 use app_cli::commands::{ImportAssetOptions, format_slices_table, import_asset, list_slices};
 use app_cli::determinism::check_determinism;
@@ -55,7 +56,10 @@ Subcommands:
       Verify SHA-pinned Actions, read-only permissions, 7-day cooldowns, deny/vet/renovate, and manifests.
 
   check-all [--workspace-root <dir>] [--json]
-      Run check-assets, check-determinism, check-ui-hygiene, and check-supply-chain (exits non-zero on failure)."
+      Run check-assets, check-determinism, check-ui-hygiene, and check-supply-chain (exits non-zero on failure).
+
+  changelog [--from <ref>] [--to <ref>] [--tag <name>] [--repo-url <url>] [--checksums <path>] [--output <path>]
+      Generate clean Markdown release notes from git history and optional SHA256SUMS.txt."
     );
 }
 
@@ -80,6 +84,7 @@ fn main() -> ExitCode {
         "check-ui-hygiene" => cmd_guardrail(&args[1..], "check-ui-hygiene"),
         "check-supply-chain" => cmd_guardrail(&args[1..], "check-supply-chain"),
         "check-all" => cmd_guardrail(&args[1..], "check-all"),
+        "changelog" => changelog::run_cli(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
             print_usage();
