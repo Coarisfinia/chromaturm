@@ -160,6 +160,7 @@ impl FirmwareSlice {
             for target in candidates {
                 if target == source_id
                     || self.infections.contains_key(&target)
+                    || self.emitters.get(&target).is_some_and(|e| e.active)
                     || self.is_immune(target, strain, tick)
                 {
                     continue;
@@ -300,7 +301,7 @@ impl FirmwareSlice {
             out.push_command(CoreCommand::SetExpression(SetExpressionCmd::new(
                 target,
                 ExpressionId::Neutral,
-                65,
+                0,
                 1,
                 SLICE_ID,
             )));
@@ -327,11 +328,10 @@ impl FirmwareSlice {
     }
 
     pub(crate) fn handle_entity_despawned(&mut self, id: EntityId, out: &mut TickOutput) {
-        if let Some(em) = self.emitters.get_mut(&id) {
-            em.active = false;
-            em.remaining_ttl_ticks = None;
-        }
-        if self.infections.remove(&id).is_some() {
+        self.emitters.remove(&id);
+        let had_infection = self.infections.remove(&id).is_some();
+        let had_faceplate = self.faceplate_corrupted.contains(&id);
+        if had_infection || had_faceplate {
             self.clear_infection_effects(id, out);
             self.dirty_entities.insert(id);
         }
@@ -342,6 +342,8 @@ impl FirmwareSlice {
         if self.immunities.remove(&id).is_some() {
             self.dirty_entities.insert(id);
         }
+        self.entity_glitch_totals.remove(&id);
+        self.entity_patch_totals.remove(&id);
         if self.selected_target == Some(id) {
             self.selected_target = None;
         }

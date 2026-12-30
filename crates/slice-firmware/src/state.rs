@@ -283,6 +283,7 @@ impl FirmwareSlice {
         dirty.extend(immunities.keys().copied());
         dirty.extend(entity_glitch_totals.keys().copied());
         dirty.extend(entity_patch_totals.keys().copied());
+        dirty.extend(faceplate_corrupted.iter().copied());
 
         self.rng_state = rng_state;
         self.emitters = emitters;
@@ -299,6 +300,7 @@ impl FirmwareSlice {
         self.megacorp_emitters_seeded = megacorp_emitters_seeded;
         self.selected_target = selected_target;
         self.dirty_entities = dirty;
+        self.last_focused_pawn = None;
         self.last_summary_hash = None;
         self.last_emitted_ui_hash = None;
         Ok(())

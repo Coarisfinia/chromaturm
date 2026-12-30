@@ -3100,9 +3100,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     fw_sim.mount_slice(Box::new(VendingSlice::new())).unwrap();
     fw_sim.mount_slice(Box::new(FirmwareSlice::new())).unwrap();
 
-    #[derive(Debug, Default)]
+    #[derive(Debug, Clone, Default)]
     struct GlitchProbe {
-        glitches: Vec<ChromeGlitchEvent>,
+        glitches: Arc<std::sync::Mutex<Vec<ChromeGlitchEvent>>>,
     }
     impl chromaturm_core::Slice for GlitchProbe {
         fn id(&self) -> &'static str {
@@ -3127,14 +3127,14 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
                 .into_iter()
                 .flatten()
             {
-                self.glitches.push(ev);
+                self.glitches.lock().unwrap().push(ev);
             }
             chromaturm_core::TickOutput::new()
         }
     }
-    fw_sim
-        .mount_slice(Box::new(GlitchProbe::default()))
-        .unwrap();
+    let glitch_probe = GlitchProbe::default();
+    let recorded_glitches = glitch_probe.glitches.clone();
+    fw_sim.mount_slice(Box::new(glitch_probe)).unwrap();
 
     fw_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: ELEMENT_ROGUE_SIGNAL_BEACON.into(),
@@ -3196,6 +3196,14 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     );
     assert!(victim_fw.faceplate_corrupted);
     assert!(victim_fw.total_glitches >= 1);
+    assert!(
+        recorded_glitches
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|g| g.entity == fw_victim && g.strain == FirmwareStrain::ViralAdware),
+        "ChromeGlitchEvent must be emitted on the Central Event Bus for infected pawns"
+    );
     assert_eq!(
         fw_sim.entities().get(fw_victim).unwrap().expression,
         ExpressionId::CyberpsychosisTwitch

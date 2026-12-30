@@ -260,6 +260,15 @@ impl FirmwareSlice {
             );
             return;
         };
+        if !query.entity_has_tag(cmd.target, TAG_ACTOR_PAWN) {
+            emit_reject(
+                cmd.netrunner,
+                cmd.target,
+                FirmwareActionRejectReason::TargetNotFound,
+                out,
+            );
+            return;
+        }
         if super::distance_3d(nr_pos, target_pos) > MAX_NETRUNNER_LINK_RANGE {
             emit_reject(
                 cmd.netrunner,

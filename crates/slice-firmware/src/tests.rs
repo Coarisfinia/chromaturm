@@ -1,6 +1,8 @@
+use std::sync::{Arc, Mutex};
+
 use chromaturm_core::{
-    CoreCommand, CoreEvent, EntityId, EventTopic, ExpressionId, RawTypedStore, Simulation,
-    SimulationConfig, Slice, SpawnEntityCmd, TickOutput, Transform, TypedStore, WorldQuery,
+    CoreCommand, CoreEvent, EventTopic, ExpressionId, RawTypedStore, Simulation, SimulationConfig,
+    Slice, SpawnEntityCmd, TickOutput, Transform, TypedStore, WorldQuery,
 };
 use lib_firmware_contract::{
     ChromeGlitchEvent, ChromeOverclockExpiredEvent, ChromeOverclockedEvent, EmitterSourceKind,
@@ -13,14 +15,9 @@ use lib_vending_contract::{MegacorpRetaliationEvent, RetaliationKind};
 use crate::{ELEMENT_ROGUE_SIGNAL_BEACON, FirmwareSlice};
 
 /// Minimal observer slice for capturing emitted firmware contract events in headless tests.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct FirmwareEventProbe {
-    pub infected: Vec<FirmwareInfectedEvent>,
-    pub glitches: Vec<ChromeGlitchEvent>,
-    pub patched: Vec<FirmwarePatchedEvent>,
-    pub overclocked: Vec<ChromeOverclockedEvent>,
-    pub overclock_expired: Vec<ChromeOverclockExpiredEvent>,
-    pub rejected: Vec<FirmwareActionRejectedEvent>,
+    pub rejected: Arc<Mutex<Vec<FirmwareActionRejectedEvent>>>,
 }
 
 impl Slice for FirmwareEventProbe {
@@ -51,41 +48,11 @@ impl Slice for FirmwareEventProbe {
         _query: &dyn WorldQuery,
         _store: &mut dyn RawTypedStore,
     ) -> TickOutput {
-        for ev in chromaturm_core::decode_contract_events::<FirmwareInfectedEvent>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.infected.push(ev);
-        }
-        for ev in chromaturm_core::decode_contract_events::<ChromeGlitchEvent>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.glitches.push(ev);
-        }
-        for ev in chromaturm_core::decode_contract_events::<FirmwarePatchedEvent>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.patched.push(ev);
-        }
-        for ev in chromaturm_core::decode_contract_events::<ChromeOverclockedEvent>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.overclocked.push(ev);
-        }
-        for ev in chromaturm_core::decode_contract_events::<ChromeOverclockExpiredEvent>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.overclock_expired.push(ev);
-        }
         for ev in chromaturm_core::decode_contract_events::<FirmwareActionRejectedEvent>(events)
             .into_iter()
             .flatten()
         {
-            self.rejected.push(ev);
+            self.rejected.lock().unwrap().push(ev);
         }
         TickOutput::new()
     }
@@ -294,11 +261,12 @@ fn megacorp_signal_interference_retaliation_seeds_rogue_emitter() {
 }
 
 #[test]
-fn despawned_emitter_and_out_of_range_reject_are_handled_cleanly() {
+fn despawned_emitter_non_pawn_overclock_and_out_of_range_reject_are_handled_cleanly() {
     let mut sim = Simulation::new(SimulationConfig::default());
+    let probe = FirmwareEventProbe::default();
+    let rejected = probe.rejected.clone();
     sim.mount_slice(Box::new(FirmwareSlice::new())).unwrap();
-    sim.mount_slice(Box::new(FirmwareEventProbe::default()))
-        .unwrap();
+    sim.mount_slice(Box::new(probe)).unwrap();
 
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: "core:actor_pawn".into(),
@@ -310,28 +278,55 @@ fn despawned_emitter_and_out_of_range_reject_are_handled_cleanly() {
         transform: Transform::from_xyz(25.0, 1.0, 0.0),
         mesh: None,
     }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_ROGUE_SIGNAL_BEACON.into(),
+        transform: Transform::from_xyz(1.0, 1.0, 0.0),
+        mesh: None,
+    }));
     sim.sim_tick();
 
     let ids = sim.entity_ids();
+    let near_pawn = ids[0];
+    let far_pawn = ids[1];
+    let beacon = ids[2];
+
     sim.dispatch_contract_command(&OverclockChromeCmd {
-        netrunner: ids[0],
-        target: ids[1],
+        netrunner: near_pawn,
+        target: far_pawn,
         duration_ticks: Some(10),
     });
-    sim.sim_tick();
+    sim.dispatch_contract_command(&OverclockChromeCmd {
+        netrunner: near_pawn,
+        target: beacon,
+        duration_ticks: Some(10),
+    });
+    sim.dispatch_contract_command(&RegisterFirmwareEmitterCmd {
+        emitter_id: beacon,
+        source_kind: EmitterSourceKind::DarknetVault,
+        label: "Test Beacon".into(),
+        strain: FirmwareStrain::ViralAdware,
+        radius_tiles: 2.0,
+        signal_strength: 100,
+        ttl_ticks: Some(50),
+    });
+    for _ in 0..5 {
+        sim.sim_tick();
+    }
+
+    let rej_reasons: Vec<FirmwareActionRejectReason> =
+        rejected.lock().unwrap().iter().map(|e| e.reason).collect();
+    assert!(rej_reasons.contains(&FirmwareActionRejectReason::OutOfRange));
+    assert!(rej_reasons.contains(&FirmwareActionRejectReason::TargetNotFound));
     assert!(
         sim.store()
-            .get(entity_firmware_state_key(ids[1]))
+            .get(entity_firmware_state_key(beacon))
             .unwrap()
-            .is_none()
+            .is_none(),
+        "active emitter must never be re-infected by its own repeater"
     );
 
-    // Despawning a missing entity is a safe no-op.
-    sim.enqueue_command(CoreCommand::DespawnEntity(EntityId::from_u64(99999)));
+    sim.enqueue_command(CoreCommand::DespawnEntity(beacon));
     sim.sim_tick();
-    assert_eq!(
-        FirmwareActionRejectReason::from_u8(FirmwareActionRejectReason::OutOfRange.as_u8())
-            .unwrap(),
-        FirmwareActionRejectReason::OutOfRange
-    );
+    let summary = sim.store().get(FIRMWARE_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(summary.active_emitters, 0);
 }

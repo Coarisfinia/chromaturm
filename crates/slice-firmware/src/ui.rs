@@ -57,7 +57,8 @@ pub fn project_firmware_panel(snap: &FirmwareSummarySnapshot) -> RegisterUiPanel
             chips: vec![strain_chip, glitch_chip],
             detail: Some(detail),
         });
-    } else if let Some(oc) = snap.focused_overclock {
+    }
+    if let Some(oc) = snap.focused_overclock {
         let tempo_chip = UiChip::new(format!("+{:.1} TMP", oc.tempo_bonus), UiTone::Cyan);
         let stab_chip = UiChip::new(format!("-{:.1} STB", oc.stability_cost), UiTone::Amber);
 
