@@ -30,6 +30,10 @@ use chromaturm_shell::renderer::{Camera, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::{AppScreen, UiClick};
 use chromaturm_shell::window::VisualScale;
 use lib_render_desc::WeatherVisualPhase;
+use lib_stat_contract::anatomy::tags as anatomy_tags;
+use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
+use lib_stat_contract::{BodyPartId, SetStatCmd, entity_stat_snapshot_key};
+use lib_ui_contract::{SelectPawnCmd, UI_TREE_KEY, UiNode, UiSourceCardKind};
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
 use slice_movement::SetMoveTarget;
@@ -511,6 +515,157 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     );
 
     // -------------------------------------------------------------------------
+    // 6b. Hierarchical Anatomy Slice (Issue #18):
+    //     - Verify intact body parts boost Tempo/Bandwidth and stay hidden in HUD
+    //     - Sever LeftIndexFinger -> ONLY "Left Index Finger (Missing)" appears
+    //     - Sever LeftHand -> cascades 0 HP to all 5 left fingers & collapses HUD
+    //       to ONLY "Left Hand (Missing)"
+    //     - Damage HoloFaceplate (14/25) -> shows HP bar alongside collapsed Hand
+    // -------------------------------------------------------------------------
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SelectPawnCmd {
+                pawn: Some(actors.runner_a),
+            },
+        )))
+        .expect("focus Runner A for anatomy check");
+    let snap_intact = session
+        .simulation()
+        .store()
+        .get(entity_stat_snapshot_key(actors.runner_a))
+        .unwrap()
+        .expect("Runner A stat snapshot present");
+    let tempo_intact = snap_intact.effective(TEMPO).expect("TEMPO registered");
+    let bw_intact = snap_intact
+        .effective(BANDWIDTH)
+        .expect("BANDWIDTH registered");
+    assert_eq!(
+        snap_intact.effective_body_part(BodyPartId::HoloFaceplate),
+        Some(25.0)
+    );
+
+    // Sever ONLY LeftIndexFinger -> Tempo drops by 0.1, Bandwidth by 0.05; HUD lists only finger.
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetStatCmd::new(actors.runner_a, anatomy_tags::LEFT_INDEX_FINGER, 0.0),
+        )))
+        .expect("sever LeftIndexFinger");
+    session
+        .click(UiClick::StepFrames {
+            frames: 1,
+            dt_seconds: 0.05,
+        })
+        .expect("step 1 frame after severing finger");
+    let snap_finger = session
+        .simulation()
+        .store()
+        .get(entity_stat_snapshot_key(actors.runner_a))
+        .unwrap()
+        .unwrap();
+    let tempo_finger = snap_finger.effective(TEMPO).unwrap();
+    assert!(
+        (tempo_finger - (tempo_intact - 0.1)).abs() < 1e-3,
+        "missing LeftIndexFinger must remove +0.1 Tempo (intact={tempo_intact}, after_finger={tempo_finger})"
+    );
+    assert!(
+        (snap_finger.effective(BANDWIDTH).unwrap() - (bw_intact - 0.05)).abs() < 1e-3,
+        "missing LeftIndexFinger must remove +0.05 Bandwidth"
+    );
+    let tree_finger = session
+        .simulation()
+        .store()
+        .get(UI_TREE_KEY)
+        .unwrap()
+        .expect("UiTree published");
+    let anatomy_panel_finger = tree_finger
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "anatomy")
+        .expect("ANATOMY panel present");
+    let finger_titles: Vec<&str> = anatomy_panel_finger
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            UiNode::SourceCard { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finger_titles, vec!["Left Index Finger (Missing)"]);
+
+    // Sever LeftHand + damage HoloFaceplate (14/25) -> cascades 0 HP to all 5 left fingers,
+    // removes LeftHand + all 5 fingers' boosts, and collapses HUD to ONLY Left Hand (Missing)
+    // + damaged Holo Faceplate with HP bar!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetStatCmd::new(actors.runner_a, anatomy_tags::LEFT_HAND, 0.0),
+        )))
+        .expect("sever LeftHand");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetStatCmd::new(actors.runner_a, anatomy_tags::HOLO_FACEPLATE, 14.0),
+        )))
+        .expect("damage HoloFaceplate");
+    session
+        .click(UiClick::StepFrames {
+            frames: 1,
+            dt_seconds: 0.05,
+        })
+        .expect("step 1 frame after severing hand and damaging faceplate");
+    let snap_hand = session
+        .simulation()
+        .store()
+        .get(entity_stat_snapshot_key(actors.runner_a))
+        .unwrap()
+        .unwrap();
+    for finger in [
+        BodyPartId::LeftThumb,
+        BodyPartId::LeftIndexFinger,
+        BodyPartId::LeftMiddleFinger,
+        BodyPartId::LeftRingFinger,
+        BodyPartId::LeftPinkyFinger,
+    ] {
+        assert_eq!(
+            snap_hand.effective_body_part(finger),
+            Some(0.0),
+            "missing LeftHand must cascade 0 HP to {finger:?}"
+        );
+    }
+    let tree_hand = session
+        .simulation()
+        .store()
+        .get(UI_TREE_KEY)
+        .unwrap()
+        .expect("UiTree published");
+    let anatomy_panel_hand = tree_hand
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "anatomy")
+        .expect("ANATOMY panel present");
+    let hand_titles: Vec<&str> = anatomy_panel_hand
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            UiNode::SourceCard { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hand_titles,
+        vec!["Left Hand (Missing)", "Holo Faceplate"],
+        "HUD must collapse all 5 left fingers under Left Hand (Missing) and show damaged Holo Faceplate"
+    );
+    assert!(matches!(
+        &anatomy_panel_hand.nodes[1],
+        UiNode::SourceCard {
+            kind: UiSourceCardKind::PassiveAugment {
+                damaged_hp: Some((hp, max_hp)),
+                ..
+            },
+            ..
+        } if (*hp - 14.0).abs() < 1e-3 && (*max_hp - 25.0).abs() < 1e-3
+    ));
+
+    // -------------------------------------------------------------------------
     // 7. Perf Analyzer HUD + 200+ Pawn Multi-Block Stress Phase (Milestone 4a)
     //    - Toggle Perf Analyzer HUD open via UiClick::TogglePerfAnalyzer
     //    - Expand enclave across 2 voxel chunks & spawn 204 active runner pawns
@@ -740,6 +895,23 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         Some(101),
         "opaque Tier 3 KV bytes must survive save/load even while owning slices are unmounted"
     );
+    let reloaded_runner_a_stats = reloaded_sim
+        .store()
+        .get(entity_stat_snapshot_key(actors.runner_a))
+        .unwrap()
+        .expect("Runner A anatomy stats must survive save/load round-trip");
+    assert_eq!(
+        reloaded_runner_a_stats.effective_body_part(BodyPartId::LeftHand),
+        Some(0.0)
+    );
+    assert_eq!(
+        reloaded_runner_a_stats.effective_body_part(BodyPartId::LeftPinkyFinger),
+        Some(0.0)
+    );
+    assert_eq!(
+        reloaded_runner_a_stats.effective_body_part(BodyPartId::HoloFaceplate),
+        Some(14.0)
+    );
     assert!(
         reloaded_sim
             .store()
@@ -890,17 +1062,19 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // Primary regression gate: 100% deterministic, host-independent work-per-tick caps.
     // Catches O(N^2) loops, bus storms, KV write amplification, or accidental full-chunk
     // snapshot regressions with zero CPU-speed flakiness across any CI runner.
+    // (Budget accounts for 13 mounted slices including 42 per-pawn anatomy HP stats across
+    // 206 stress pawns: ~1.1 KiB/pawn StatTableSnapshot.)
     let work_budget = DeterministicWorkBudget {
-        max_events_dispatched: Some(2_500),
-        max_commands_applied: Some(1_200),
+        max_events_dispatched: Some(4_500),
+        max_commands_applied: Some(1_600),
         max_kv_writes: Some(800),
-        max_kv_bytes_written: Some(128_000),
+        max_kv_bytes_written: Some(300_000),
         max_render_delta_bytes: Some(220_000),
         max_wasm_fuel_consumed: Some(0),
-        mean_events_dispatched: Some(600),
+        mean_events_dispatched: Some(750),
         mean_commands_applied: Some(350),
         mean_kv_writes: Some(500),
-        mean_kv_bytes_written: Some(80_000),
+        mean_kv_bytes_written: Some(200_000),
         mean_render_delta_bytes: Some(40_000),
         mean_wasm_fuel_consumed: Some(0),
     };
@@ -950,9 +1124,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 32);
-    assert_eq!(exit_report.total_ticks, 33);
-    assert_eq!(exit_report.total_deltas_consumed, 33);
+    assert_eq!(exit_report.total_frames, 34);
+    assert_eq!(exit_report.total_ticks, 35);
+    assert_eq!(exit_report.total_deltas_consumed, 35);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");

@@ -349,6 +349,7 @@ fn stat_id_hash_collision_with_different_canonical_name_is_rejected() {
         high_threshold: None,
         owner_slice: "slice-owner-a".into(),
         tags: vec![],
+        parent_stat_id: None,
         description: String::new(),
         influences: Vec::new(),
     };

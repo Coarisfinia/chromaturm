@@ -103,6 +103,7 @@ dependencies = [
  "lib-stat-contract",
  "lib-ui-contract",
  "slice-acid-rain",
+ "slice-anatomy",
  "slice-coffee",
  "slice-faulty-vending",
  "slice-movement",
@@ -2789,6 +2790,16 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-render-desc",
+]
+
+[[package]]
+name = "slice-anatomy"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+ "lib-ui-contract",
 ]
 
 [[package]]

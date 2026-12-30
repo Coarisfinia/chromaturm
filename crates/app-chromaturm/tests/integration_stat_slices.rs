@@ -263,6 +263,7 @@ fn slice_nanomesh_tradeoff_and_unmount_preserves_baseline_and_coffee() {
         high_threshold: None,
         owner_slice: "slice-nanomesh".into(),
         tags: vec![],
+        parent_stat_id: None,
         description: String::new(),
         influences: Vec::new(),
     }));

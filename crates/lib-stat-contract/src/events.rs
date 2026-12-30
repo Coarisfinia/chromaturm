@@ -1,5 +1,6 @@
 use chromaturm_slice_sdk::{CodecError, EntityId, SchemaTyped, SliceContractEvent, fnv1a_64_str};
 
+use crate::anatomy::BodyPartId;
 use crate::codec::{ByteReader, write_entity, write_f32, write_stat_id};
 use crate::{MAX_SNAPSHOT_ENTRIES, StatId, StatKey, StatTag, StatThresholdKind};
 
@@ -139,6 +140,11 @@ impl StatTableSnapshot {
     /// Returns the live effective value for `key`, if registered.
     pub fn effective<S: StatTag>(&self, key: StatKey<S>) -> Option<f32> {
         self.get(key).map(|e| e.effective_value)
+    }
+
+    /// Returns the live effective durability HP for `part`, if registered.
+    pub fn effective_body_part(&self, part: BodyPartId) -> Option<f32> {
+        self.get_by_id(part.stat_id()).map(|e| e.effective_value)
     }
 
     /// Returns the live base value (before modifiers) for `key`, if registered.

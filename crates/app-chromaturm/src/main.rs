@@ -453,6 +453,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-stat-thirst/manifest.toml",
         "crates/slice-nanomesh/manifest.toml",
         "crates/slice-coffee/manifest.toml",
+        "crates/slice-anatomy/manifest.toml",
         "crates/slice-ui-base/manifest.toml",
     ];
 

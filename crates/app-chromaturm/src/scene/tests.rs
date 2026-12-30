@@ -193,18 +193,36 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 }
 
 #[test]
-fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twelve_slices() {
+fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_thirteen_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 12);
+    assert_eq!(scene.sim.active_slice_ids().len(), 13);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
 
     let ui_tree = scene
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 1);
-    assert_eq!(ui_tree.panels[0].panel_id, "pawn-stats");
-    assert_eq!(ui_tree.panels[0].owner_slice, "slice-pawn-stats");
+    assert_eq!(ui_tree.panels.len(), 2);
+    assert!(
+        ui_tree
+            .panels
+            .iter()
+            .any(|p| p.panel_id == "pawn-stats" && p.owner_slice == "slice-pawn-stats")
+    );
+    let anatomy_panel = ui_tree
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "anatomy" && p.owner_slice == "slice-anatomy")
+        .expect("slice-anatomy must publish ANATOMY panel");
+    let card_titles: Vec<&str> = anatomy_panel
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            lib_ui_contract::UiNode::SourceCard { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(card_titles, vec!["Left Hand (Missing)", "Holo Faceplate"]);
     assert!(
         ui_tree
             .expanded_ids

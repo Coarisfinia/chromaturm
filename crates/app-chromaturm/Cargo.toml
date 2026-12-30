@@ -26,6 +26,7 @@ slice-stat-mood.workspace = true
 slice-stat-thirst.workspace = true
 slice-nanomesh.workspace = true
 slice-coffee.workspace = true
+slice-anatomy.workspace = true
 slice-ui-base.workspace = true
 
 [lints]
