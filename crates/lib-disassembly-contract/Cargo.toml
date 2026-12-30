@@ -1,0 +1,15 @@
+[package]
+name = "lib-disassembly-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3 / Tier 4 contract library for dynamic field disassembly & assembly, derived Assembly skill, multi-material scrap yields, and extensible recipes"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-inventory-contract.workspace = true
+lib-jobs-contract.workspace = true
+lib-stat-contract.workspace = true
+
+[lints]
+workspace = true

@@ -31,6 +31,10 @@ use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::{Camera, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::{AppScreen, UiClick};
 use chromaturm_shell::window::VisualScale;
+use lib_disassembly_contract::{
+    ASSEMBLY_SKILL, ASSEMBLY_XP, DISASSEMBLY_SUMMARY_KEY, DesignateAssembleCmd,
+    DesignateDisassembleCmd, WRIST_TORCH_HP,
+};
 use lib_inventory_contract::{
     ApplyShrinkCmd, DropEntityCmd, EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition,
     PickUpEntityCmd, RegisterItemCmd, StoreInContainerCmd, entity_inventory_snapshot_key,
@@ -52,16 +56,21 @@ use lib_worldgen_contract::{
     GenerateRegionCmd, RevealFogCmd, WORLDGEN_STATUS_KEY, WorldSeed, chunk_metadata_key,
 };
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
+use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
+use slice_disassembly::{DisassemblySlice, RECIPE_ASM_FIELD_PATCH_KIT};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
 use slice_inventory::{
-    ballistic_vest_equipment_spec, builtin_materials, courier_pack_equipment_spec,
+    InventorySlice, ballistic_vest_equipment_spec, builtin_materials, courier_pack_equipment_spec,
     cyber_earring_equipment_spec, fingerless_gloves_equipment_spec, padded_jacket_equipment_spec,
 };
 use slice_jobs::JobsSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
+use slice_pawn_stats::PawnStatsSlice;
+use slice_stat_baseline::build_baseline_stats_slice;
+use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 use slice_worldgen::WorldgenSlice;
 
@@ -1675,13 +1684,13 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // Primary regression gate: 100% deterministic, host-independent work-per-tick caps.
     // Catches O(N^2) loops, bus storms, KV write amplification, or accidental full-chunk
     // snapshot regressions with zero CPU-speed flakiness across any CI runner.
-    // (Budget accounts for 13 mounted slices including 42 per-pawn anatomy HP stats across
-    // 206 stress pawns: ~1.1 KiB/pawn StatTableSnapshot.)
+    // (Budget accounts for 19 mounted slices including 42 per-pawn anatomy HP stats and
+    // disassembly skill/XP/implant stats across 206 stress pawns.)
     let work_budget = DeterministicWorkBudget {
         max_events_dispatched: Some(4_500),
         max_commands_applied: Some(1_600),
         max_kv_writes: Some(800),
-        max_kv_bytes_written: Some(300_000),
+        max_kv_bytes_written: Some(320_000),
         max_render_delta_bytes: Some(220_000),
         max_wasm_fuel_consumed: Some(0),
         mean_events_dispatched: Some(750),
@@ -2119,7 +2128,165 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert!(restored_jobs.total_completed >= 1);
 
     // -------------------------------------------------------------------------
-    // 11. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 11. Dynamic field disassembly & assembly (Issue #28 — no bench required):
+    //     derived Assembly skill (`Tempo` + `Assembly XP` + `WristTorch` + intact
+    //     hands/fingers), `60% Steel + 40% Synthweave` multi-material scrap yields,
+    //     field assembly, and deterministic save/load round-trip.
+    // -------------------------------------------------------------------------
+    let mut disasm_sim = Simulation::new(SimulationConfig::default());
+    disasm_sim
+        .mount_slice(Box::new(MovementSlice::new(1.0)))
+        .unwrap();
+    disasm_sim
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    disasm_sim
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    disasm_sim
+        .mount_slice(Box::new(AnatomySlice::new()))
+        .unwrap();
+    disasm_sim
+        .mount_slice(Box::new(InventorySlice::new()))
+        .unwrap();
+    disasm_sim
+        .mount_slice(Box::new(UiBaseSlice::new()))
+        .unwrap();
+    disasm_sim.mount_slice(Box::new(JobsSlice::new())).unwrap();
+    disasm_sim
+        .mount_slice(Box::new(DisassemblySlice::new()))
+        .unwrap();
+
+    disasm_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(4.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    disasm_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_inventory:ballistic_vest".into(),
+        transform: Transform::from_xyz(4.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    disasm_sim.sim_tick();
+    let d_ids = disasm_sim.entity_ids();
+    let d_pawn = d_ids[0];
+    let d_vest = d_ids[1];
+
+    // Equip WristTorch + raise Tempo -> verify derived Assembly skill & missing-hand scaling.
+    disasm_sim.dispatch_contract_command(&SetStatCmd::new(d_pawn, TEMPO, 24.0));
+    disasm_sim.dispatch_contract_command(&SetStatCmd::new(d_pawn, WRIST_TORCH_HP, 30.0));
+    disasm_sim.sim_tick();
+    disasm_sim.sim_tick();
+    let skill_intact = disasm_sim
+        .store()
+        .get(entity_stat_snapshot_key(d_pawn))
+        .unwrap()
+        .unwrap()
+        .effective(ASSEMBLY_SKILL)
+        .unwrap();
+    assert!(skill_intact > 19.0);
+
+    disasm_sim.dispatch_contract_command(&SetStatCmd::new(d_pawn, anatomy_tags::LEFT_HAND, 0.0));
+    disasm_sim.sim_tick();
+    disasm_sim.sim_tick();
+    let skill_one_hand = disasm_sim
+        .store()
+        .get(entity_stat_snapshot_key(d_pawn))
+        .unwrap()
+        .unwrap()
+        .effective(ASSEMBLY_SKILL)
+        .unwrap();
+    assert!(skill_one_hand < skill_intact * 0.60);
+
+    // Restore LeftHand and disassemble the 60% Steel + 40% Synthweave ballistic vest in the field!
+    disasm_sim.dispatch_contract_command(&SetStatCmd::new(d_pawn, anatomy_tags::LEFT_HAND, 20.0));
+    disasm_sim
+        .dispatch_contract_command(&DesignateDisassembleCmd::new(d_vest, JobPriority::URGENT));
+    for _ in 0..10 {
+        disasm_sim.sim_tick();
+    }
+    let d_summary = disasm_sim
+        .store()
+        .get(DISASSEMBLY_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(d_summary.completed_disassemblies, 1);
+    assert!(d_summary.total_scrap_spawned_kg > 3.0);
+    assert!(!disasm_sim.entity_ids().contains(&d_vest));
+    assert!(
+        disasm_sim
+            .store()
+            .get(entity_stat_snapshot_key(d_pawn))
+            .unwrap()
+            .unwrap()
+            .effective(ASSEMBLY_XP)
+            .unwrap()
+            > 0.0
+    );
+
+    // Both Steel & Synthweave scrap entities spawned proportionally from the 60/40 vest.
+    let scrap_ids: Vec<_> = disasm_sim
+        .entity_ids()
+        .into_iter()
+        .filter(|&id| id != d_pawn)
+        .collect();
+    assert_eq!(scrap_ids.len(), 2);
+
+    // Assemble a Field Patch Kit right in the field using the recovered scrap!
+    disasm_sim.dispatch_contract_command(&DesignateAssembleCmd {
+        recipe_id: RECIPE_ASM_FIELD_PATCH_KIT.into(),
+        location: VoxelPos::new(4, 1, 2),
+        material_entities: scrap_ids,
+        priority: JobPriority::URGENT,
+    });
+    for _ in 0..10 {
+        disasm_sim.sim_tick();
+    }
+    let d_after = disasm_sim
+        .store()
+        .get(DISASSEMBLY_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(d_after.completed_assemblies, 1);
+
+    // Save/load round-trip preserves disassembly counters & recipes deterministically.
+    let d_save = disasm_sim.capture_save_snapshot().encode();
+    let d_decoded = SaveGameSnapshot::decode(&d_save).unwrap();
+    let mut d_restored = Simulation::new(SimulationConfig::default());
+    d_restored
+        .mount_slice(Box::new(MovementSlice::new(1.0)))
+        .unwrap();
+    d_restored
+        .mount_slice(Box::new(PawnStatsSlice::new()))
+        .unwrap();
+    d_restored
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    d_restored
+        .mount_slice(Box::new(AnatomySlice::new()))
+        .unwrap();
+    d_restored
+        .mount_slice(Box::new(InventorySlice::new()))
+        .unwrap();
+    d_restored
+        .mount_slice(Box::new(UiBaseSlice::new()))
+        .unwrap();
+    d_restored.mount_slice(Box::new(JobsSlice::new())).unwrap();
+    d_restored
+        .mount_slice(Box::new(DisassemblySlice::new()))
+        .unwrap();
+    d_restored.restore_save_snapshot(&d_decoded).unwrap();
+    d_restored.sim_tick();
+    let d_restored_summary = d_restored
+        .store()
+        .get(DISASSEMBLY_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(d_restored_summary.completed_disassemblies, 1);
+    assert_eq!(d_restored_summary.completed_assemblies, 1);
+
+    // -------------------------------------------------------------------------
+    // 12. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()

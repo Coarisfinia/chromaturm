@@ -19,6 +19,7 @@ use slice_acid_rain::{
 use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
+use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_inventory::InventorySlice;
 use slice_jobs::JobsSlice;
@@ -161,6 +162,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-biomes-cyberpunk");
     sim.mount_slice(Box::new(JobsSlice::new()))
         .expect("mount slice-jobs");
+    sim.mount_slice(Box::new(DisassemblySlice::new()))
+        .expect("mount slice-disassembly");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -353,6 +356,8 @@ pub fn build_tower_25d_scene(
         runner_ramen,
         nanomesh_forearm_blade_attachment(),
     ));
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, WRIST_TORCH_HP, 30.0));
+    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, ASSEMBLY_XP, 18.0));
     equip_tower_showcase_gear(&mut sim, runner_ramen);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
