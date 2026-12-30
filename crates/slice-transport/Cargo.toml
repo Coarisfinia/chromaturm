@@ -1,0 +1,24 @@
+[package]
+name = "slice-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice managing Chromaturm's visible background -Z transport layer (Mag-Rail, Pneumatic Tube, Freight Lift)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_transport"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
+lib-transport-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

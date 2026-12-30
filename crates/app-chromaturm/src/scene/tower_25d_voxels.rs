@@ -1,4 +1,5 @@
 use chromaturm_core::{Simulation, VoxelPos};
+use slice_transport::MAT_ACRYLIC_GLASS;
 use slice_voxel_build::{
     DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
     MAT_NEON_CYAN, MAT_NEON_MAGENTA,
@@ -55,8 +56,9 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
             designate(VoxelPos::new(21, y, z), mat);
         }
     }
-    // Glowing cyan server racks recessed into the deep back half (z = -1..=0).
-    for rack_x in [3, 6, 9, 12, 15, 18] {
+    // Glowing cyan server racks recessed into the deep back half (z = -1..=0),
+    // leaving clear vertical corridors at x = 6 (Mag-Rail), x = 10 (Pneumatic Tube), and x = 16 (Freight Lift).
+    for rack_x in [3, 8, 13, 19] {
         for y in 1..=3 {
             designate(VoxelPos::new(rack_x, y, -1), MAT_CHROME_STEEL);
             let core_mat = if y == 2 {
@@ -67,10 +69,14 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
             designate(VoxelPos::new(rack_x, y, 0), core_mat);
         }
     }
-    // Basement ceiling slab over the deeper rear vault extension (z = -2..=-1, y = 4).
+    // Basement ceiling slab over the deeper rear vault extension (z = -2..=-1, y = 4),
+    // leaving open vertical shaft portals at x = 6, x = 10, and x = 15..=17 for the `-Z` Transport Layer.
     for x in 0..=21 {
         for z in -2..=-1 {
-            designate(VoxelPos::new(x, 4, z), MAT_NEON_CONCRETE);
+            let is_shaft_cutout = z == -1 && (x == 6 || x == 10 || (15..=17).contains(&x));
+            if !is_shaft_cutout {
+                designate(VoxelPos::new(x, 4, z), MAT_NEON_CONCRETE);
+            }
         }
     }
 
@@ -101,13 +107,25 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
         designate(VoxelPos::new(23, 4, z), MAT_CHROME_STEEL);
     }
     // Floor 1 back wall (z = 0) & side walls (x = 0, x = 21) for y = 5..=8.
+    // Generous framed transparent glass windows & transparent transport-shaft doors at
+    // x = 6 (Mag-Rail), x = 10 (Pneumatic Tube), and x = 15..=17 (Freight Lift) keep the
+    // `-Z` background Transport Layer permanently visible behind the rooms!
     for y in 5..=8 {
         for x in 0..=21 {
-            let mat = if x == 0 || x == 21 || x == 10 {
+            let in_mag_door = x == 6 && (5..=7).contains(&y);
+            let in_tube_door = x == 10 && (5..=7).contains(&y);
+            let in_freight_door = (15..=17).contains(&x) && (5..=7).contains(&y);
+            let in_left_window = (4..=9).contains(&x) && (6..=7).contains(&y);
+            let in_right_window = (14..=18).contains(&x) && (6..=7).contains(&y);
+            if in_mag_door || in_tube_door || in_freight_door || in_left_window || in_right_window {
+                designate(VoxelPos::new(x, y, 0), MAT_ACRYLIC_GLASS);
+                continue;
+            }
+            let mat = if x == 0 || x == 21 || x == 11 {
                 MAT_CHROME_STEEL
-            } else if y == 7 && (2..=9).contains(&x) {
+            } else if y == 8 && (4..=9).contains(&x) {
                 MAT_NEON_AMBER
-            } else if y == 7 && (12..=19).contains(&x) {
+            } else if y == 8 && (14..=18).contains(&x) {
                 MAT_NEON_MAGENTA
             } else if y == 8 && (2..=19).contains(&x) && x % 4 == 0 {
                 MAT_CHROME_STEEL
@@ -179,21 +197,27 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
     designate(VoxelPos::new(23, 10, 1), MAT_CHROME_STEEL);
     designate(VoxelPos::new(23, 10, 4), MAT_CHROME_STEEL);
 
-    // Floor 2 back wall (z = 0) with TWO rear window openings looking onto the rainy skyline!
+    // Floor 2 back wall (z = 0) with wide framed transparent glass windows & transparent
+    // transport-shaft doors (x = 6 Mag-Rail, x = 10 Pneumatic Tube, x = 15..=17 Freight Lift)
+    // revealing both the `-Z` background Transport Layer and the rainy megacity skyline!
     for y in 10..=13 {
         for x in 0..=21 {
-            let in_left_window = (3..=8).contains(&x) && (11..=12).contains(&y);
-            let in_right_window = (13..=18).contains(&x) && (11..=12).contains(&y);
-            if in_left_window || in_right_window {
+            let in_mag_door = x == 6 && (10..=12).contains(&y);
+            let in_tube_door = x == 10 && (10..=12).contains(&y);
+            let in_freight_door = (15..=17).contains(&x) && (10..=12).contains(&y);
+            let in_left_window = (3..=9).contains(&x) && (11..=12).contains(&y);
+            let in_right_window = (13..=19).contains(&x) && (11..=12).contains(&y);
+            if in_mag_door || in_tube_door || in_freight_door || in_left_window || in_right_window {
+                designate(VoxelPos::new(x, y, 0), MAT_ACRYLIC_GLASS);
                 continue;
             }
             let mat = if x == 0 || x == 21 || x == 11 {
                 MAT_CHROME_STEEL
-            } else if y == 10 && (3..=8).contains(&x) {
+            } else if y == 10 && (3..=9).contains(&x) {
                 MAT_NEON_MAGENTA
-            } else if y == 10 && (13..=18).contains(&x) {
+            } else if y == 10 && (13..=19).contains(&x) {
                 MAT_NEON_CYAN
-            } else if y == 13 && ((3..=8).contains(&x) || (13..=18).contains(&x)) {
+            } else if y == 13 && ((3..=10).contains(&x) || (13..=19).contains(&x)) {
                 MAT_CHROME_STEEL
             } else {
                 MAT_NEON_CONCRETE
@@ -235,8 +259,12 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
             designate(VoxelPos::new(x, 14, z), mat);
         }
     }
-    // Low rooftop parapet along back and sides (y = 15) + corner amber beacons.
+    // Low rooftop parapet along back and sides (y = 15) + corner amber beacons,
+    // leaving open rooftop shaft landing portals at x = 6, x = 10, and x = 15..=17.
     for x in 0..=21 {
+        if x == 6 || x == 10 || (15..=17).contains(&x) {
+            continue;
+        }
         let mat = if x == 0 || x == 21 {
             MAT_CHROME_STEEL
         } else {

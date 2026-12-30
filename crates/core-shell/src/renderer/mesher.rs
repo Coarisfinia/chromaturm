@@ -237,6 +237,7 @@ pub fn mesh_chunk_with_cutaways(
                 let wx = base_x + lx as i32;
 
                 let def = palette.get(material);
+                let is_transparent = def.is_transparent();
                 let mut exposed_normal_sum = Vec3f::ZERO;
                 let mut exposed_count = 0u32;
 
@@ -246,7 +247,11 @@ pub fn mesh_chunk_with_cutaways(
                     let nz = face.normal[2];
                     let neighbor = VoxelPos::new(wx + nx, wy + ny, wz + nz);
 
-                    if sample(neighbor) != 0 {
+                    let neighbor_mat = sample(neighbor);
+                    let neighbor_occludes = neighbor_mat != 0
+                        && (!palette.get(neighbor_mat).is_transparent()
+                            || (is_transparent && neighbor_mat == material));
+                    if neighbor_occludes {
                         mesh.culled_faces += 1;
                         continue;
                     }

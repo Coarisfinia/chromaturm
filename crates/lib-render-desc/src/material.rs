@@ -25,6 +25,8 @@ pub enum SurfacePattern {
     AcidLiquid,
     /// Falling atmospheric rain streak voxel brighter toward the leading tip.
     AcidRainStreak,
+    /// Translucent framed acrylic glass for back-wall windows, shaft doors, and pneumatic tubes.
+    AcrylicGlass,
 }
 
 /// Complete surface appearance descriptor for a single voxel [`MaterialId`].
@@ -66,6 +68,11 @@ impl MaterialDef {
     /// Returns `true` when this material emits HDR light.
     pub fn is_emissive(&self) -> bool {
         self.emissive_strength > 0.0
+    }
+
+    /// Returns `true` when this material is translucent/see-through (does not occlude solid faces behind it).
+    pub const fn is_transparent(&self) -> bool {
+        matches!(self.pattern, SurfacePattern::AcrylicGlass)
     }
 }
 

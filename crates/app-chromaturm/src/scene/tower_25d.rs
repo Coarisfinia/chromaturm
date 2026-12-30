@@ -25,6 +25,10 @@ use slice_pawn_stats::PawnStatsSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
 use slice_stat_mood::StatMoodSlice;
 use slice_stat_thirst::StatThirstSlice;
+use slice_transport::{
+    ELEMENT_FREIGHT_LIFT_CAGE, ELEMENT_MAG_RAIL_SPINE, ELEMENT_PNEUMATIC_TUBE,
+    RegisterTransportShaftCmd, TransportShaftKind, TransportSlice,
+};
 use slice_ui_base::UiBaseSlice;
 use slice_voxel_build::VoxelBuildSlice;
 
@@ -138,10 +142,41 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-coffee");
     sim.mount_slice(Box::new(AnatomySlice::new()))
         .expect("mount slice-anatomy");
+    sim.mount_slice(Box::new(TransportSlice::new()))
+        .expect("mount slice-transport");
     sim.mount_slice(Box::new(UiBaseSlice::new()))
         .expect("mount slice-ui-base");
 
     dispatch_tower_25d_voxels(&mut sim);
+
+    // Register the three visible background `-Z` Transport Layer shafts spanning Floors 0..=3.
+    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
+        shaft_id: 1,
+        kind: TransportShaftKind::MagRail,
+        x: 6,
+        z: -1,
+        min_y: 1,
+        max_y: 15,
+        powered: true,
+    });
+    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
+        shaft_id: 2,
+        kind: TransportShaftKind::PneumaticTube,
+        x: 10,
+        z: -1,
+        min_y: 1,
+        max_y: 15,
+        powered: true,
+    });
+    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
+        shaft_id: 3,
+        kind: TransportShaftKind::FreightLift,
+        x: 16,
+        z: -1,
+        min_y: 1,
+        max_y: 15,
+        powered: true,
+    });
 
     // 0: Floor 1 Street-Level sparking synth-noodle vending machine (sheltered, triggered via DispenseItem).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -207,6 +242,23 @@ pub fn build_tower_25d_scene(
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
         element_id: ELEMENT_RAIN_COLLECTOR.into(),
         transform: Transform::from_xyz(5.5, 15.0, 2.2),
+        mesh: None,
+    }));
+    // 11..=13: Visible background `-Z` Transport Layer shafts permanently visible through the
+    // transparent back-wall windows & shaft doors (Mag-Rail, Pneumatic Tube, Freight Lift).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_MAG_RAIL_SPINE.into(),
+        transform: Transform::from_xyz(6.5, 1.0, -0.65),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_PNEUMATIC_TUBE.into(),
+        transform: Transform::from_xyz(10.5, 1.0, -0.65),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_FREIGHT_LIFT_CAGE.into(),
+        transform: Transform::from_xyz(16.5, 1.0, -0.65),
         mesh: None,
     }));
 

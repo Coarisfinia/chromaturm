@@ -1,0 +1,20 @@
+id = "slice-transport"
+version = "0.1.0"
+description = "Background -Z vertical transport layer: Mag-Rail grav-poles, translucent Pneumatic Transit Tubes, and open Industrial Freight Lifts"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_transport:mag_rail_spine"
+tags = ["vertical_transport", "mag_rail", "powered_electronic"]
+fallbacks = ["tag:vertical_transport", "core:prop_static"]
+
+[[elements]]
+id = "slice_transport:pneumatic_tube"
+tags = ["vertical_transport", "pneumatic_tube", "powered_electronic"]
+fallbacks = ["tag:vertical_transport", "core:prop_static"]
+
+[[elements]]
+id = "slice_transport:freight_lift_cage"
+tags = ["vertical_transport", "freight_lift", "powered_electronic"]
+fallbacks = ["tag:vertical_transport", "core:prop_static"]

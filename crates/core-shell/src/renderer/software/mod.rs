@@ -11,7 +11,7 @@ use crate::renderer::math::{Vec3f, Vec4f, aces_tonemap, linear_to_srgb_u8, smoot
 use crate::renderer::mesher::ChunkMesh;
 use crate::renderer::png::RgbaFramebuffer;
 
-use shading::{edge_fn, hash_2i, hash_i32, shade_fragment};
+use shading::{edge_fn, hash_2i, hash_i32, shade_fragment, should_discard_fragment};
 
 const NEAR_CLIP_EPS: f32 = 1e-4;
 const MAX_ACTIVE_LIGHTS: usize = 32;
@@ -233,23 +233,30 @@ impl SoftwareRenderer {
                     let idx = row_offset + (px as usize);
 
                     if depth >= 0.0 && depth < self.depth_buffer[idx] {
-                        self.depth_buffer[idx] = depth;
-
                         let w_recip = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
                         let inv_w_sum = 1.0 / w_recip.max(1e-8);
                         let p0 = b0 * v0.inv_w * inv_w_sum;
                         let p1 = b1 * v1.inv_w * inv_w_sum;
                         let p2 = b2 * v2.inv_w * inv_w_sum;
 
+                        let uv = [
+                            p0 * v0.uv[0] + p1 * v1.uv[0] + p2 * v2.uv[0],
+                            p0 * v0.uv[1] + p1 * v1.uv[1] + p2 * v2.uv[1],
+                        ];
+                        if should_discard_fragment(uv, def) {
+                            e0 += dx12;
+                            e1 += dx20;
+                            e2 += dx01;
+                            continue;
+                        }
+
+                        self.depth_buffer[idx] = depth;
+
                         let world_pos = Vec3f::new(
                             p0 * v0.world.x + p1 * v1.world.x + p2 * v2.world.x,
                             p0 * v0.world.y + p1 * v1.world.y + p2 * v2.world.y,
                             p0 * v0.world.z + p1 * v1.world.z + p2 * v2.world.z,
                         );
-                        let uv = [
-                            p0 * v0.uv[0] + p1 * v1.uv[0] + p2 * v2.uv[0],
-                            p0 * v0.uv[1] + p1 * v1.uv[1] + p2 * v2.uv[1],
-                        ];
                         let ao = (p0 * v0.ao + p1 * v1.ao + p2 * v2.ao).clamp(0.25, 1.0);
 
                         self.hdr_buffer[idx] = shade_fragment(

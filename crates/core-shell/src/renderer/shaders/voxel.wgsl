@@ -186,7 +186,7 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
 
     // Procedural surface patterns matching `lib_render_desc::SurfacePattern`:
     // 0=Plain, 1=WetConcrete, 2=CatwalkGrate, 3=BrushedSteel,
-    // 4=NeonTube, 5=SparkCore, 6=AcidLiquid, 7=AcidRainStreak
+    // 4=NeonTube, 5=SparkCore, 6=AcidLiquid, 7=AcidRainStreak, 8=AcrylicGlass
     if (pattern_id == 1u) {
         let grain = (sin(world_pos.x * 3.7) * cos(world_pos.z * 3.1)
             + sin(world_pos.y * 5.3) * 0.35) * 0.5 + 0.5;
@@ -243,6 +243,22 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
         let tip_glow = 0.65 + 0.55 * (1.0 - uv.y);
         albedo = base_albedo;
         emissive = emissive_color * (emissive_strength * tip_glow);
+    } else if (pattern_id == 8u) {
+        let is_frame = edge_dist < 0.045;
+        let diag_glint = abs(uv.x - uv.y) < 0.016;
+        if (is_frame) {
+            albedo = vec3<f32>(0.14, 0.22, 0.30);
+            emissive = emissive_color * (emissive_strength * 0.30);
+            spec_strength = 0.92;
+            shininess = 104.0;
+        } else if (diag_glint) {
+            albedo = mix(base_albedo, vec3<f32>(1.0, 1.0, 1.0), 0.35);
+            emissive = emissive_color * (emissive_strength * 0.42);
+            spec_strength = 0.95;
+            shininess = 112.0;
+        } else {
+            discard;
+        }
     } else {
         albedo = albedo * (0.8 + 0.2 * bevel);
         if (emissive_strength > 0.0) {
