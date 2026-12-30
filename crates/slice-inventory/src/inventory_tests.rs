@@ -292,3 +292,69 @@ fn equipment_presets_derivation_chrome_storage_and_save_load_roundtrip() {
         slice_a.build_pawn_snapshot(pawn_a)
     );
 }
+
+#[test]
+fn nested_container_owner_clearing_and_ancestor_weight_limits() {
+    let (mut sim, pawn_a, _) = spawn_test_sim();
+    let world_crate = chromaturm_core::EntityId::from_u64(0xB000_0001);
+    let inner_pack = chromaturm_core::EntityId::from_u64(0xB000_0002);
+    let heavy_bar = chromaturm_core::EntityId::from_u64(0xB000_0003);
+
+    sim.dispatch_contract_command(&RegisterContainerCmd {
+        entity: world_crate,
+        owner: None,
+        spec: lib_inventory_contract::ContainerSpec {
+            name: "Tight Crate".into(),
+            kind: ContainerKind::WorldContainer,
+            max_weight_kg: 10.0,
+            max_volume_l: 50.0,
+            own_weight_kg: 2.0,
+            own_volume_l: 55.0,
+        },
+        location: EntityLocation::Placed(VoxelPos::new(1, 1, 1)),
+    });
+    let pack_spec = courier_pack_equipment_spec();
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: inner_pack,
+        name: "Courier Pack".into(),
+        weight_kg: 1.4,
+        volume_l: 4.5,
+        composition: pack_spec.composition.clone(),
+        equipment: Some(pack_spec),
+        initial_location: EntityLocation::CarriedBy(pawn_a),
+    });
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: heavy_bar,
+        name: "Heavy Steel Bar".into(),
+        weight_kg: 12.0,
+        volume_l: 2.0,
+        composition: MaterialComposition::pure(MAT_STEEL),
+        equipment: None,
+        initial_location: EntityLocation::CarriedBy(pawn_a),
+    });
+    sim.dispatch_contract_command(&StoreInContainerCmd {
+        actor: pawn_a,
+        item: inner_pack,
+        container: world_crate,
+    });
+    // Storing heavy_bar (12 kg) into inner_pack (28 kg cap) must be rejected because outer
+    // world_crate only has 10 kg max weight!
+    sim.dispatch_contract_command(&StoreInContainerCmd {
+        actor: pawn_a,
+        item: heavy_bar,
+        container: inner_pack,
+    });
+    sim.sim_tick();
+
+    let snap_a = sim
+        .store()
+        .get(entity_inventory_snapshot_key(pawn_a))
+        .unwrap()
+        .unwrap();
+    // Storing inner_pack in world_crate cleared its pawn ownership (only starter pockets remain).
+    assert_eq!(snap_a.containers.len(), 1);
+    assert_eq!(snap_a.containers[0].kind, ContainerKind::DefaultPockets);
+    // heavy_bar was rejected by outer crate weight cap and remains in pawn_a's hands.
+    assert_eq!(snap_a.carried_in_hands.len(), 1);
+    assert_eq!(snap_a.carried_in_hands[0].entity, heavy_bar);
+}

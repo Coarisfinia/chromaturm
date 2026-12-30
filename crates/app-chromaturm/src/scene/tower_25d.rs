@@ -160,33 +160,21 @@ pub fn build_tower_25d_scene(
     dispatch_tower_25d_voxels(&mut sim);
 
     // Register the three visible background `-Z` Transport Layer shafts spanning Floors 0..=3.
-    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
-        shaft_id: 1,
-        kind: TransportShaftKind::MagRail,
-        x: 6,
-        z: -1,
-        min_y: 1,
-        max_y: 15,
-        powered: true,
-    });
-    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
-        shaft_id: 2,
-        kind: TransportShaftKind::PneumaticTube,
-        x: 10,
-        z: -1,
-        min_y: 1,
-        max_y: 15,
-        powered: true,
-    });
-    sim.dispatch_contract_command(&RegisterTransportShaftCmd {
-        shaft_id: 3,
-        kind: TransportShaftKind::FreightLift,
-        x: 16,
-        z: -1,
-        min_y: 1,
-        max_y: 15,
-        powered: true,
-    });
+    for (shaft_id, kind, x) in [
+        (1, TransportShaftKind::MagRail, 6),
+        (2, TransportShaftKind::PneumaticTube, 10),
+        (3, TransportShaftKind::FreightLift, 16),
+    ] {
+        sim.dispatch_contract_command(&RegisterTransportShaftCmd {
+            shaft_id,
+            kind,
+            x,
+            z: -1,
+            min_y: 1,
+            max_y: 15,
+            powered: true,
+        });
+    }
 
     // 0: Floor 1 Street-Level sparking synth-noodle vending machine (sheltered, triggered via DispenseItem).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {

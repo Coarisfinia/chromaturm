@@ -149,11 +149,15 @@ impl MaterialComposition {
 
     /// Returns the dominant material (highest percentage, tie-broken by first occurrence).
     pub fn dominant_material(&self) -> MaterialId {
-        self.components
-            .iter()
-            .copied()
-            .max_by_key(|&(_, pct)| pct)
-            .map_or(MAT_POLYMER, |(id, _)| id)
+        let mut best_id = MAT_POLYMER;
+        let mut best_pct = 0u8;
+        for &(id, pct) in &self.components {
+            if pct > best_pct {
+                best_pct = pct;
+                best_id = id;
+            }
+        }
+        best_id
     }
 
     /// Computes weighted density in `kg / m^3` across all registered components.

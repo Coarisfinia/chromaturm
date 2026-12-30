@@ -222,7 +222,10 @@ impl InventorySlice {
         let Some(cont_spec) = self.containers.get(&cmd.container).map(|c| c.spec.clone()) else {
             return;
         };
-        if !self.items.contains_key(&cmd.item) {
+        let Some(prev) = self.items.get(&cmd.item).map(|r| r.location) else {
+            return;
+        };
+        if prev == EntityLocation::ContainedIn(cmd.container) {
             return;
         }
         if self.would_create_cycle(cmd.item, cmd.container) {
@@ -237,9 +240,13 @@ impl InventorySlice {
         {
             return;
         }
+        // Validate ancestor containers' weight capacities along the `ContainedIn` chain so
+        // storing into a nested container cannot bypass outer container weight limits.
+        if !self.ancestors_can_accept_weight(cmd.container, item_w) {
+            return;
+        }
 
-        let prev = self.items.get(&cmd.item).map(|r| r.location);
-        if let Some(EntityLocation::EquippedOn { wearer, .. }) = prev {
+        if let EntityLocation::EquippedOn { wearer, .. } = prev {
             out.push_contract_command(&RemoveRigAttachmentCmd::new(
                 wearer,
                 rig_attachment_id_for_item(cmd.item),
@@ -251,10 +258,16 @@ impl InventorySlice {
             rec.location = new_loc;
         }
         if let Some(cont) = self.containers.get_mut(&cmd.item) {
+            cont.owner = None;
             cont.location = new_loc;
         }
 
-        mark_location_pawns(prev, dirty_pawns);
+        mark_location_pawns(Some(prev), dirty_pawns);
+        if let EntityLocation::ContainedIn(prev_cid) = prev
+            && let Some(prev_owner) = self.resolve_container_owner(prev_cid)
+        {
+            dirty_pawns.insert(prev_owner);
+        }
         dirty_pawns.insert(cmd.actor);
         if let Some(owner) = self.resolve_container_owner(cmd.container) {
             dirty_pawns.insert(owner);
@@ -262,7 +275,7 @@ impl InventorySlice {
 
         out.push_contract_event(&EntityLocationChangedEvent {
             entity: cmd.item,
-            previous: prev,
+            previous: Some(prev),
             current: new_loc,
         });
     }
@@ -325,6 +338,18 @@ impl InventorySlice {
         eq_spec.mount_zone = cmd.zone;
 
         let prev = self.items.get(&cmd.item).map(|r| r.location);
+        if let Some(EntityLocation::EquippedOn {
+            wearer: prev_wearer,
+            ..
+        }) = prev
+            && prev_wearer != cmd.wearer
+        {
+            out.push_contract_command(&RemoveRigAttachmentCmd::new(
+                prev_wearer,
+                rig_attachment_id_for_item(cmd.item),
+            ));
+        }
+
         let new_loc = EntityLocation::EquippedOn {
             wearer: cmd.wearer,
             socket: cmd.socket,
@@ -354,6 +379,11 @@ impl InventorySlice {
         out.push_contract_command(&SetRigAttachmentCmd::new(cmd.wearer, attachment));
 
         mark_location_pawns(prev, dirty_pawns);
+        if let Some(EntityLocation::ContainedIn(prev_cid)) = prev
+            && let Some(prev_owner) = self.resolve_container_owner(prev_cid)
+        {
+            dirty_pawns.insert(prev_owner);
+        }
         dirty_pawns.insert(cmd.wearer);
 
         out.push_contract_event(&EntityLocationChangedEvent {
@@ -399,6 +429,33 @@ impl InventorySlice {
             previous: Some(prev),
             current: new_loc,
         });
+    }
+
+    fn ancestors_can_accept_weight(&self, start_container: EntityId, added_weight_kg: f32) -> bool {
+        let mut child_id = start_container;
+        let mut delta_w = added_weight_kg;
+        for _ in 0..16 {
+            let child_scale = self
+                .items
+                .get(&child_id)
+                .map_or(1.0, |r| r.shrink_scale.clamp(0.01, 1.0));
+            delta_w *= child_scale;
+            let parent = self.items.get(&child_id).and_then(|r| match r.location {
+                EntityLocation::ContainedIn(p) => Some(p),
+                _ => None,
+            });
+            let Some(parent_id) = parent else {
+                break;
+            };
+            if let Some(parent_rec) = self.containers.get(&parent_id) {
+                let (used_w, _, _) = self.container_used_totals(parent_id);
+                if used_w + delta_w > parent_rec.spec.max_weight_kg + 1e-4 {
+                    return false;
+                }
+            }
+            child_id = parent_id;
+        }
+        true
     }
 
     fn resolve_container_owner(&self, container: EntityId) -> Option<EntityId> {
