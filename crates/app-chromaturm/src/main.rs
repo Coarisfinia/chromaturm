@@ -456,6 +456,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-nanomesh/manifest.toml",
         "crates/slice-coffee/manifest.toml",
         "crates/slice-anatomy/manifest.toml",
+        "crates/slice-inventory/manifest.toml",
         "crates/slice-transport/manifest.toml",
         "crates/slice-ui-base/manifest.toml",
         "crates/slice-worldgen/manifest.toml",

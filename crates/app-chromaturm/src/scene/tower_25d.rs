@@ -20,6 +20,7 @@ use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
+use slice_inventory::InventorySlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice, nanomesh_forearm_blade_attachment};
 use slice_needs::NeedsSlice;
@@ -36,7 +37,7 @@ use slice_voxel_build::VoxelBuildSlice;
 use slice_worldgen::WorldgenSlice;
 
 use super::RooftopDemoScene;
-use super::tower_25d_voxels::dispatch_tower_25d_voxels;
+use super::tower_25d_voxels::{dispatch_tower_25d_voxels, equip_tower_showcase_gear};
 use crate::catalog::{build_material_palette, build_prefab_registry};
 
 /// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
@@ -145,6 +146,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-coffee");
     sim.mount_slice(Box::new(AnatomySlice::new()))
         .expect("mount slice-anatomy");
+    sim.mount_slice(Box::new(InventorySlice::new()))
+        .expect("mount slice-inventory");
     sim.mount_slice(Box::new(TransportSlice::new()))
         .expect("mount slice-transport");
     sim.mount_slice(Box::new(UiBaseSlice::new()))
@@ -356,6 +359,7 @@ pub fn build_tower_25d_scene(
         runner_ramen,
         nanomesh_forearm_blade_attachment(),
     ));
+    equip_tower_showcase_gear(&mut sim, runner_ramen);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

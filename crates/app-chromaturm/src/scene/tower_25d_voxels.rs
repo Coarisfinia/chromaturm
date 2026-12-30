@@ -304,3 +304,92 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
         }
     }
 }
+
+/// Equips the focused showcase runner in the 2.5D tower diorama with a multi-material
+/// `BallisticVest` (`60% Steel + 40% Synthweave`), `CourierPack` on `TorsoBack` containing a
+/// `Steel Field Kit`, and `FingerlessGloves` (`10%` finger coverage) so both the procedural rig
+/// and the vertical `INVENTORY` HUD panel showcase live storage & material derivation.
+pub fn equip_tower_showcase_gear(
+    sim: &mut chromaturm_core::Simulation,
+    runner: chromaturm_core::EntityId,
+) {
+    use lib_inventory_contract::{
+        EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition, RegisterItemCmd,
+        StoreInContainerCmd,
+    };
+    use lib_render_desc::{SocketId, SocketZone};
+    use slice_inventory::{
+        ballistic_vest_equipment_spec, courier_pack_equipment_spec,
+        fingerless_gloves_equipment_spec,
+    };
+
+    let (vest_id, pack_id, gloves_id, kit_id) = (
+        chromaturm_core::EntityId::from_u64(0x7000_0001),
+        chromaturm_core::EntityId::from_u64(0x7000_0002),
+        chromaturm_core::EntityId::from_u64(0x7000_0003),
+        chromaturm_core::EntityId::from_u64(0x7000_0004),
+    );
+    let vest = ballistic_vest_equipment_spec();
+    let pack = courier_pack_equipment_spec();
+    let gloves = fingerless_gloves_equipment_spec();
+
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: vest_id,
+        name: "Ballistic Vest".into(),
+        weight_kg: 4.5,
+        volume_l: vest.base_volume_l,
+        composition: vest.composition.clone(),
+        equipment: Some(vest),
+        initial_location: EntityLocation::CarriedBy(runner),
+    });
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: pack_id,
+        name: "Courier Pack".into(),
+        weight_kg: 1.4,
+        volume_l: pack.base_volume_l,
+        composition: pack.composition.clone(),
+        equipment: Some(pack),
+        initial_location: EntityLocation::CarriedBy(runner),
+    });
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: gloves_id,
+        name: "Fingerless Gloves".into(),
+        weight_kg: 0.4,
+        volume_l: gloves.base_volume_l,
+        composition: gloves.composition.clone(),
+        equipment: Some(gloves),
+        initial_location: EntityLocation::CarriedBy(runner),
+    });
+    sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: kit_id,
+        name: "Steel Field Kit".into(),
+        weight_kg: 3.2,
+        volume_l: 4.0,
+        composition: MaterialComposition::pure(MAT_STEEL),
+        equipment: None,
+        initial_location: EntityLocation::CarriedBy(runner),
+    });
+    sim.dispatch_contract_command(&EquipItemCmd {
+        wearer: runner,
+        item: vest_id,
+        socket: SocketId::Torso,
+        zone: SocketZone::TorsoFront,
+    });
+    sim.dispatch_contract_command(&EquipItemCmd {
+        wearer: runner,
+        item: pack_id,
+        socket: SocketId::Torso,
+        zone: SocketZone::TorsoBack,
+    });
+    sim.dispatch_contract_command(&EquipItemCmd {
+        wearer: runner,
+        item: gloves_id,
+        socket: SocketId::RightHand,
+        zone: SocketZone::Default,
+    });
+    sim.dispatch_contract_command(&StoreInContainerCmd {
+        actor: runner,
+        item: kit_id,
+        container: pack_id,
+    });
+}

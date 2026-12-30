@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/lib-crypto",
+    "crates/lib-inventory-contract",
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
     "crates/lib-stat-contract",
@@ -24,6 +25,7 @@ members = [
     "crates/slice-nanomesh",
     "crates/slice-coffee",
     "crates/slice-anatomy",
+    "crates/slice-inventory",
     "crates/slice-transport",
     "crates/slice-ui-base",
     "crates/slice-worldgen",
@@ -37,6 +39,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
 lib-crypto = { path = "crates/lib-crypto" }
+lib-inventory-contract = { path = "crates/lib-inventory-contract" }
 lib-render-desc = { path = "crates/lib-render-desc" }
 chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
 lib-stat-contract = { path = "crates/lib-stat-contract" }
@@ -57,6 +60,7 @@ slice-stat-thirst = { path = "crates/slice-stat-thirst" }
 slice-nanomesh = { path = "crates/slice-nanomesh" }
 slice-coffee = { path = "crates/slice-coffee" }
 slice-anatomy = { path = "crates/slice-anatomy" }
+slice-inventory = { path = "crates/slice-inventory" }
 slice-transport = { path = "crates/slice-transport" }
 slice-ui-base = { path = "crates/slice-ui-base" }
 slice-worldgen = { path = "crates/slice-worldgen" }

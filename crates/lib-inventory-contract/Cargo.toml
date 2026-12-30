@@ -1,0 +1,13 @@
+[package]
+name = "lib-inventory-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Tier 3/4 contract for Chromaturm zero-clone EntityId storage, Weight+Volume containers, multi-material % composition, and explicit body-part coverage stat derivation"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
+
+[lints]
+workspace = true

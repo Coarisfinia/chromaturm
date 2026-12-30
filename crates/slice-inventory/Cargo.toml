@@ -1,0 +1,27 @@
+[package]
+name = "slice-inventory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pawn storage, zero-clone EntityId containers, Weight + Volume capacity, multi-material % composition, and procedural rig equipment projection"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "slice_inventory"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-inventory-contract.workspace = true
+lib-render-desc.workspace = true
+lib-stat-contract.workspace = true
+lib-transport-contract.workspace = true
+lib-ui-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

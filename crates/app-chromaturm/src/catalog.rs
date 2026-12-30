@@ -20,6 +20,7 @@ use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::build_coffee_slice;
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
+use slice_inventory::InventorySlice;
 use slice_movement::MovementSlice;
 use slice_nanomesh::build_nanomesh_slice;
 use slice_needs::{AVERAGE_MOOD_KEY, NeedsSlice};
@@ -34,8 +35,8 @@ use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the sixteen uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 16] = [
+/// Ordered canonical IDs of the seventeen uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 17] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -48,6 +49,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 16] = [
     "slice-nanomesh",
     "slice-coffee",
     "slice-anatomy",
+    "slice-inventory",
     "slice-transport",
     "slice-ui-base",
     "slice-worldgen",
@@ -131,6 +133,7 @@ pub fn build_material_palette() -> MaterialPalette {
     let mut palette = MaterialPalette::new();
     palette.extend(slice_voxel_build::material_defs());
     palette.extend(slice_acid_rain::material_defs());
+    palette.extend(slice_inventory::material_defs());
     palette.extend(slice_transport::material_defs());
 
     palette.register(
@@ -273,6 +276,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-anatomy" => Some(Box::new(move || {
                 Box::new(AnatomySlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-inventory" => Some(Box::new(move || {
+                Box::new(InventorySlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             "slice-transport" => Some(Box::new(move || {
                 Box::new(TransportSlice::new()) as Box<dyn chromaturm_core::Slice>

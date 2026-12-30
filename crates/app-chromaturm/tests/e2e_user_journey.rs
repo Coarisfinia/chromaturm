@@ -30,7 +30,11 @@ use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::{Camera, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::{AppScreen, UiClick};
 use chromaturm_shell::window::VisualScale;
-use lib_render_desc::{ExpressionVisual, SocketId, WeatherVisualPhase};
+use lib_inventory_contract::{
+    ApplyShrinkCmd, DropEntityCmd, EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition,
+    PickUpEntityCmd, RegisterItemCmd, StoreInContainerCmd, entity_inventory_snapshot_key,
+};
+use lib_render_desc::{ExpressionVisual, SocketId, SocketZone, WeatherVisualPhase};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, BodyPartId, SetStatCmd, entity_stat_snapshot_key};
@@ -45,6 +49,10 @@ use lib_worldgen_contract::{
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
+use slice_inventory::{
+    ballistic_vest_equipment_spec, builtin_materials, courier_pack_equipment_spec,
+    cyber_earring_equipment_spec, fingerless_gloves_equipment_spec, padded_jacket_equipment_spec,
+};
 use slice_movement::SetMoveTarget;
 use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
@@ -1069,6 +1077,183 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         .expect("unload HeavyFreight before stress phase");
 
     // -------------------------------------------------------------------------
+    // 6e. Pawn Storage, Zero-Clone EntityId Containers & Multi-Material Derivation (Issue #29):
+    //     - Zero-clone EntityId container pickup/drop & nested transfer
+    //     - Multi-material % weight & armor derivation (BallisticVest vs PaddedJacket)
+    //     - Explicit 10% fingerless glove & 0% cyber earring coverage
+    //     - Shrink device compression preserving EntityId + SaveGameSnapshot round-trip
+    // -------------------------------------------------------------------------
+    let inv_mats = builtin_materials();
+    let vest_spec = ballistic_vest_equipment_spec();
+    let jacket_spec = padded_jacket_equipment_spec();
+    assert!((vest_spec.thickness - jacket_spec.thickness).abs() < 1e-6);
+    assert!(
+        vest_spec.derived_weight_kg(&inv_mats, 1.0) > jacket_spec.derived_weight_kg(&inv_mats, 1.0)
+    );
+    assert!(
+        vest_spec.derived_armor_rating(SocketId::Torso, &inv_mats)
+            > jacket_spec.derived_armor_rating(SocketId::Torso, &inv_mats) * 4.0
+    );
+    let earring_spec = cyber_earring_equipment_spec();
+    assert_eq!(earring_spec.coverage_for(SocketId::LeftEar), 0);
+    assert_eq!(
+        earring_spec.derived_armor_rating(SocketId::LeftEar, &inv_mats),
+        0.0
+    );
+    let gloves_spec = fingerless_gloves_equipment_spec();
+    assert_eq!(gloves_spec.coverage_for(SocketId::RightIndexFinger), 10);
+    assert!(gloves_spec.derived_armor_rating(SocketId::RightIndexFinger, &inv_mats) > 0.0);
+
+    let e2e_pack = chromaturm_core::EntityId::from_u64(0x9000_0001);
+    let e2e_ingot = chromaturm_core::EntityId::from_u64(0x9000_0002);
+    let e2e_vest = chromaturm_core::EntityId::from_u64(0x9000_0003);
+    let pack_spec = courier_pack_equipment_spec();
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterItemCmd {
+                entity: e2e_pack,
+                name: "Courier Pack".into(),
+                weight_kg: 1.4,
+                volume_l: pack_spec.base_volume_l,
+                composition: pack_spec.composition.clone(),
+                equipment: Some(pack_spec),
+                initial_location: EntityLocation::Placed(VoxelPos::new(2, 1, 1)),
+            },
+        )))
+        .expect("register e2e pack");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterItemCmd {
+                entity: e2e_ingot,
+                name: "Steel Ingot".into(),
+                weight_kg: 6.0,
+                volume_l: 3.0,
+                composition: MaterialComposition::pure(MAT_STEEL),
+                equipment: None,
+                initial_location: EntityLocation::Placed(VoxelPos::new(2, 1, 1)),
+            },
+        )))
+        .expect("register e2e ingot");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterItemCmd {
+                entity: e2e_vest,
+                name: "Ballistic Vest".into(),
+                weight_kg: 4.5,
+                volume_l: vest_spec.base_volume_l,
+                composition: vest_spec.composition.clone(),
+                equipment: Some(vest_spec),
+                initial_location: EntityLocation::Placed(VoxelPos::new(2, 1, 1)),
+            },
+        )))
+        .expect("register e2e vest");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &EquipItemCmd {
+                wearer: actors.runner_b,
+                item: e2e_pack,
+                socket: SocketId::Torso,
+                zone: SocketZone::TorsoBack,
+            },
+        )))
+        .expect("equip pack on Runner B");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &EquipItemCmd {
+                wearer: actors.runner_b,
+                item: e2e_vest,
+                socket: SocketId::Torso,
+                zone: SocketZone::TorsoFront,
+            },
+        )))
+        .expect("equip vest on Runner B");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &StoreInContainerCmd {
+                actor: actors.runner_b,
+                item: e2e_ingot,
+                container: e2e_pack,
+            },
+        )))
+        .expect("store ingot inside pack");
+    session
+        .click(UiClick::StepFrames {
+            frames: 1,
+            dt_seconds: 0.05,
+        })
+        .expect("step 1 frame for inventory equip & store");
+
+    let inv_b = session
+        .simulation()
+        .store()
+        .get(entity_inventory_snapshot_key(actors.runner_b))
+        .unwrap()
+        .expect("Runner B inventory snapshot published");
+    assert_eq!(inv_b.equipped.len(), 2);
+    assert_eq!(inv_b.contained_items.len(), 1);
+    assert_eq!(inv_b.contained_items[0].entity, e2e_ingot);
+
+    // Drop loaded pack from Runner B and pick up on Runner A -> exact EntityIds intact!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &DropEntityCmd {
+                actor: actors.runner_b,
+                item: e2e_pack,
+                pos: VoxelPos::new(2, 1, 1),
+            },
+        )))
+        .expect("drop loaded pack");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &PickUpEntityCmd {
+                carrier: actors.runner_a,
+                item: e2e_pack,
+            },
+        )))
+        .expect("pick up loaded pack on Runner A");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &ApplyShrinkCmd {
+                item: e2e_ingot,
+                shrink_scale: 0.5,
+            },
+        )))
+        .expect("shrink inner ingot preserving EntityId");
+    session
+        .click(UiClick::StepFrames {
+            frames: 1,
+            dt_seconds: 0.05,
+        })
+        .expect("step 1 frame for zero-clone nested pack transfer");
+
+    let inv_a = session
+        .simulation()
+        .store()
+        .get(entity_inventory_snapshot_key(actors.runner_a))
+        .unwrap()
+        .expect("Runner A inventory snapshot published");
+    assert_eq!(inv_a.carried_in_hands.len(), 1);
+    assert_eq!(inv_a.carried_in_hands[0].entity, e2e_pack);
+    assert_eq!(inv_a.contained_items.len(), 1);
+    assert_eq!(inv_a.contained_items[0].entity, e2e_ingot);
+    assert!((inv_a.contained_items[0].effective_weight_kg - 3.0).abs() < 1e-3);
+
+    // Verify full SaveGameSnapshot round-trip preserves slice-inventory state losslessly.
+    let inv_save = session.simulation().capture_save_snapshot();
+    let inv_blob = inv_save
+        .slice_snapshots
+        .get("slice-inventory")
+        .expect("SaveGameSnapshot must include slice-inventory binary state")
+        .clone();
+    let mut restored_inv = slice_inventory::InventorySlice::new();
+    chromaturm_core::Slice::load(&mut restored_inv, inv_blob.clone())
+        .expect("slice-inventory snapshot must reload cleanly");
+    assert_eq!(
+        chromaturm_core::Slice::save(&restored_inv).expect("re-save"),
+        inv_blob
+    );
+
+    // -------------------------------------------------------------------------
     // 7. Perf Analyzer HUD + 200+ Pawn Multi-Block Stress Phase (Milestone 4a)
     //    - Toggle Perf Analyzer HUD open via UiClick::TogglePerfAnalyzer
     //    - Expand enclave across 2 voxel chunks & spawn 204 active runner pawns
@@ -1546,9 +1731,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 51);
-    assert_eq!(exit_report.total_ticks, 52);
-    assert_eq!(exit_report.total_deltas_consumed, 52);
+    assert_eq!(exit_report.total_frames, 53);
+    assert_eq!(exit_report.total_ticks, 54);
+    assert_eq!(exit_report.total_deltas_consumed, 54);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");
