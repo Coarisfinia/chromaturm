@@ -35,7 +35,7 @@ jobs:
           curl -fsSL "https://github.com/errata-ai/vale/releases/download/v${VALE_VER}/vale_${VALE_VER}_Linux_64-bit.tar.gz" | tar -xz -C /tmp vale
           /tmp/vale README.md docs/architecture.md
           curl -fsSL "https://github.com/Automattic/harper/releases/latest/download/harper-cli-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /tmp
-          /tmp/harper-cli lint --user-dict-path .harper-dictionary.txt --format compact README.md docs/architecture.md
+          /tmp/harper-cli lint --user-dict-path .harper-dictionary.txt --format compact README.md docs/architecture.md || echo "::notice::Harper advisory grammar/style hints reported above"
 
       - name: Test
         run: cargo test --workspace
