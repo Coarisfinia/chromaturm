@@ -888,3 +888,90 @@ escape-dep = { path = "../../../outside-workspace" }
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_supply_chain_rejects_soft_gate_bypasses_in_workflow_yaml() {
+    let soft_wf = r#"
+name: Soft Gate CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Advisory linter
+        continue-on-error: true
+        run: |
+          harper-cli lint README.md || echo "::notice::advisory"
+          cargo clippy || true
+          # comment mentioning || true and continue-on-error: true should be ignored
+"#;
+    let mut violations = Vec::new();
+    scan_workflow_yaml(".github/workflows/ci.yml", soft_wf, &mut violations);
+    let soft_hits: Vec<&str> = violations
+        .iter()
+        .filter(|v| v.rule == "soft_gate_bypass")
+        .map(|v| v.message.as_str())
+        .collect();
+    assert_eq!(
+        soft_hits.len(),
+        3,
+        "expected exactly 3 soft_gate_bypass violations, got {violations:#?}"
+    );
+    assert!(
+        soft_hits
+            .iter()
+            .any(|m| m.contains("continue-on-error: true")),
+        "got {soft_hits:?}"
+    );
+    assert!(
+        soft_hits.iter().any(|m| m.contains("|| echo")),
+        "got {soft_hits:?}"
+    );
+    assert!(
+        soft_hits.iter().any(|m| m.contains("|| true")),
+        "got {soft_hits:?}"
+    );
+
+    // Also verify end-to-end through `check_supply_chain`.
+    let dir = temp_test_dir("soft_gate_neg");
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
+    fs::create_dir_all(dir.join("supply-chain")).unwrap();
+    fs::write(dir.join(".github/workflows/ci.yml"), soft_wf).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[registry]\nglobal-min-publish-age = \"7 days\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("deny.toml"),
+        "[advisories]\n[bans]\n[sources]\n[licenses]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".github/renovate.json"),
+        r#"{"minimumReleaseAge": "7 days"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("supply-chain/config.toml"), "[cargo-vet]\n").unwrap();
+    fs::write(dir.join("supply-chain/audits.toml"), "[audits]\n").unwrap();
+    fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+
+    let report = check_supply_chain(&dir).expect("check_supply_chain runs");
+    assert!(!report.passed);
+    assert_eq!(
+        report
+            .violations
+            .iter()
+            .filter(|v| v.rule == "soft_gate_bypass")
+            .count(),
+        3,
+        "expected 3 soft_gate_bypass violations via check_supply_chain, got {:#?}",
+        report.violations
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

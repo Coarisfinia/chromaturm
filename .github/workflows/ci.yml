@@ -59,7 +59,19 @@ jobs:
           curl -fsSL -o /tmp/harper.tar.gz "https://github.com/Automattic/harper/releases/download/${HARPER_VER}/harper-cli-x86_64-unknown-linux-gnu.tar.gz"
           echo "${HARPER_SHA}  /tmp/harper.tar.gz" | sha256sum -c -
           tar -xzf /tmp/harper.tar.gz -C /tmp
-          /tmp/harper-cli lint --user-dict-path .harper-dictionary.txt --format compact README.md docs/architecture.md || echo "::notice::Harper advisory grammar/style hints reported above"
+          /tmp/harper-cli lint \
+            --user-dict-path .harper-dictionary.txt \
+            --ignore LongSentences \
+            --ignore UseTitleCase \
+            --ignore PhrasalVerbAsCompoundNoun \
+            --ignore RoadMap \
+            --ignore ExpandMemoryShorthands \
+            --ignore ExpandTimeShorthands \
+            --ignore ExpandConfiguration \
+            --ignore OkToOkay \
+            --ignore DisjointPrefixes \
+            --format compact \
+            README.md docs/architecture.md
 
       - name: Test
         run: cargo test --locked --workspace
