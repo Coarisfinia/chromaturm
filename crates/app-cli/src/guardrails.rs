@@ -10,6 +10,7 @@ use crate::checks::{CheckConfig, run_all_checks};
 use crate::commands::{AssetsCatalog, VALID_PROVENANCES, is_ai_generator_marker};
 use crate::determinism::{GuardrailReport, Violation, check_determinism, normalize_rel_path};
 use crate::glb::inspect_glb_file;
+use crate::supply_chain::check_supply_chain;
 use crate::ui_hygiene::check_ui_hygiene;
 
 /// Aggregated result of `chromaturm-cli check-all`.
@@ -226,12 +227,13 @@ pub fn check_assets(workspace_root: &Path) -> Result<GuardrailReport, String> {
     })
 }
 
-/// Runs `check-assets`, `check-determinism`, and `check-ui-hygiene` together.
+/// Runs `check-assets`, `check-determinism`, `check-ui-hygiene`, and `check-supply-chain` together.
 pub fn run_check_all(workspace_root: &Path) -> Result<CheckAllReport, String> {
     let suites = vec![
         check_assets(workspace_root)?,
         check_determinism(workspace_root)?,
         check_ui_hygiene(workspace_root)?,
+        check_supply_chain(workspace_root)?,
     ];
     let passed = suites.iter().all(|s| s.passed);
     Ok(CheckAllReport { passed, suites })

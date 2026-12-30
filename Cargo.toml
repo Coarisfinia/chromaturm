@@ -40,35 +40,35 @@ edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
-lib-crypto = { path = "crates/lib-crypto" }
-lib-inventory-contract = { path = "crates/lib-inventory-contract" }
-lib-jobs-contract = { path = "crates/lib-jobs-contract" }
-lib-render-desc = { path = "crates/lib-render-desc" }
-chromaturm-slice-sdk = { path = "crates/lib-slice-sdk" }
-lib-stat-contract = { path = "crates/lib-stat-contract" }
-lib-transport-contract = { path = "crates/lib-transport-contract" }
-lib-ui-contract = { path = "crates/lib-ui-contract" }
-lib-worldgen-contract = { path = "crates/lib-worldgen-contract" }
-chromaturm-core = { path = "crates/core-sim" }
-chromaturm-shell = { path = "crates/core-shell" }
-slice-voxel-build = { path = "crates/slice-voxel-build" }
-slice-movement = { path = "crates/slice-movement" }
-slice-needs = { path = "crates/slice-needs" }
-slice-faulty-vending = { path = "crates/slice-faulty-vending" }
-slice-acid-rain = { path = "crates/slice-acid-rain" }
-slice-pawn-stats = { path = "crates/slice-pawn-stats" }
-slice-stat-baseline = { path = "crates/slice-stat-baseline" }
-slice-stat-mood = { path = "crates/slice-stat-mood" }
-slice-stat-thirst = { path = "crates/slice-stat-thirst" }
-slice-nanomesh = { path = "crates/slice-nanomesh" }
-slice-coffee = { path = "crates/slice-coffee" }
-slice-anatomy = { path = "crates/slice-anatomy" }
-slice-inventory = { path = "crates/slice-inventory" }
-slice-transport = { path = "crates/slice-transport" }
-slice-ui-base = { path = "crates/slice-ui-base" }
-slice-worldgen = { path = "crates/slice-worldgen" }
-slice-biomes-cyberpunk = { path = "crates/slice-biomes-cyberpunk" }
-slice-jobs = { path = "crates/slice-jobs" }
+lib-crypto = { path = "crates/lib-crypto", version = "0.1.0" }
+lib-inventory-contract = { path = "crates/lib-inventory-contract", version = "0.1.0" }
+lib-jobs-contract = { path = "crates/lib-jobs-contract", version = "0.1.0" }
+lib-render-desc = { path = "crates/lib-render-desc", version = "0.1.0" }
+chromaturm-slice-sdk = { path = "crates/lib-slice-sdk", version = "0.1.0" }
+lib-stat-contract = { path = "crates/lib-stat-contract", version = "0.1.0" }
+lib-transport-contract = { path = "crates/lib-transport-contract", version = "0.1.0" }
+lib-ui-contract = { path = "crates/lib-ui-contract", version = "0.1.0" }
+lib-worldgen-contract = { path = "crates/lib-worldgen-contract", version = "0.1.0" }
+chromaturm-core = { path = "crates/core-sim", version = "0.1.0" }
+chromaturm-shell = { path = "crates/core-shell", version = "0.1.0" }
+slice-voxel-build = { path = "crates/slice-voxel-build", version = "0.1.0" }
+slice-movement = { path = "crates/slice-movement", version = "0.1.0" }
+slice-needs = { path = "crates/slice-needs", version = "0.1.0" }
+slice-faulty-vending = { path = "crates/slice-faulty-vending", version = "0.1.0" }
+slice-acid-rain = { path = "crates/slice-acid-rain", version = "0.1.0" }
+slice-pawn-stats = { path = "crates/slice-pawn-stats", version = "0.1.0" }
+slice-stat-baseline = { path = "crates/slice-stat-baseline", version = "0.1.0" }
+slice-stat-mood = { path = "crates/slice-stat-mood", version = "0.1.0" }
+slice-stat-thirst = { path = "crates/slice-stat-thirst", version = "0.1.0" }
+slice-nanomesh = { path = "crates/slice-nanomesh", version = "0.1.0" }
+slice-coffee = { path = "crates/slice-coffee", version = "0.1.0" }
+slice-anatomy = { path = "crates/slice-anatomy", version = "0.1.0" }
+slice-inventory = { path = "crates/slice-inventory", version = "0.1.0" }
+slice-transport = { path = "crates/slice-transport", version = "0.1.0" }
+slice-ui-base = { path = "crates/slice-ui-base", version = "0.1.0" }
+slice-worldgen = { path = "crates/slice-worldgen", version = "0.1.0" }
+slice-biomes-cyberpunk = { path = "crates/slice-biomes-cyberpunk", version = "0.1.0" }
+slice-jobs = { path = "crates/slice-jobs", version = "0.1.0" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

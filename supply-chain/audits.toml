@@ -1,0 +1,5 @@
+# Local cargo-vet audits for Chromaturm.
+# Run `cargo vet` to audit new or updated third-party dependencies against
+# the imported Mozilla, Google, and Bytecode Alliance audit sets.
+
+[audits]

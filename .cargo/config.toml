@@ -1,0 +1,6 @@
+# Chromaturm supply-chain cooldown (Cargo 1.100+ native release-date gate).
+# Prevents Cargo from resolving newly published crate versions younger than
+# 7 days during dependency updates, mitigating typosquatting and account-takeover attacks.
+
+[registry]
+global-min-publish-age = "7 days"
