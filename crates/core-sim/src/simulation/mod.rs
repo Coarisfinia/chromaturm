@@ -390,8 +390,7 @@ impl Simulation {
 
     /// Permanently strips dormant tombstones and converts entities to their resolved fallback.
     pub fn purge_tombstones(&mut self) -> usize {
-        self.dormant_slice_snapshots.clear();
-        self.entities.purge_tombstones()
+        self.purge_dormant_tombstones(None)
     }
 
     /// Advances the fixed-timestep accumulator by `dt_seconds` and returns any emitted `RenderDelta`s.
@@ -419,5 +418,6 @@ impl Simulation {
     }
 }
 
+mod save_load;
 mod slices;
 mod tick;

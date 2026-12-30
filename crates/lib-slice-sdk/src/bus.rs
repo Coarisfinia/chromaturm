@@ -315,6 +315,10 @@ pub enum CoreCommand {
     ReleaseReservation(ReleaseReservationCmd),
     /// Tier 4 typed slice command routed through the Central Event Bus.
     DispatchContract(ContractCommandEnvelope),
+    /// Explicitly strips dormant tombstones for a missing slice (or all missing slices if `None`).
+    PurgeDormantTombstones {
+        slice_id: Option<String>,
+    },
 }
 
 impl CoreCommand {

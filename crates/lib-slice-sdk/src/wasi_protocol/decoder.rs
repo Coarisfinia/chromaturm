@@ -328,6 +328,14 @@ impl<'a> Decoder<'a> {
                 schema_hash: self.u64()?,
                 payload: self.bytes()?,
             })),
+            10 => {
+                let slice_id = if self.bool()? {
+                    Some(self.string()?)
+                } else {
+                    None
+                };
+                Ok(CoreCommand::PurgeDormantTombstones { slice_id })
+            }
             _ => Err(CodecError::InvalidValue("invalid CoreCommand tag")),
         }
     }

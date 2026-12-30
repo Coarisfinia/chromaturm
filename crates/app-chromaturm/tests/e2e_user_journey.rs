@@ -6,12 +6,17 @@
 //! interactions flowing through `core-sim`, Central Event Bus, Tier 3 `TypedStore`,
 //! and typed `RenderDelta` COW chunk snapshots.
 
+use std::fs;
+use std::sync::Arc;
+use std::time::Instant;
+
 use app_chromaturm::catalog::{
     EnclaveActors, NativeCatalogConfig, TELEMETRY_BUILT_VOXEL_COUNT,
     TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
 };
 use chromaturm_core::{
-    Capability, CoreCommand, DeterministicWorkBudget, ExpressionId, PerfBudget, SLICE_SOFT_WARN_US,
+    AsyncAutosaveWorker, Capability, CoreCommand, DeterministicWorkBudget, ExpressionId,
+    PerfBudget, SLICE_SOFT_WARN_US, SaveGameSnapshot, Simulation, SimulationConfig,
     SliceChangeKind, SliceManifest, SlicesLock, SpawnEntityCmd, Transform, TypedStore, Vec3,
     VoxelPos,
 };
@@ -610,25 +615,149 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             .expect("queue vending dispense during stress phase");
     }
 
-    // Advance 20 ticks (covers full Clear -> NeonDrizzle -> AcidDownpour cycle under 206 pawns).
-    let stress_step = match session
+    // Advance 10 ticks, trigger a mid-run async COW autosave on the 204+ pawn colony,
+    // and continue advancing 10 more ticks while the background worker encodes & writes!
+    let stress_step_a = match session
         .click(UiClick::StepFrames {
-            frames: 20,
+            frames: 10,
             dt_seconds: 0.05,
         })
-        .expect("step 20 frames during 200+ pawn stress phase")
+        .expect("step first 10 frames during 200+ pawn stress phase")
     {
         ClickOutcome::FramesStepped(summary) => summary,
         other => panic!("expected FramesStepped, got {other:?}"),
     };
-    assert_eq!(stress_step.ticks_executed, 20);
+    assert_eq!(stress_step_a.ticks_executed, 10);
+
+    // Trigger async COW autosave mid-run and assert zero frame drop / zero deep voxel copy.
+    let autosave_path = std::env::temp_dir().join(format!(
+        "chromaturm_e2e_autosave_{}.save",
+        std::process::id()
+    ));
+    let autosave_tmp = std::path::PathBuf::from(format!("{}.tmp", autosave_path.display()));
+    let _ = fs::remove_file(&autosave_path);
+    let _ = fs::remove_file(&autosave_tmp);
+
+    let autosave_worker = AsyncAutosaveWorker::new();
+    let handoff_start = Instant::now();
+    let cow_snapshot = session.simulation().capture_save_snapshot();
+    // Verify COW Arc<VoxelChunk> sharing (zero deep-copy of 32x32x32 voxel arrays).
+    assert!(cow_snapshot.voxel_chunks.len() >= 2);
+    for (&coord, snap_chunk) in &cow_snapshot.voxel_chunks {
+        let live_chunk = session
+            .simulation()
+            .voxels()
+            .chunk_arc(coord)
+            .expect("live chunk present during COW capture");
+        assert!(
+            Arc::ptr_eq(snap_chunk, &live_chunk),
+            "COW snapshot must share Arc<VoxelChunk> with live VoxelGrid"
+        );
+        assert!(Arc::strong_count(snap_chunk) >= 2);
+    }
+    let expected_autosave_tick = cow_snapshot.tick;
+    autosave_worker.request_autosave(cow_snapshot, autosave_path.clone());
+    let handoff_us = handoff_start.elapsed().as_micros();
+    let max_handoff_us: u128 = if cfg!(debug_assertions) {
+        50_000
+    } else {
+        5_000
+    };
     assert!(
-        stress_step
+        handoff_us <= max_handoff_us,
+        "COW autosave capture + handoff took {handoff_us}us (budget <= {max_handoff_us}us)"
+    );
+
+    // Continue advancing 10 more ticks concurrently while the background thread writes to disk!
+    let stress_step_b = match session
+        .click(UiClick::StepFrames {
+            frames: 10,
+            dt_seconds: 0.05,
+        })
+        .expect("step remaining 10 frames during concurrent async autosave")
+    {
+        ClickOutcome::FramesStepped(summary) => summary,
+        other => panic!("expected FramesStepped, got {other:?}"),
+    };
+    assert_eq!(stress_step_b.ticks_executed, 10);
+    assert!(
+        stress_step_a
             .deltas_consumed
             .iter()
+            .chain(stress_step_b.deltas_consumed.iter())
             .any(|d| d.transform_updates.len() >= 150),
         "slice-movement must actively update transforms for 200+ stress pawns"
     );
+
+    // Verify lossless background completion, zero leftover `.tmp`, and full 207-entity reload.
+    let autosave_outcomes = autosave_worker.flush();
+    assert_eq!(autosave_outcomes.len(), 1);
+    let autosave_receipt = autosave_outcomes[0]
+        .as_ref()
+        .expect("background COW autosave must succeed");
+    assert_eq!(autosave_receipt.tick, expected_autosave_tick);
+    assert!(autosave_path.is_file());
+    assert!(
+        !autosave_tmp.exists(),
+        "atomic rename must leave zero leftover .tmp file"
+    );
+    eprintln!(
+        "[perf-e2e-autosave] tick={} handoff={}us bg_write={}us bytes={}",
+        autosave_receipt.tick,
+        handoff_us,
+        autosave_receipt.elapsed_us,
+        autosave_receipt.bytes_written,
+    );
+
+    let reloaded_save = SaveGameSnapshot::load_from_file(&autosave_path)
+        .expect("204+ pawn autosave must reload and pass SHA-256 verification");
+    assert_eq!(reloaded_save.sha256_bytes(), autosave_receipt.sha256);
+    assert_eq!(
+        reloaded_save.encode().len(),
+        autosave_receipt.bytes_written,
+        "deterministic re-encode must match exact autosave byte length"
+    );
+    assert_eq!(reloaded_save.entities.records.len(), 207);
+    assert_eq!(
+        reloaded_save.slice_snapshots.len(),
+        WORKSPACE_SLICE_IDS.len()
+    );
+    // Restoring into a fresh Simulation with unmounted slices must preserve all slice
+    // snapshots as dormant tombstones and retain opaque Tier 3 KV bytes across save/load.
+    let mut reloaded_sim = Simulation::new(SimulationConfig::default());
+    reloaded_sim
+        .restore_save_snapshot(&reloaded_save)
+        .expect("restoring 204+ pawn save snapshot into fresh Simulation must succeed");
+    assert_eq!(reloaded_sim.entities().len(), 207);
+    assert_eq!(reloaded_sim.voxels().solid_voxel_count(), 101);
+    assert_eq!(
+        reloaded_sim.dormant_slice_snapshots().len(),
+        WORKSPACE_SLICE_IDS.len(),
+        "unmounted slices must remain preserved in dormant_slice_snapshots"
+    );
+    assert_eq!(
+        reloaded_sim.store().get(BUILT_VOXEL_COUNT_KEY).unwrap(),
+        Some(101),
+        "opaque Tier 3 KV bytes must survive save/load even while owning slices are unmounted"
+    );
+    assert!(
+        reloaded_sim
+            .store()
+            .get(VENDING_MALFUNCTIONS_KEY)
+            .unwrap()
+            .is_some_and(|n| n >= 1)
+    );
+    // Re-saving and reloading the dormant simulation must round-trip byte-for-byte identically.
+    let dormant_snap_a = reloaded_sim.capture_save_snapshot();
+    let dormant_bytes_a = dormant_snap_a.encode();
+    let dormant_decoded = SaveGameSnapshot::decode(&dormant_bytes_a)
+        .expect("dormant tombstone save must decode cleanly");
+    assert_eq!(dormant_decoded.encode(), dormant_bytes_a);
+    assert_eq!(
+        dormant_decoded.dormant_slice_snapshots.len(),
+        WORKSPACE_SLICE_IDS.len()
+    );
+    let _ = fs::remove_file(&autosave_path);
 
     // Exercise real chunk remeshing + frame stats wiring into RenderPerfMetrics / HudSnapshot.
     let dirty_stress_chunks = session.render_consumer_mut().drain_remesh_queue();

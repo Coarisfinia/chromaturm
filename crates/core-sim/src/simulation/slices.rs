@@ -92,7 +92,7 @@ impl Simulation {
         }
     }
 
-    fn restore_tombstones_for_slice(&mut self, slice_id: &str) {
+    pub(super) fn restore_tombstones_for_slice(&mut self, slice_id: &str) {
         for entity in self.entities.iter_mut() {
             if let Some(tombstone) = &entity.tombstone
                 && tombstone.owner_slice_id == slice_id

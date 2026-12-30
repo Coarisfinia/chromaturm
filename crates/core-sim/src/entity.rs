@@ -219,14 +219,57 @@ impl EntityRegistry {
 
     /// Permanently converts tombstoned entities to their resolved fallback and strips tombstones.
     pub fn purge_tombstones(&mut self) -> usize {
+        self.purge_tombstones_for_slice(None)
+    }
+
+    /// Permanently strips dormant tombstones for `slice_id` (or all slices when `None`),
+    /// committing each affected entity's `element_id` to its resolved fallback.
+    pub fn purge_tombstones_for_slice(&mut self, slice_id: Option<&str>) -> usize {
         let mut purged = 0;
         for record in self.iter_mut() {
-            if let Some(tombstone) = record.tombstone.take() {
-                record.element_id = tombstone.resolved_fallback;
+            let matches = record
+                .tombstone
+                .as_ref()
+                .is_some_and(|t| slice_id.is_none_or(|target| t.owner_slice_id == target));
+            if matches && let Some(tombstone) = record.tombstone.take() {
+                record.element_id = tombstone.resolved_fallback.clone();
+                record.active_element_id = tombstone.resolved_fallback;
                 purged += 1;
             }
         }
         purged
+    }
+
+    pub(crate) fn slot_generations(&self) -> Vec<u32> {
+        self.slots.iter().map(|slot| slot.generation).collect()
+    }
+
+    pub(crate) fn free_indices(&self) -> Vec<u32> {
+        self.free_indices.clone()
+    }
+
+    pub(crate) fn restore_from_raw(
+        &mut self,
+        slot_generations: &[u32],
+        free_indices: &[u32],
+        records: &BTreeMap<EntityId, EntityRecord>,
+    ) {
+        self.slots = slot_generations
+            .iter()
+            .map(|&generation| Slot {
+                generation: generation.max(1),
+                record: None,
+            })
+            .collect();
+        self.free_indices = free_indices.to_vec();
+        self.live_count = 0;
+        for (&id, record) in records {
+            if let Some(slot) = self.slots.get_mut(id.index as usize) {
+                slot.generation = id.generation.max(1);
+                slot.record = Some(record.clone());
+                self.live_count += 1;
+            }
+        }
     }
 }
 

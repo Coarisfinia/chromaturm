@@ -438,6 +438,9 @@ impl Simulation {
                     emitted_events.push(valid);
                 }
             }
+            CoreCommand::PurgeDormantTombstones { slice_id } => {
+                self.purge_dormant_tombstones(slice_id.as_deref());
+            }
         }
     }
 }
