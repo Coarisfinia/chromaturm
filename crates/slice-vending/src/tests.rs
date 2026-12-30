@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use chromaturm_core::{
     ContractTopic, CoreCommand, CoreEvent, EntityId, Simulation, SimulationConfig, SpawnEntityCmd,
     Transform, TypedStore, VoxelPos,
@@ -20,17 +22,31 @@ use lib_vending_contract::{
 
 use crate::VendingSlice;
 
-/// Minimal test-only event capture + mock stat publisher so `slice-vending` can be tested
-/// headlessly without depending on other `slice-*` crates.
 #[derive(Debug, Default)]
-struct TestObserverSlice {
-    stats: std::collections::BTreeMap<EntityId, StatTableSnapshot>,
+struct CapturedEvents {
     purchases: Vec<VendingPurchaseCompletedEvent>,
     rejections: Vec<VendingActionRejectedEvent>,
     hacks: Vec<VendingHackCompletedEvent>,
     retaliations: Vec<MegacorpRetaliationEvent>,
     disassemblies: Vec<VendingDisassemblyCompletedEvent>,
     pending_loc_events: Vec<EntityLocationChangedEvent>,
+}
+
+/// Minimal test-only event capture + mock stat publisher so `slice-vending` can be tested
+/// headlessly without depending on other `slice-*` crates.
+#[derive(Debug, Default)]
+struct TestObserverSlice {
+    stats: std::collections::BTreeMap<EntityId, StatTableSnapshot>,
+    captured: Arc<Mutex<CapturedEvents>>,
+}
+
+impl TestObserverSlice {
+    fn new(captured: Arc<Mutex<CapturedEvents>>) -> Self {
+        Self {
+            stats: std::collections::BTreeMap::new(),
+            captured,
+        }
+    }
 }
 
 impl chromaturm_core::Slice for TestObserverSlice {
@@ -69,39 +85,40 @@ impl chromaturm_core::Slice for TestObserverSlice {
         for (&entity, snap) in &self.stats {
             let _ = store.set(entity_stat_snapshot_key(entity), snap);
         }
-        for ev in core::mem::take(&mut self.pending_loc_events) {
+        let mut cap = self.captured.lock().unwrap();
+        for ev in core::mem::take(&mut cap.pending_loc_events) {
             out.push_contract_event(&ev);
         }
         for ev in chromaturm_core::decode_contract_events::<VendingPurchaseCompletedEvent>(events)
             .into_iter()
             .flatten()
         {
-            self.purchases.push(ev);
+            cap.purchases.push(ev);
         }
         for ev in chromaturm_core::decode_contract_events::<VendingActionRejectedEvent>(events)
             .into_iter()
             .flatten()
         {
-            self.rejections.push(ev);
+            cap.rejections.push(ev);
         }
         for ev in chromaturm_core::decode_contract_events::<VendingHackCompletedEvent>(events)
             .into_iter()
             .flatten()
         {
-            self.hacks.push(ev);
+            cap.hacks.push(ev);
         }
         for ev in chromaturm_core::decode_contract_events::<MegacorpRetaliationEvent>(events)
             .into_iter()
             .flatten()
         {
-            self.retaliations.push(ev);
+            cap.retaliations.push(ev);
         }
         for ev in
             chromaturm_core::decode_contract_events::<VendingDisassemblyCompletedEvent>(events)
                 .into_iter()
                 .flatten()
         {
-            self.disassemblies.push(ev);
+            cap.disassemblies.push(ev);
         }
         out
     }
@@ -156,7 +173,10 @@ fn spawn_entity(sim: &mut Simulation, element_id: &str) -> EntityId {
 
 #[test]
 fn ancient_machine_defaults_buy_off_tracks_dead_ledger_and_survives_haul() {
+    let captured = Arc::new(Mutex::new(CapturedEvents::default()));
     let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(TestObserverSlice::new(Arc::clone(&captured))))
+        .unwrap();
     sim.mount_slice(Box::new(VendingSlice::new())).unwrap();
 
     let pawn = spawn_entity(&mut sim, "core:actor_pawn");
@@ -178,27 +198,57 @@ fn ancient_machine_defaults_buy_off_tracks_dead_ledger_and_survives_haul() {
     });
     sim.sim_tick();
 
+    // Haul via EntityLocationChangedEvent (CarriedBy -> Placed) preserving EntityId & stock.
+    captured
+        .lock()
+        .unwrap()
+        .pending_loc_events
+        .push(EntityLocationChangedEvent {
+            entity: machine,
+            previous: Some(EntityLocation::Placed(VoxelPos::new(5, 1, 2))),
+            current: EntityLocation::CarriedBy(pawn),
+        });
+    sim.sim_tick();
+    captured
+        .lock()
+        .unwrap()
+        .pending_loc_events
+        .push(EntityLocationChangedEvent {
+            entity: machine,
+            previous: Some(EntityLocation::CarriedBy(pawn)),
+            current: EntityLocation::Placed(VoxelPos::new(1, 1, 1)),
+        });
+    sim.sim_tick();
+
     let snap = sim
         .store()
         .get(entity_vending_machine_key(machine))
         .unwrap()
         .expect("machine snapshot");
+    assert_eq!(snap.machine_id, machine);
+    assert_eq!(
+        snap.location,
+        EntityLocation::Placed(VoxelPos::new(1, 1, 1))
+    );
+    assert_eq!(snap.stock.len(), 2);
     assert!(!snap.allow_buying, "ancient machine must default buy OFF");
     assert!(snap.restocking_disabled);
 
-    // Buying while allow_buying == false must fail and preserve stock & credits.
+    // Buying while allow_buying == false must be rejected with BuyingNotAllowed.
     sim.dispatch_contract_command(&BuyVendingItemCmd {
         buyer: pawn,
         machine_id: machine,
         item_entity: item1,
     });
     sim.sim_tick();
-    let after_blocked = sim
-        .store()
-        .get(entity_vending_machine_key(machine))
-        .unwrap()
-        .unwrap();
-    assert_eq!(after_blocked.stock.len(), 2);
+    assert!(
+        captured
+            .lock()
+            .unwrap()
+            .rejections
+            .iter()
+            .any(|r| r.reason == VendingActionRejectReason::BuyingNotAllowed)
+    );
 
     // Explicitly toggle Allow Buying ON -> purchase succeeds and records dead-corp credit sink.
     sim.dispatch_contract_command(&SetVendingBuyAllowedCmd {
@@ -225,8 +275,7 @@ fn ancient_machine_defaults_buy_off_tracks_dead_ledger_and_survives_haul() {
 }
 
 #[test]
-fn hack_outcomes_cover_crit_fail_timed_lockout_partial_and_full_and_living_retaliation() {
-    // Run across deterministic seeds to verify all 4 outcomes and Living Megacorp side effects.
+fn hack_outcomes_lockout_guards_expiry_and_free_claim_when_buy_disabled() {
     let mut saw_crit = false;
     let mut saw_fail = false;
     let mut saw_partial = false;
@@ -234,7 +283,10 @@ fn hack_outcomes_cover_crit_fail_timed_lockout_partial_and_full_and_living_retal
     let mut saw_retaliation = false;
 
     for seed in 1u64..=64 {
+        let captured = Arc::new(Mutex::new(CapturedEvents::default()));
         let mut sim = Simulation::new(SimulationConfig::default());
+        sim.mount_slice(Box::new(TestObserverSlice::new(Arc::clone(&captured))))
+            .unwrap();
         sim.mount_slice(Box::new(VendingSlice::with_seed(seed * 7919)))
             .unwrap();
         let pawn = spawn_entity(&mut sim, "core:actor_pawn");
@@ -250,7 +302,7 @@ fn hack_outcomes_cover_crit_fail_timed_lockout_partial_and_full_and_living_retal
             machine_id: machine,
             kind: VendingMachineKind::LivingMegacorp,
             corp_name: "Kuroda-Sato Corp".into(),
-            allow_buying: None,
+            allow_buying: Some(false),
             location: EntityLocation::Placed(VoxelPos::new(3, 1, 2)),
             stock,
         });
@@ -272,16 +324,97 @@ fn hack_outcomes_cover_crit_fail_timed_lockout_partial_and_full_and_living_retal
             "any hack attempt on LivingMegacorp must permanently disable restocking"
         );
         if snap.retaliation_triggered {
+            assert!(!captured.lock().unwrap().retaliations.is_empty());
             saw_retaliation = true;
         }
-        let free_count = snap.stock.iter().filter(|i| i.price_credits == 0).count();
-        match (snap.lock_state, free_count) {
-            (LockState::Permanent, 0) => saw_crit = true,
+        let free_items: Vec<EntityId> = snap
+            .stock
+            .iter()
+            .filter(|i| i.price_credits == 0)
+            .map(|i| i.item_entity)
+            .collect();
+        match (snap.lock_state, free_items.len()) {
+            (LockState::Permanent, 0) => {
+                if !saw_crit {
+                    // Verify buying & hacking a permanently locked machine are both rejected.
+                    sim.dispatch_contract_command(&BuyVendingItemCmd {
+                        buyer: pawn,
+                        machine_id: machine,
+                        item_entity: EntityId::from_u64(0xB001),
+                    });
+                    sim.dispatch_contract_command(&DesignateVendingHackCmd {
+                        hacker: pawn,
+                        machine_id: machine,
+                    });
+                    sim.sim_tick();
+                    let rejs = &captured.lock().unwrap().rejections;
+                    assert!(
+                        rejs.iter()
+                            .any(|r| r.reason == VendingActionRejectReason::MachineLocked)
+                    );
+                    assert!(rejs.iter().any(|r| {
+                        r.reason == VendingActionRejectReason::AlreadyPermanentlyLocked
+                    }));
+                }
+                saw_crit = true;
+            }
             (LockState::Timed { unlock_tick }, 0) => {
                 assert!(unlock_tick >= TICKS_PER_LOCKOUT_DAY);
+                if !saw_fail {
+                    // Active timed lockout rejects both buying and hacking.
+                    sim.dispatch_contract_command(&BuyVendingItemCmd {
+                        buyer: pawn,
+                        machine_id: machine,
+                        item_entity: EntityId::from_u64(0xB001),
+                    });
+                    sim.dispatch_contract_command(&DesignateVendingHackCmd {
+                        hacker: pawn,
+                        machine_id: machine,
+                    });
+                    sim.sim_tick();
+                    {
+                        let rejs = &captured.lock().unwrap().rejections;
+                        assert!(
+                            rejs.iter()
+                                .any(|r| r.reason == VendingActionRejectReason::MachineLocked)
+                        );
+                        assert!(
+                            rejs.iter()
+                                .any(|r| r.reason == VendingActionRejectReason::TimedLockedOut)
+                        );
+                    }
+                    // Advance past unlock_tick -> normalizes back to LockState::Unlocked!
+                    while sim.tick() <= unlock_tick {
+                        sim.sim_tick();
+                    }
+                    let unlocked = sim
+                        .store()
+                        .get(entity_vending_machine_key(machine))
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(unlocked.lock_state, LockState::Unlocked);
+                }
                 saw_fail = true;
             }
-            (LockState::Unlocked, n) if n > 0 && n < 4 => saw_partial = true,
+            (LockState::Unlocked, n) if n > 0 && n < 4 => {
+                if !saw_partial {
+                    // Claiming a 0-credit hacked item succeeds even when allow_buying == false!
+                    let free_id = free_items[0];
+                    sim.dispatch_contract_command(&BuyVendingItemCmd {
+                        buyer: pawn,
+                        machine_id: machine,
+                        item_entity: free_id,
+                    });
+                    sim.sim_tick();
+                    let purchases = &captured.lock().unwrap().purchases;
+                    assert!(
+                        purchases
+                            .iter()
+                            .any(|p| p.item_entity == free_id && p.credits_spent == 0)
+                    );
+                }
+                saw_partial = true;
+            }
             (LockState::Unlocked, 4) => saw_full = true,
             other => panic!("unexpected hack state: {other:?}"),
         }
@@ -299,9 +432,12 @@ fn hack_outcomes_cover_crit_fail_timed_lockout_partial_and_full_and_living_retal
 
 #[test]
 fn disassembly_enforces_stat_gated_curves_and_co_occurring_outcomes() {
-    // 1. Healthy vanilla pawn: blow_up strictly impossible (0%), free_items strictly 0%.
+    // 1. Healthy vanilla pawn: live events must ALWAYS have blow_up == false & 0 free items.
     for seed in 1u64..=12 {
+        let captured = Arc::new(Mutex::new(CapturedEvents::default()));
         let mut sim = Simulation::new(SimulationConfig::default());
+        sim.mount_slice(Box::new(TestObserverSlice::new(Arc::clone(&captured))))
+            .unwrap();
         sim.mount_slice(Box::new(VendingSlice::with_seed(seed * 101)))
             .unwrap();
         let pawn = spawn_entity(&mut sim, "core:actor_pawn");
@@ -324,19 +460,28 @@ fn disassembly_enforces_stat_gated_curves_and_co_occurring_outcomes() {
             machine_id: machine,
         });
         sim.sim_tick();
-        let summary = sim.store().get(VENDING_SUMMARY_KEY).unwrap().unwrap();
-        assert_eq!(summary.total_disassembled, 1);
+
+        let cap = captured.lock().unwrap();
+        assert_eq!(cap.disassemblies.len(), 1);
+        let ev = &cap.disassemblies[0];
+        assert!(!ev.blow_up, "healthy vanilla pawn must never blow up");
+        assert!(ev.free_items.is_empty(), "vanilla pawn gets 0 free items");
+        assert_eq!(ev.burned_item_count, 2);
+        assert!(ev.scrap_kg > 20.0);
+        assert_eq!(ev.preview.blow_up_pct, 0);
+        assert_eq!(ev.preview.free_items_pct, 0);
     }
 
-    // 2. Severely under-statted pawn (missing LeftHand, low Tempo) + high-skill chromed pawn
-    //    checked via observer events directly.
-    let mut saw_blow_up = false;
-    for seed in 1u64..=64 {
+    // 2. Severely under-statted pawn (missing LeftHand, Tempo=3): live blow_up == true observed
+    //    co-occurring with burned items and hardware scrap yield.
+    let mut saw_live_blow_up = false;
+    for seed in 1u64..=128 {
+        let captured = Arc::new(Mutex::new(CapturedEvents::default()));
         let mut sim = Simulation::new(SimulationConfig::default());
         let pawn = spawn_entity(&mut sim, "core:actor_pawn");
         let machine = spawn_entity(&mut sim, crate::ELEMENT_ANCIENT_VENDING_MACHINE);
 
-        let mut obs = TestObserverSlice::default();
+        let mut obs = TestObserverSlice::new(Arc::clone(&captured));
         obs.stats
             .insert(pawn, make_pawn_stats(15.0, 3.0, 0.0, 0.0, 0.0, 0.0));
         sim.mount_slice(Box::new(obs)).unwrap();
@@ -356,71 +501,97 @@ fn disassembly_enforces_stat_gated_curves_and_co_occurring_outcomes() {
             )],
         });
         sim.sim_tick();
+        sim.sim_tick();
         sim.dispatch_contract_command(&DesignateVendingDisassembleCmd {
             worker: pawn,
             machine_id: machine,
         });
         sim.sim_tick();
 
-        let snap = sim
-            .store()
-            .get(entity_vending_machine_key(machine))
-            .unwrap()
-            .unwrap();
-        assert!(snap.disassembled);
-        let summary = sim.store().get(VENDING_SUMMARY_KEY).unwrap().unwrap();
-        if summary.total_disassembled == 1 {
-            // Check via direct formula that blow_up_pct > 0 for this impaired pawn.
-            let prev = lib_vending_contract::compute_vending_disassembly_chances_from_stats(
-                Some(&make_pawn_stats(15.0, 3.0, 0.0, 0.0, 0.0, 0.0)),
-                VendingMachineKind::Ancient,
-                64.0,
-            );
-            assert!(prev.blow_up_pct > 0);
-            saw_blow_up = true;
+        let cap = captured.lock().unwrap();
+        let ev = &cap.disassemblies[0];
+        assert!(ev.preview.blow_up_pct > 0);
+        if ev.blow_up {
+            assert_eq!(ev.burned_item_count, 1);
+            assert!(ev.scrap_kg > 0.0);
+            saw_live_blow_up = true;
             break;
         }
     }
-    assert!(saw_blow_up);
+    assert!(
+        saw_live_blow_up,
+        "severely impaired pawn must trigger live blow_up == true on disassembly"
+    );
 
-    // 3. Skilled + Wrist-Torch pawn unlocks free items while keeping blow_up == 0%.
-    let mut sim = Simulation::new(SimulationConfig::default());
-    let pawn = spawn_entity(&mut sim, "core:actor_pawn");
-    let machine = spawn_entity(&mut sim, crate::ELEMENT_ANCIENT_VENDING_MACHINE);
-    let mut obs = TestObserverSlice::default();
-    obs.stats
-        .insert(pawn, make_pawn_stats(15.0, 18.0, 45.0, 30.0, 0.0, 20.0));
-    sim.mount_slice(Box::new(obs)).unwrap();
-    sim.mount_slice(Box::new(VendingSlice::with_seed(999)))
-        .unwrap();
+    // 3. Skilled + Wrist-Torch pawn unlocks live co-occurring free_items + burned_item_count + scrap
+    //    while keeping blow_up == false (0%).
+    let mut saw_co_occurring_free_and_burned = false;
+    for seed in 1u64..=32 {
+        let captured = Arc::new(Mutex::new(CapturedEvents::default()));
+        let mut sim = Simulation::new(SimulationConfig::default());
+        let pawn = spawn_entity(&mut sim, "core:actor_pawn");
+        let machine = spawn_entity(&mut sim, crate::ELEMENT_ANCIENT_VENDING_MACHINE);
+        let mut obs = TestObserverSlice::new(Arc::clone(&captured));
+        obs.stats
+            .insert(pawn, make_pawn_stats(15.0, 18.0, 45.0, 30.0, 0.0, 20.0));
+        sim.mount_slice(Box::new(obs)).unwrap();
+        sim.mount_slice(Box::new(VendingSlice::with_seed(seed * 997)))
+            .unwrap();
 
-    sim.dispatch_contract_command(&RegisterVendingMachineCmd {
-        machine_id: machine,
-        kind: VendingMachineKind::Ancient,
-        corp_name: "Ruins Vend".into(),
-        allow_buying: None,
-        location: EntityLocation::Placed(VoxelPos::new(2, 1, 2)),
-        stock: vec![
-            VendingStockItem::new(EntityId::from_u64(0xE001), "Item 1", 10),
-            VendingStockItem::new(EntityId::from_u64(0xE002), "Item 2", 10),
-            VendingStockItem::new(EntityId::from_u64(0xE003), "Item 3", 10),
-            VendingStockItem::new(EntityId::from_u64(0xE004), "Item 4", 10),
-        ],
-    });
-    sim.sim_tick();
-    sim.sim_tick();
-    let summary_before = sim.store().get(VENDING_SUMMARY_KEY).unwrap().unwrap();
-    let disasm_prev = summary_before
-        .focused_disassembly_preview
-        .expect("disassembly preview");
-    assert_eq!(disasm_prev.blow_up_pct, 0);
-    assert!(disasm_prev.free_items_pct > 0);
-    assert!(disasm_prev.burn_items_pct < 100);
+        sim.dispatch_contract_command(&RegisterVendingMachineCmd {
+            machine_id: machine,
+            kind: VendingMachineKind::Ancient,
+            corp_name: "Ruins Vend".into(),
+            allow_buying: None,
+            location: EntityLocation::Placed(VoxelPos::new(2, 1, 2)),
+            stock: vec![
+                VendingStockItem::new(EntityId::from_u64(0xE001), "Item 1", 10),
+                VendingStockItem::new(EntityId::from_u64(0xE002), "Item 2", 10),
+                VendingStockItem::new(EntityId::from_u64(0xE003), "Item 3", 10),
+                VendingStockItem::new(EntityId::from_u64(0xE004), "Item 4", 10),
+                VendingStockItem::new(EntityId::from_u64(0xE005), "Item 5", 10),
+                VendingStockItem::new(EntityId::from_u64(0xE006), "Item 6", 10),
+            ],
+        });
+        sim.sim_tick();
+        sim.sim_tick();
+        let summary_before = sim.store().get(VENDING_SUMMARY_KEY).unwrap().unwrap();
+        let hud_prev = summary_before
+            .focused_disassembly_preview
+            .expect("disassembly preview");
+        assert_eq!(hud_prev.blow_up_pct, 0);
+        assert!(hud_prev.free_items_pct > 0);
+        assert!(hud_prev.burn_items_pct < 100);
+
+        sim.dispatch_contract_command(&DesignateVendingDisassembleCmd {
+            worker: pawn,
+            machine_id: machine,
+        });
+        sim.sim_tick();
+
+        let cap = captured.lock().unwrap();
+        let ev = &cap.disassemblies[0];
+        assert!(!ev.blow_up);
+        assert_eq!(ev.preview, hud_prev);
+        assert_eq!(ev.free_items.len() as u32 + ev.burned_item_count, 6);
+        assert!(ev.scrap_kg > 35.0);
+        if !ev.free_items.is_empty() && ev.burned_item_count > 0 {
+            saw_co_occurring_free_and_burned = true;
+            break;
+        }
+    }
+    assert!(
+        saw_co_occurring_free_and_burned,
+        "skilled/chromed pawn must exhibit co-occurring free_items + burned_item_count + scrap"
+    );
 }
 
 #[test]
 fn despawned_machine_guard_and_lossless_save_load_roundtrip() {
+    let captured = Arc::new(Mutex::new(CapturedEvents::default()));
     let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(TestObserverSlice::new(Arc::clone(&captured))))
+        .unwrap();
     sim.mount_slice(Box::new(VendingSlice::new())).unwrap();
 
     let pawn = spawn_entity(&mut sim, "core:actor_pawn");
@@ -454,7 +625,7 @@ fn despawned_machine_guard_and_lossless_save_load_roundtrip() {
     });
     sim.sim_tick();
 
-    // Despawn m_dead -> subsequent hack/buy must be rejected cleanly.
+    // Despawn m_dead -> subsequent buy must be rejected with MachineDespawned.
     sim.enqueue_command(CoreCommand::DespawnEntity(m_dead));
     sim.sim_tick();
     sim.dispatch_contract_command(&BuyVendingItemCmd {
@@ -463,6 +634,14 @@ fn despawned_machine_guard_and_lossless_save_load_roundtrip() {
         item_entity: EntityId::from_u64(0xF002),
     });
     sim.sim_tick();
+    assert!(
+        captured
+            .lock()
+            .unwrap()
+            .rejections
+            .iter()
+            .any(|r| r.reason == VendingActionRejectReason::MachineDespawned)
+    );
 
     // Buy from m_live to record dead_ledger_credits_lost = 35.
     sim.dispatch_contract_command(&BuyVendingItemCmd {
@@ -491,10 +670,4 @@ fn despawned_machine_guard_and_lossless_save_load_roundtrip() {
         .unwrap();
     assert!(live_snap.allow_buying);
     assert!(live_snap.stock.is_empty());
-
-    // Reject reason enum coverage sanity check.
-    assert_ne!(
-        VendingActionRejectReason::MachineDespawned,
-        VendingActionRejectReason::MachineLocked
-    );
 }

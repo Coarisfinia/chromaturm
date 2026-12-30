@@ -161,10 +161,13 @@ pub fn write_f32(out: &mut Vec<u8>, value: f32) {
 }
 
 pub fn write_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = u32::try_from(bytes.len().min(MAX_STR_LEN)).unwrap_or(0);
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&bytes[..len as usize]);
+    let mut len = s.len().min(MAX_STR_LEN);
+    while len > 0 && !s.is_char_boundary(len) {
+        len -= 1;
+    }
+    let len_u32 = u32::try_from(len).unwrap_or(0);
+    out.extend_from_slice(&len_u32.to_le_bytes());
+    out.extend_from_slice(&s.as_bytes()[..len]);
 }
 
 pub fn write_location(out: &mut Vec<u8>, loc: EntityLocation) {

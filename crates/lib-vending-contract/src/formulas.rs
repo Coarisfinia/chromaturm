@@ -7,8 +7,8 @@
 
 use chromaturm_slice_sdk::CodecError;
 use lib_disassembly_contract::{
-    AssemblySkillInput, derive_assembly_skill, derive_assembly_skill_from_stats,
-    hand_dexterity_from_stats,
+    AssemblySkillBreakdown, AssemblySkillInput, derive_assembly_skill,
+    derive_assembly_skill_from_stats,
 };
 use lib_stat_contract::StatTableSnapshot;
 use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
@@ -273,14 +273,45 @@ pub fn compute_vending_disassembly_chances(
     input: VendingDisassemblyInput,
 ) -> VendingDisassemblyPreview {
     let breakdown = derive_assembly_skill(input.skill_input);
+    compute_vending_disassembly_from_breakdown(
+        input.skill_input.tempo,
+        breakdown,
+        input.kind,
+        input.chassis_weight_kg,
+    )
+}
 
+/// Computes [`VendingDisassemblyPreview`] directly from a pawn's live [`StatTableSnapshot`].
+pub fn compute_vending_disassembly_chances_from_stats(
+    stats: Option<&StatTableSnapshot>,
+    kind: VendingMachineKind,
+    chassis_weight_kg: f32,
+) -> VendingDisassemblyPreview {
+    let (tempo, breakdown) = match stats {
+        Some(s) => (
+            s.effective(TEMPO).unwrap_or(DEFAULT_TEMPO),
+            derive_assembly_skill_from_stats(s),
+        ),
+        None => (
+            DEFAULT_TEMPO,
+            derive_assembly_skill(AssemblySkillInput::default()),
+        ),
+    };
+    compute_vending_disassembly_from_breakdown(tempo, breakdown, kind, chassis_weight_kg)
+}
+
+fn compute_vending_disassembly_from_breakdown(
+    tempo: f32,
+    breakdown: AssemblySkillBreakdown,
+    kind: VendingMachineKind,
+    chassis_weight_kg: f32,
+) -> VendingDisassemblyPreview {
     // 1. Blow-up chance: strictly 0% for healthy vanilla pawns; rare (1..=25%) only when
     //    severely under-statted or missing hands/fingers.
     let skill_deficit = (6.0 - breakdown.effective_skill).max(0.0);
-    let tempo_deficit = (8.0 - input.skill_input.tempo.max(0.0)).max(0.0);
-    let hand_deficit = f32::from(2u8.saturating_sub(input.skill_input.dexterity.intact_hands))
-        * 4.0
-        + f32::from(6u8.saturating_sub(input.skill_input.dexterity.intact_fingers)) * 0.8;
+    let tempo_deficit = (8.0 - tempo.max(0.0)).max(0.0);
+    let hand_deficit = f32::from(2u8.saturating_sub(breakdown.dexterity.intact_hands)) * 4.0
+        + f32::from(6u8.saturating_sub(breakdown.dexterity.intact_fingers)) * 0.8;
     let total_deficit = skill_deficit * 1.5 + tempo_deficit * 0.8 + hand_deficit;
     let blow_up_pct = if total_deficit <= 0.0 {
         0
@@ -302,11 +333,11 @@ pub fn compute_vending_disassembly_chances(
     let burn_items_pct = 100u8.saturating_sub(free_items_pct);
 
     // 3. Hardware chassis scrap yield (rounded to 0.1 kg for clean HUD display).
-    let raw_scrap = input.chassis_weight_kg.max(0.0) * breakdown.recovery_rate;
+    let raw_scrap = chassis_weight_kg.max(0.0) * breakdown.recovery_rate;
     let scrap_kg = (raw_scrap * 10.0).round() / 10.0;
 
     // 4. Megacorp retaliation risk (0% for Ancient, 25..=75% for Living Megacorp).
-    let retaliation_pct = match input.kind {
+    let retaliation_pct = match kind {
         VendingMachineKind::Ancient => 0,
         VendingMachineKind::LivingMegacorp => (70.0 - breakdown.effective_skill * 0.8)
             .round()
@@ -320,31 +351,4 @@ pub fn compute_vending_disassembly_chances(
         scrap_kg,
         retaliation_pct,
     }
-}
-
-/// Computes [`VendingDisassemblyPreview`] directly from a pawn's live [`StatTableSnapshot`].
-pub fn compute_vending_disassembly_chances_from_stats(
-    stats: Option<&StatTableSnapshot>,
-    kind: VendingMachineKind,
-    chassis_weight_kg: f32,
-) -> VendingDisassemblyPreview {
-    let skill_input = match stats {
-        Some(s) => {
-            let breakdown = derive_assembly_skill_from_stats(s);
-            let tempo = s.effective(TEMPO).unwrap_or(DEFAULT_TEMPO);
-            let assembly_xp = breakdown.xp_component / 0.25;
-            AssemblySkillInput {
-                tempo,
-                assembly_xp,
-                tool_implant_bonus: breakdown.tool_component,
-                dexterity: hand_dexterity_from_stats(s),
-            }
-        }
-        None => AssemblySkillInput::default(),
-    };
-    compute_vending_disassembly_chances(VendingDisassemblyInput {
-        skill_input,
-        kind,
-        chassis_weight_kg,
-    })
 }
