@@ -9,6 +9,7 @@ use app_cli::commands::{ImportAssetOptions, format_slices_table, import_asset, l
 use app_cli::determinism::check_determinism;
 use app_cli::glb::{format_inspection_report, inspect_glb_file};
 use app_cli::guardrails::{check_assets, format_check_all, format_guardrail_report, run_check_all};
+use app_cli::supply_chain::check_supply_chain;
 use app_cli::ui_hygiene::check_ui_hygiene;
 
 fn print_usage() {
@@ -50,8 +51,11 @@ Subcommands:
   check-ui-hygiene [--workspace-root <dir>] [--json]
       Scan slice UI and egui_hud for raw Color32 literals, Unicode emojis, and bloated labels.
 
+  check-supply-chain [--workspace-root <dir>] [--json]
+      Verify SHA-pinned Actions, read-only permissions, 7-day cooldowns, deny/vet/renovate, and manifests.
+
   check-all [--workspace-root <dir>] [--json]
-      Run check-assets, check-determinism, and check-ui-hygiene (exits non-zero on failure)."
+      Run check-assets, check-determinism, check-ui-hygiene, and check-supply-chain (exits non-zero on failure)."
     );
 }
 
@@ -74,6 +78,7 @@ fn main() -> ExitCode {
         "check-assets" => cmd_guardrail(&args[1..], "check-assets"),
         "check-determinism" => cmd_guardrail(&args[1..], "check-determinism"),
         "check-ui-hygiene" => cmd_guardrail(&args[1..], "check-ui-hygiene"),
+        "check-supply-chain" => cmd_guardrail(&args[1..], "check-supply-chain"),
         "check-all" => cmd_guardrail(&args[1..], "check-all"),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
@@ -420,6 +425,7 @@ fn cmd_guardrail(args: &[String], cmd: &str) -> ExitCode {
         "check-assets" => check_assets(&workspace_root),
         "check-determinism" => check_determinism(&workspace_root),
         "check-ui-hygiene" => check_ui_hygiene(&workspace_root),
+        "check-supply-chain" => check_supply_chain(&workspace_root),
         _ => unreachable!(),
     };
     match res {

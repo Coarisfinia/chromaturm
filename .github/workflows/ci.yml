@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -13,29 +16,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
           targets: wasm32-wasip3
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Lint
         run: |
+          set -euo pipefail
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo run -p app-cli -- check-all
-          cargo test -p chromaturm-core --test dependency_boundaries
-          cargo test -p chromaturm-core --test workspace_hygiene
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo run --locked -p app-cli -- check-all
+          cargo test --locked -p chromaturm-core --test dependency_boundaries
+          cargo test --locked -p chromaturm-core --test workspace_hygiene
+
+          # Pinned cargo-deny (SHA-256 verified) — checks advisories, licenses, bans, sources
+          # (cargo-vet community audit config lives in supply-chain/ for manual/periodic audits)
+          CARGO_DENY_VER="0.22.3"
+          CARGO_DENY_SHA="f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
+          curl -fsSL -o /tmp/cargo-deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VER}/cargo-deny-${CARGO_DENY_VER}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${CARGO_DENY_SHA}  /tmp/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/cargo-deny.tar.gz -C /tmp --strip-components=1 "cargo-deny-${CARGO_DENY_VER}-x86_64-unknown-linux-musl/cargo-deny"
+          /tmp/cargo-deny check
+
+          # Pinned Vale (SHA-256 verified)
           VALE_VER="3.9.5"
-          curl -fsSL "https://github.com/errata-ai/vale/releases/download/v${VALE_VER}/vale_${VALE_VER}_Linux_64-bit.tar.gz" | tar -xz -C /tmp vale
+          VALE_SHA="774c034771f990e25fdbb4f940213423f2563b8df99ec31a296643e0872324cb"
+          curl -fsSL -o /tmp/vale.tar.gz "https://github.com/vale-cli/vale/releases/download/v${VALE_VER}/vale_${VALE_VER}_Linux_64-bit.tar.gz"
+          echo "${VALE_SHA}  /tmp/vale.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/vale.tar.gz -C /tmp vale
           /tmp/vale README.md docs/architecture.md
-          curl -fsSL "https://github.com/Automattic/harper/releases/latest/download/harper-cli-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /tmp
+
+          # Pinned Harper (SHA-256 verified)
+          HARPER_VER="v3.5.0"
+          HARPER_SHA="bef71a6c298dae4deffebfd4bc3ff6ddedbd024a18c56584ce58d3aaa0581828"
+          curl -fsSL -o /tmp/harper.tar.gz "https://github.com/Automattic/harper/releases/download/${HARPER_VER}/harper-cli-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${HARPER_SHA}  /tmp/harper.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/harper.tar.gz -C /tmp
           /tmp/harper-cli lint --user-dict-path .harper-dictionary.txt --format compact README.md docs/architecture.md || echo "::notice::Harper advisory grammar/style hints reported above"
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace

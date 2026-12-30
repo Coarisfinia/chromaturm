@@ -6,4 +6,5 @@ pub mod commands;
 pub mod determinism;
 pub mod glb;
 pub mod guardrails;
+pub mod supply_chain;
 pub mod ui_hygiene;

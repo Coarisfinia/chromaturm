@@ -15,6 +15,7 @@ use app_cli::commands::{
 use app_cli::determinism::{check_determinism, scan_determinism_source};
 use app_cli::glb::{GlbError, inspect_glb_bytes};
 use app_cli::guardrails::{check_assets, run_check_all};
+use app_cli::supply_chain::{check_supply_chain, parse_duration_seconds, scan_workflow_yaml};
 use app_cli::ui_hygiene::{check_ui_hygiene, scan_ui_source};
 
 /// Builds a valid binary GLB 2.0 container from a JSON object and optional BIN bytes.
@@ -745,6 +746,9 @@ fn workspace_check_all_passes_cleanly() {
     let ui = check_ui_hygiene(ws_root).expect("check_ui_hygiene");
     assert!(ui.passed, "check_ui_hygiene failed: {:#?}", ui.violations);
 
+    let sc = check_supply_chain(ws_root).expect("check_supply_chain");
+    assert!(sc.passed, "check_supply_chain failed: {:#?}", sc.violations);
+
     let all = run_check_all(ws_root).expect("run_check_all");
     assert!(all.passed, "run_check_all failed: {all:#?}");
 }
@@ -781,6 +785,106 @@ fn check_assets_catches_ai_provenance_mismatch_unlisted_glb_and_sha_tampering() 
     let rules: Vec<&str> = report.violations.iter().map(|v| v.rule.as_str()).collect();
     assert!(rules.contains(&"provenance_mismatch"), "got {rules:?}");
     assert!(rules.contains(&"unlisted_glb"), "got {rules:?}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_supply_chain_catches_unpinned_actions_missing_cooldown_and_wildcard_deps() {
+    assert_eq!(parse_duration_seconds("7 days"), Some(604_800));
+    assert_eq!(parse_duration_seconds("168 hours"), Some(604_800));
+    assert_eq!(parse_duration_seconds("1 week"), Some(604_800));
+    assert_eq!(parse_duration_seconds("3 days"), Some(259_200));
+    assert_eq!(parse_duration_seconds("bogus"), None);
+
+    // Direct workflow scanner check: unpinned action + write-all permissions.
+    let bad_wf = r#"
+name: Bad CI
+on: [push]
+permissions: write-all
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+"#;
+    let mut wf_violations = Vec::new();
+    scan_workflow_yaml(".github/workflows/ci.yml", bad_wf, &mut wf_violations);
+    let wf_rules: Vec<&str> = wf_violations.iter().map(|v| v.rule.as_str()).collect();
+    assert!(
+        wf_rules.contains(&"unpinned_github_action"),
+        "expected unpinned_github_action, got {wf_rules:?}"
+    );
+    assert!(
+        wf_rules.contains(&"unsafe_workflow_permissions"),
+        "expected unsafe_workflow_permissions, got {wf_rules:?}"
+    );
+    assert!(
+        wf_rules.contains(&"missing_readonly_permissions"),
+        "expected missing_readonly_permissions, got {wf_rules:?}"
+    );
+
+    // Full synthetic workspace with missing cooldown, wildcard dep, git dep, external path dep.
+    let dir = temp_test_dir("supply_chain_neg");
+    fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
+    fs::create_dir_all(dir.join("crates/slice-bad")).unwrap();
+    fs::create_dir_all(dir.join("supply-chain")).unwrap();
+
+    fs::write(dir.join(".github/workflows/ci.yml"), bad_wf).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[registry]\nglobal-min-publish-age = \"2 days\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("deny.toml"), "[advisories]\n").unwrap();
+    fs::write(dir.join(".github/renovate.json"), "{}").unwrap();
+    fs::write(dir.join("supply-chain/config.toml"), "[cargo-vet]\n").unwrap();
+    fs::write(dir.join("supply-chain/audits.toml"), "[audits]\n").unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["crates/slice-bad"]
+
+[workspace.dependencies]
+evil-wild = "*"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("crates/slice-bad/Cargo.toml"),
+        r#"
+[package]
+name = "slice-bad"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+table-wild = { version = "*" }
+git-dep = { git = "https://example.com/repo.git" }
+escape-dep = { path = "../../../outside-workspace" }
+"#,
+    )
+    .unwrap();
+
+    let report = check_supply_chain(&dir).expect("check_supply_chain runs");
+    assert!(!report.passed);
+    let rules: Vec<&str> = report.violations.iter().map(|v| v.rule.as_str()).collect();
+    assert!(rules.contains(&"unpinned_github_action"), "got {rules:?}");
+    assert!(
+        rules.contains(&"insufficient_cargo_cooldown"),
+        "got {rules:?}"
+    );
+    assert!(rules.contains(&"incomplete_deny_toml"), "got {rules:?}");
+    assert!(
+        rules.contains(&"missing_renovate_cooldown"),
+        "got {rules:?}"
+    );
+    assert!(rules.contains(&"wildcard_dependency"), "got {rules:?}");
+    assert!(rules.contains(&"git_dependency_forbidden"), "got {rules:?}");
+    assert!(rules.contains(&"external_path_dependency"), "got {rules:?}");
 
     let _ = fs::remove_dir_all(&dir);
 }
