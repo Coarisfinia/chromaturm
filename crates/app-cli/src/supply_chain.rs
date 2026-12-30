@@ -1,13 +1,18 @@
 //! Offline supply-chain hardening checks (`chromaturm-cli check-supply-chain`).
 //!
 //! Verifies SHA-pinned GitHub Actions, read-only top-level workflow permissions,
-//! 7-day Cargo & Renovate release-age cooldowns, `deny.toml`, `supply-chain/`
-//! `cargo-vet` configs, and workspace `Cargo.toml` dependency hygiene.
+//! zero soft-gate CI bypasses, 7-day Cargo & Renovate release-age cooldowns,
+//! `deny.toml`, `supply-chain/` `cargo-vet` configs, and workspace `Cargo.toml`
+//! dependency hygiene.
+
+mod workflow;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::determinism::{GuardrailReport, Violation, normalize_rel_path};
+
+pub use workflow::scan_workflow_yaml;
 
 /// Minimum required release-date cooldown in seconds (7 days).
 pub const MIN_COOLDOWN_SECS: u64 = 7 * 24 * 60 * 60;
@@ -44,7 +49,7 @@ pub fn check_supply_chain(workspace_root: &Path) -> Result<GuardrailReport, Stri
     let mut v = Vec::new();
     let mut scanned = 0usize;
 
-    check_workflows(workspace_root, &mut scanned, &mut v)?;
+    workflow::check_workflows(workspace_root, &mut scanned, &mut v)?;
     check_cargo_cooldown(workspace_root, &mut scanned, &mut v);
     check_deny_toml(workspace_root, &mut scanned, &mut v);
     check_renovate_config(workspace_root, &mut scanned, &mut v);
@@ -66,137 +71,6 @@ pub fn check_supply_chain(workspace_root: &Path) -> Result<GuardrailReport, Stri
         files_scanned: scanned,
         violations: v,
     })
-}
-
-fn check_workflows(root: &Path, scanned: &mut usize, v: &mut Vec<Violation>) -> Result<(), String> {
-    let wf_dir = root.join(".github").join("workflows");
-    if !wf_dir.is_dir() {
-        push_err(
-            v,
-            ".github/workflows",
-            0,
-            "missing_workflows",
-            "missing .github/workflows/".into(),
-        );
-        return Ok(());
-    }
-    let mut files: Vec<PathBuf> = fs::read_dir(&wf_dir)
-        .map_err(|e| format!("failed to read '{}': {e}", wf_dir.display()))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file() && matches!(p.extension().and_then(|e| e.to_str()), Some("yml" | "yaml"))
-        })
-        .collect();
-    files.sort();
-    if files.is_empty() {
-        push_err(
-            v,
-            ".github/workflows",
-            0,
-            "missing_workflows",
-            "no workflow YAML files found".into(),
-        );
-        return Ok(());
-    }
-    for path in files {
-        *scanned += 1;
-        let rel = normalize_rel_path(root, &path);
-        let content = fs::read_to_string(&path)
-            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-        scan_workflow_yaml(&rel, &content, v);
-    }
-    Ok(())
-}
-
-/// Scans a GitHub Actions workflow YAML file for SHA-pinned `uses:` and read-only `permissions:`.
-pub fn scan_workflow_yaml(rel: &str, content: &str, v: &mut Vec<Violation>) {
-    let (mut in_perms, mut saw_perms, mut has_contents_read) = (false, false, false);
-
-    for (idx, raw) in content.lines().enumerate() {
-        let ln = idx + 1;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let indent = raw
-            .bytes()
-            .take_while(|b| *b == b' ' || *b == b'\t')
-            .count();
-
-        if indent == 0 {
-            in_perms = false;
-            if let Some(rest) = trimmed.strip_prefix("permissions:") {
-                saw_perms = true;
-                let val = strip_comment(rest).trim();
-                if val.is_empty() {
-                    in_perms = true;
-                } else if val == "write-all" {
-                    push_err(
-                        v,
-                        rel,
-                        ln,
-                        "unsafe_workflow_permissions",
-                        "permissions: write-all is forbidden".into(),
-                    );
-                } else if val != "read-all" {
-                    push_err(
-                        v,
-                        rel,
-                        ln,
-                        "unsafe_workflow_permissions",
-                        format!("unexpected permissions '{val}'"),
-                    );
-                }
-            }
-        } else if in_perms
-            && let Some((scope, perm)) = strip_comment(trimmed).trim().split_once(':')
-        {
-            let (scope, perm) = (scope.trim(), perm.trim());
-            if scope == "contents" && perm == "read" {
-                has_contents_read = true;
-            } else if perm == "write" {
-                push_err(
-                    v,
-                    rel,
-                    ln,
-                    "unsafe_workflow_permissions",
-                    format!("{scope}: write is forbidden"),
-                );
-            }
-        }
-
-        let uses = trimmed
-            .strip_prefix("- uses:")
-            .or_else(|| trimmed.strip_prefix("uses:"));
-        if let Some(rhs) = uses {
-            let spec = strip_comment(rhs)
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'');
-            if !spec.starts_with("./")
-                && !spec.rsplit_once('@').is_some_and(|(_, r)| is_full_sha(r))
-            {
-                push_err(
-                    v,
-                    rel,
-                    ln,
-                    "unpinned_github_action",
-                    format!("'{spec}' must pin a 40-hex SHA"),
-                );
-            }
-        }
-    }
-
-    if !saw_perms || !has_contents_read {
-        push_err(
-            v,
-            rel,
-            0,
-            "missing_readonly_permissions",
-            "declare top-level permissions: contents: read".into(),
-        );
-    }
 }
 
 fn check_cargo_cooldown(root: &Path, scanned: &mut usize, v: &mut Vec<Violation>) {
@@ -452,14 +326,6 @@ fn path_escapes_workspace(root: &Path, manifest_dir: &Path, dep_path: &str) -> b
         }
     }
     false
-}
-
-fn strip_comment(s: &str) -> &str {
-    s.split('#').next().unwrap_or(s)
-}
-
-fn is_full_sha(rev: &str) -> bool {
-    rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Parses human duration strings like `"7 days"`, `"168 hours"`, `"1 week"`, or `"604800s"`.

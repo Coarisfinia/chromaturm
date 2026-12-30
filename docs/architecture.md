@@ -15,7 +15,7 @@
   * **`Bandwidth`** — cognitive/neural/tech/social throughput
   * **`Tempo`** — physical pace, reflexes, work & movement cadence
   * **`Stability`** — mental & physical resilience against stress, acid rain, withdrawal, and cyberpsychosis
-  * **Core Tradeoff Principle:** Many gameplay features, augments, and consumables that boost one baseline stat lower one or more others (e.g., canned coffee grants `+4 Tempo` at the cost of `-3 Stability`; nanomesh grants `+5 Stability` & health regen at the cost of `-3 Bandwidth`). All other stats—needs, health, injuries, cyber-augments, and toggleable addictions—are plug-in slices registered against the domain-agnostic `slice-pawn-stats` ledger.
+  * **Core Tradeoff Principle:** Many gameplay features, augments, and consumables that boost one baseline stat lower one or more others (e.g., canned coffee grants `+4 Tempo` at the cost of `-3 Stability`; Nanomesh grants `+5 Stability` & health regen at the cost of `-3 Bandwidth`). All other stats—needs, health, injuries, cyber-augments, and togglable addictions—are plug-in slices registered against the domain-agnostic `slice-pawn-stats` ledger.
   * **Transparent Cross-Stat Influences & Click-to-Unfold Accordions:** Stats influencing each other are actively encouraged and always transparent to the player. Every stat row and condition/augment source card in the UI is directly clickable (with a subtle `▸`/`▾` chevron) to unfold an inline accordion populated directly from registered slice metadata and live modifiers—showing what the stat or augment governs, its exact base + modifier math and effective ceiling (including `30+` ceiling-raisers), every active source/tradeoff currently pushing it up or down, and live cross-stat influences (zero hardcoded stale wiki text). Physical equipment/augments track durability HP (e.g. `30 HP`) and show their HP bar & numbers only when damaged (`hp < max_hp`), keeping undamaged gear clutter-free.
 
 ---
@@ -59,9 +59,9 @@ To avoid untyped blackboards (`HashMap<String, Vec<u8>>` or `serde_json::Value`)
 
 ### Tier 1: Core Schema & Read-Only World Queries (WIT-Defined)
 The `lib-slice-sdk` crate defines foundational types in **WIT (WebAssembly Interface Types)**, compiling down to 100% strongly typed Rust structs and enums:
-* **Core Tables (Domain-Agnostic):** Owned by `core-sim` (`EntityId`, `VoxelPos`, `Transform`, `RenderMeshId`, typed element tags, atomic resource reservations, and prioritized expression slots with `(priority, ttl_ticks, source_slice)`). Gameplay-specific stats like needs belong to `slice-needs` (Tier 2/3) rather than duplicating state in Core.
+* **Core Tables (Domain-Agnostic):** Owned by `core-sim` (`EntityId`, `VoxelPos`, `Transform`, `RenderMeshId`, typed element tags, atomic resource reservations, and prioritized expression slots with `(priority, ttl_ticks, source_slice)`). Gameplay-specific stats (such as pawn needs) belong to `slice-needs` (Tier 2/3) rather than duplicating state in Core.
 * **Read-Only `world-query` Host Interface:** Slices query authoritative Core state directly (`get_voxel`, `column_top_y`, `entity_transform`, `entity_has_tag`, `entities_with_tag`, `entities_in_radius`) plus host-accelerated spatial/pathfinding services (`find_path`) and atomic exclusive resource leases (`try_reserve(target, claimant, ttl_ticks) -> bool`). Slices never shadow Core's voxel grid or use substring hacks on element IDs, so mid-game hot-mounted slices immediately see the live world.
-* **Core Events & Commands:** Strict Rust `enum`s (WIT `variant`s). No stringly-typed event names.
+* **Core Events & Commands:** Strict Rust `enum` types (WIT `variant` types). No stringly-typed event names.
 
 ### Tier 2: Slice-Owned Internal State
 Each slice owns its own strongly typed Rust data structures internally (e.g., `slice-needs` is the sole owner of `HashMap<EntityId, NeedsProfile>`).
@@ -102,7 +102,7 @@ Rather than hard static WIT imports (which break optional/hot-swappable slices w
 To keep the WASM boundary fast without chatty FFI overhead while keeping causal chains crisp at 20–30 Hz:
 
 1. **Tick-Start Snapshot & Stage Swap:** Apply any queued tick-barrier slice mounts/unmounts atomically, freeze `TypedStore` reads for the tick, and deliver `TickStarted` plus any cross-tick events.
-2. **Phase 1 — Commands & Reservations:** Active slices process the tick batch (`on_tick`) and emit typed `CoreCommand`s, atomic `try_reserve` leases, and Tier 4 `DispatchContract` commands. Core applies them in deterministic load order.
+2. **Phase 1 — Commands & Reservations:** Active slices process the tick batch (`on_tick`) and emit typed `CoreCommand` values, atomic `try_reserve` leases, and Tier 4 `DispatchContract` commands. Core applies them in deterministic load order.
 3. **Phase 2 — Bounded Intra-Tick Reactions (depth ≤ 3):** Newly emitted reactive events (e.g., `ItemDispensed` → `FaultyVending` → `NeedChanged` → `NeedsSlice`) route through subscribed slices within the same tick up to a fixed safety depth cap (remaining overflow queues cleanly for Tick $N+1$).
 4. **Phase 3 — Presentation & `RenderDelta`:** Resolve prioritized `(priority, ttl_ticks)` expressions, emit a single typed `RenderDelta` carrying COW dirty chunk snapshots (`Option<Arc<VoxelChunk>>`), and commit staged `TypedStore` writes.
 
@@ -119,18 +119,18 @@ To keep the WASM boundary fast without chatty FFI overhead while keeping causal 
 * **Smooth Macro-to-Micro Zoom:** Continuous zoom from **macro tower view** (8–15+ glowing floors at once against a parallax rainy skyline) right into a **single-room close-up** for micro *Sims* domesticity.
 
 Built as **one unified procedural model at all zoom levels** (no split zoomed-in vs. zoomed-out models or LOD proxy swaps):
-- **v1 (Step 2):** A single cohesive **stylized-voxel + stat-driven procedural primitive rig** 2.5D side-view pipeline with face-culled/2D greedy chunk meshing, 4-corner vertex AO, front-wall auto-culling + optional floor cutaways, procedural OLED holo-faceplates, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
+- **Core v1 (Step 2):** A single cohesive **stylized-voxel + stat-driven procedural primitive rig** 2.5D side-view pipeline with face-culled/2D greedy chunk meshing, 4-corner vertex AO, front-wall auto-culling + optional floor cutaways, procedural OLED holo-faceplates, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
 - **Later Milestone (Step 6 — Post-Benchmark Polish & GPU Scaling):** GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling, Triplanar PBR + GTAO, Clustered Forward+, and optional `.glb` hero-prop rendering — unlocked only when Step 4 benchmarks or custom hero props demand them.
 
-### A. Decoupled Sync: The Typed `RenderDelta` Stream *(v1)*
+### 5.1 Decoupled Sync: The Typed `RenderDelta` Stream *(v1)*
 * **Simulation (Thin Core):** Runs at a fixed tick (20–30 Hz). At the end of each tick, it emits a strictly typed `RenderDelta` buffer containing only what changed: dirty voxel chunk snapshots (`Option<Arc<VoxelChunk>>`), updated entity transforms, animation/expression IDs, and light/spark deltas.
 * **Renderer (`wgpu` Shell):** Runs uncapped (60–144+ FPS), consumes `RenderDelta` (never reading `Simulation::voxels()` directly), updates per-chunk GPU buffers, and smoothly interpolates colonist transforms between Tick $N-1$ and Tick $N$. Zero lock contention.
 
-### B. 2.5D Side-View Cross-Section & Voxel Buildings *(v1)*
+### 5.2 2.5D Side-View Cross-Section & Voxel Buildings *(v1)*
 * **Chunking & Per-Chunk Meshing:** World is partitioned into `32×32×32` sparse chunks (unbounded horizontally, vertically, and toward the back). Dirty chunks are face-culled / 2D greedy meshed with 4-corner vertex AO and uploaded to per-chunk GPU vertex/index buffers.
 * **Front-Wall Auto-Culling (`front_cutaway_z`) & Watertight Framing:** The camera-facing front plane is automatically hidden with clean solid cross-section framing on sliced walls/floors, while optional `cutaway_y` / X-ray overlays remain available for utility inspection.
 
-### C. Stat-Driven Procedural Colonists, Dynamic Sockets & Holo-Faceplates *(v1)*
+### 5.3 Stat-Driven Procedural Colonists, Dynamic Sockets & Holo-Faceplates *(v1)*
 * **Single Unified Model Across All Zooms:** Pawns use the exact same instanced procedural primitive rig from `SideMacro` to `SideRoom` (zero split-model swaps or pop-in). At extreme macro zoom, tiny sub-pixel leaf sockets (e.g. individual fingers/toes) may simply be culled.
 * **3-Tier Dynamic Socket Anchors (Anatomy SSOT):** Every anatomical socket driven by `slice-anatomy` exposes three dynamic anchors in normalized socket-local axes:
   * `bone_origin` — skeletal/internal anchor (full limb replacements, deep cyberware).
@@ -139,16 +139,16 @@ Built as **one unified procedural model at all zoom levels** (no split zoomed-in
 * **Agent-Friendly Primitive Kitbashing:** Mod slices register pure-Rust `AttachmentDesc` primitive assemblies (`Box`, `Wedge`, `Cylinder`, `Capsule`, `TaperedPrism`) anchored to named sockets — zero Blender/Meshy required. Missing anatomy parts (`HP == 0`) omit their bone + child sub-meshes automatically; damaged parts (`0 < HP < max`) apply procedural damage feedback.
 * **OLED / Holo-Faceplates Only (No Vanilla Human Eyes / Eye Bionics):** Every pawn has a stylized procedural OLED holo-faceplate rendering crisp SDF/vector expressions driven purely by stats (`Mood`, `Caffeinated`, `Stability` glitch scanlines, faceplate cracks). Optical/sensory augments attach as cyberpunk augments of the faceplate.
 
-### D. Cyberpunk Lighting & Post-Processing *(v1)*
+### 5.4 Cyberpunk Lighting & Post-Processing *(v1)*
 * **Voxel RGB Light Propagation:** Fast flood-fill RGB lightmaps per chunk provide true colored neon bounce light through alleys and apartment windows at near-zero GPU cost.
 * **Dynamic Point Lights (≤64):** Storage/uniform buffer for live flickering signs, welding/vending sparks, and visor glows.
 * **Post-Processing:** HDR ACES tone mapping and multi-pass bloom in `wgpu` for the signature Chromaturm neon glow.
 
-### E. UI Layer (`egui`, Vertical Slices & Stateless Reactive Flow) *(v1)*
-* **Vertical-Slice UI Ownership:** Feature UI lives vertically inside its own feature slice (e.g. `slice-pawn-stats/src/ui.rs`), registering strictly typed declarative `UiPanel`s with unified `SourceCard`s and inline `UiAccordionDetail` payloads into `slice-ui-base` via `lib-ui-contract` (never horizontal `slice-ui-*` crates).
-* **Stateless & Reactive Event-Bus UI:** Feature UI modules are pure stateless view projections from authoritative slice state (no duplicate cached simulation state), and `core-shell`'s `egui` renderer (`egui-wgpu` + `egui-winit`) is strictly stateless — rendering the latest immutable `UiTree` snapshot (including `expanded_ids`) and translating any user click (such as unfolding/collapsing a stat row or condition/augment card via `ToggleExpandCmd`) purely into typed `CoreCommand` / Tier 4 contract commands dispatched onto the Central Event Bus.
+### 5.5 UI Layer (`egui`, Vertical Slices & Stateless Reactive Flow) *(v1)*
+* **Vertical-Slice UI Ownership:** Feature UI lives vertically inside its own feature slice (e.g. `slice-pawn-stats/src/ui.rs`), registering strictly typed declarative `UiPanel` definitions with unified `SourceCard` items and inline `UiAccordionDetail` payloads into `slice-ui-base` via `lib-ui-contract` (never horizontal `slice-ui-*` crates).
+* **Stateless & Reactive Event-Bus UI:** Feature UI modules are pure stateless view projections from authoritative slice state (no duplicate cached simulation state), and the `core-shell` `egui` renderer (`egui-wgpu` + `egui-winit`) is strictly stateless — rendering the latest immutable `UiTree` snapshot (including `expanded_ids`) and translating any user click (such as unfolding/collapsing a stat row or condition/augment card via `ToggleExpandCmd`) purely into typed `CoreCommand` / Tier 4 contract commands dispatched onto the Central Event Bus.
 
-### F. Deferred Visual & GPU Scaling Upgrades *(Later Milestone)*
+### 5.6 Deferred Visual & GPU Scaling Upgrades *(Later Milestone)*
 Moved out of v1 until real `.glb` art assets or stress-test benchmarks justify the complexity — tracked in [GitHub Issues](https://github.com/Coarisfinia/chromaturm/issues) (`later-milestone` / `assets` labels).
 
 ---
@@ -170,7 +170,7 @@ Because Rust lacks a stable native ABI, shipping `.dll`/`.so`/`.dylib` plugins f
 
 Because every slice is a sandboxed WASI 0.3 component, the Thin Core acts as a strict **Capability Broker**—enforcing permissions at the host boundary with zero trust in guest binaries.
 
-### A. WASI 0.3 Capability Model & Resource Guardrails
+### 7.1 WASI 0.3 Capability Model & Resource Guardrails
 Each slice declares its requested capabilities in `manifest.toml`. Wasmtime constructs a scoped `WasiCtx` (backed by real `cap-std` / `preopened_dir` descriptors) per slice granting only approved capabilities:
 * **`fs:isolated` (Implicit / Auto-granted):** Every slice receives its own sandboxed directory for local config/cache. No user prompt required.
 * **`network:domains([...])`:** Host-side allowlist permitting outbound connections only to specific domains/ports.
@@ -182,7 +182,7 @@ Each slice declares its requested capabilities in `manifest.toml`. Wasmtime cons
   * **Linear memory cap (`ResourceLimiter`):** **64 MiB default** per slice (up to **256 MiB** max when explicitly opted in via host policy).
   * **Table / instance bounds:** max `10_000` table elements and `16` component instances per slice.
 
-### B. Live Detection & Risk-Tiered Confirmation UI
+### 7.2 Live Detection & Risk-Tiered Confirmation UI
 A background file watcher (`notify`) monitors `/slices` even mid-game. When new, modified, or removed slices are detected, the UI displays a **Slice Changes Modal** showing all permissions and diffs. To prevent "muscle-memory OK" security leaks, toggles follow **Risk-Tiered Defaults**:
 
 | Slice State | UI Toggle Default | Behavior |
@@ -191,18 +191,18 @@ A background file watcher (`notify`) monitors `/slices` even mid-game. When new,
 | **Updated binary, identical permissions** (SHA-256 changed) | **Preserves prior state** | Displays *"Updated (no new permissions)"* badge. |
 | **New or updated WITH capabilities** (network, host FS, privileged) | **OFF** (unchecked) | Highlighted with a permission diff; user must explicitly opt in. |
 
-### C. Async Compilation & Tick-Barrier Mounting
+### 7.3 Async Compilation & Tick-Barrier Mounting
 To keep the `wgpu` render loop stutter-free while preserving deterministic simulation state:
 1. **Persist:** When the user clicks **OK**, approved permissions and binary SHA-256 hashes are written to `slices_lock.toml`.
 2. **Compile Async:** Background worker threads compile new/updated `.wasm` modules via Wasmtime (Cranelift) and instantiate scoped `WasiCtx` instances off the main thread.
 3. **Mount at Tick Barrier:** At the exact boundary between Tick $N$ and Tick $N+1$, the Thin Core atomically swaps the active slice registry, runs `on_load()` / fallback sweeps, and resumes. Zero mid-tick race conditions.
 
-### D. Graceful Slice Removal: Core Primitive Floor & Typed Fallback Chains
+### 7.4 Graceful Slice Removal: Core Primitive Floor & Typed Fallback Chains
 To preserve **"one way for all"** (no hardcoded "base game" slice), missing elements are resolved through a **Core Primitive Floor + Ordered Fallback Chain** rather than a single base-game reference:
 
 1. **The Core Primitive Floor:** The Thin Core defines a tiny, immutable set of structural fallback primitives so the world remains valid and renderable even if *zero* content slices are loaded:
    * `core:voxel_solid` (generic collision block)
-   * `core:prop_static` (generic 1x1x1 placeholder object)
+   * `core:prop_static` (generic `1×1×1` placeholder object)
    * `core:item_generic` (generic scrap item)
    * `core:actor_pawn` (generic unarmed humanoid)
 2. **Ordered Fallback Chains:** Every registered element declares a strictly typed, ordered fallback list—preferring semantic equivalents, then typed trait tags, and finally the guaranteed Core floor:
@@ -247,7 +247,7 @@ Chromaturm separates deterministic simulation, uncapped presentation, and heavy 
 ```
 
 * **Sim Thread (1 thread, deterministic 20–30 Hz):** Owns authoritative Core tables, the Central Event Bus, and the Phase 1/2/3 tick loop. Because slices only observe frozen tick-start `TypedStore` reads and read-only `WorldQuery` state during Phase 1, independent slices can optionally fan out across worker threads in the future and merge their `TickOutput` command/event batches back in deterministic slice load order before Core applies commands.
-* **Render & UI Thread (`core-shell` `wgpu` + `egui`, 60–144 FPS):** Completely decoupled from `Simulation::sim_tick()` via immutable COW `RenderDelta` streams (`Option<Arc<VoxelChunk>>`) and immutable `UiTree` snapshots. Interpolates transforms between Tick $N-1$ and Tick $N$ and sends user input back strictly as typed `CoreCommand`s with zero lock contention.
+* **Render & UI Thread (`core-shell` `wgpu` + `egui`, 60–144 FPS):** Completely decoupled from `Simulation::sim_tick()` via immutable COW `RenderDelta` streams (`Option<Arc<VoxelChunk>>`) and immutable `UiTree` snapshots. Interpolates transforms between Tick $N-1$ and Tick $N$ and sends user input back strictly as typed `CoreCommand` values with zero lock contention.
 * **Background Worker Pool:** Consumes immutable COW snapshots (`Arc<VoxelChunk>`, `Snapshot`) off the critical path for CPU chunk remeshing & vertex AO, batch pathfinding against frozen chunk snapshots, async Wasmtime Cranelift compilation, and async COW autosave serialization & compression.
 
 ---
