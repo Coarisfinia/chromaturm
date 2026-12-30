@@ -47,6 +47,18 @@ impl Simulation {
         // Prune expired or orphaned resource leases at tick start.
         self.expire_reservations(current_tick);
 
+        // Drain completed async COW pathfinding results at the deterministic tick barrier
+        // (sorted strictly by `(origin_tick, request_id)`).
+        let resolved_paths = if self.deterministic_path_barrier {
+            self.path_pool.drain_all_blocking()
+        } else {
+            self.path_pool.drain_ready_non_blocking()
+        };
+        for resolved in resolved_paths {
+            self.bus
+                .enqueue_next(CoreEvent::AsyncPathResolved(resolved));
+        }
+
         // Freeze Tier 3 TypedStore read snapshot for this tick (double-buffered reads).
         self.store.begin_tick();
 
@@ -240,6 +252,14 @@ impl Simulation {
                     });
                 }
             }
+        }
+
+        // Dispatch any async path requests submitted during Tick N as a single zero-copy
+        // COW `Arc<VoxelChunk>` batch onto the background worker pool.
+        if !self.pending_path_requests.is_empty() {
+            let batch = std::mem::take(&mut self.pending_path_requests);
+            let cow_chunks = self.voxels.chunks_cow_snapshot();
+            self.path_pool.submit_batch(cow_chunks, batch);
         }
 
         // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
@@ -460,6 +480,9 @@ impl Simulation {
             }
             CoreCommand::PurgeDormantTombstones { slice_id } => {
                 self.purge_dormant_tombstones(slice_id.as_deref());
+            }
+            CoreCommand::RequestAsyncPath(cmd) => {
+                self.pending_path_requests.push((current_tick, cmd));
             }
         }
     }

@@ -15,12 +15,13 @@ pub mod wasi_protocol;
 pub mod world_query;
 
 pub use bus::{
-    CoreCommand, CoreEvent, DispenseItemCmd, EXPRESSION_PRIORITY_ACUTE,
+    AsyncPathResolvedEvent, CoreCommand, CoreEvent, DispenseItemCmd, EXPRESSION_PRIORITY_ACUTE,
     EXPRESSION_PRIORITY_BASELINE, EXPRESSION_PRIORITY_WEATHER, EntityMovedEvent,
     EntitySpawnedEvent, EventTopic, ExpressionChangedEvent, ItemDispensedEvent, ModifyNeedCmd,
-    MoveEntityCmd, NeedChangedEvent, ReleaseReservationCmd, ReservationDeniedEvent,
-    ReservationGrantedEvent, ReservationReleasedEvent, SetExpressionCmd, SetVoxelCmd,
-    SparkEffectEvent, SpawnEntityCmd, TickOutput, TryReserveCmd, VoxelChangedEvent,
+    MoveEntityCmd, NeedChangedEvent, PathCostProfile, PathShaftHint, ReleaseReservationCmd,
+    RequestAsyncPathCmd, ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent,
+    SetExpressionCmd, SetVoxelCmd, SparkEffectEvent, SpawnEntityCmd, TickOutput, TryReserveCmd,
+    VoxelChangedEvent,
 };
 pub use content::{BuiltSlice, ContentEntry, EntrySpec, SliceBuilder};
 pub use contract::{

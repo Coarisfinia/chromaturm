@@ -7,6 +7,7 @@ pub mod bus;
 pub mod entity;
 pub mod fallback;
 pub mod hot_reload;
+pub mod pathfinding;
 pub mod perf;
 pub mod permissions;
 pub mod render_delta;
@@ -19,19 +20,20 @@ pub mod wasm_host;
 
 pub use chromaturm_slice_sdk as sdk;
 pub use chromaturm_slice_sdk::{
-    ChunkCoord, CodecError, ContractCommandEnvelope, ContractError, ContractEventEnvelope,
-    ContractTopic, CoreCommand, CoreEvent, CorePrimitive, DispenseItemCmd,
+    AsyncPathResolvedEvent, ChunkCoord, CodecError, ContractCommandEnvelope, ContractError,
+    ContractEventEnvelope, ContractTopic, CoreCommand, CoreEvent, CorePrimitive, DispenseItemCmd,
     EXPRESSION_PRIORITY_ACUTE, EXPRESSION_PRIORITY_BASELINE, EXPRESSION_PRIORITY_WEATHER,
     ElementRegistration, EmptyWorldQuery, EntityId, EntityMovedEvent, EntitySpawnedEvent,
     EventTopic, ExpressionChangedEvent, ExpressionId, FallbackChain, FallbackChainBuilder,
     FallbackEntry, ItemDispensedEvent, ModifyNeedCmd, MoveEntityCmd, NeedChangedEvent, NeedKind,
-    Quat, RawTypedStore, ReleaseReservationCmd, RenderMeshId, ReservationDeniedEvent,
-    ReservationGrantedEvent, ReservationReleasedEvent, SchemaTyped, SetExpressionCmd, SetVoxelCmd,
-    Slice, SliceContractCommand, SliceContractEvent, SliceError, Snapshot, SparkEffectEvent,
-    SpawnEntityCmd, StoreError, TAG_ACTOR_PAWN, TAG_POWERED_ELECTRONIC, TickOutput, Transform,
-    TryReserveCmd, TypedKey, TypedKeyHeader, TypedStore, Vec3, VoxelChangedEvent, VoxelMaterialId,
-    VoxelPos, WorldQuery, canonical_slice_namespace, decode_contract_commands,
-    decode_contract_events, entity_pawn_rig_key,
+    PathCostProfile, PathShaftHint, Quat, RawTypedStore, ReleaseReservationCmd, RenderMeshId,
+    RequestAsyncPathCmd, ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent,
+    SchemaTyped, SetExpressionCmd, SetVoxelCmd, Slice, SliceContractCommand, SliceContractEvent,
+    SliceError, Snapshot, SparkEffectEvent, SpawnEntityCmd, StoreError, TAG_ACTOR_PAWN,
+    TAG_POWERED_ELECTRONIC, TickOutput, Transform, TryReserveCmd, TypedKey, TypedKeyHeader,
+    TypedStore, Vec3, VoxelChangedEvent, VoxelMaterialId, VoxelPos, WorldQuery,
+    canonical_slice_namespace, decode_contract_commands, decode_contract_events,
+    entity_pawn_rig_key,
 };
 
 pub use bus::{CommandBatch, EventBus};
@@ -41,6 +43,7 @@ pub use hot_reload::{
     AppliedSwapReport, HotReloadError, SliceStageQueue, StagedSliceOp, StagedSliceSwap,
     prepare_discovered_slice_op, validate_slice_for_staging,
 };
+pub use pathfinding::{AsyncPathPool, CowChunkMap, default_worker_count};
 pub use perf::{
     DEFAULT_MAX_P95_TICK_US, DEFAULT_MAX_SINGLE_TICK_US, DEFAULT_PERF_WINDOW_TICKS,
     DeterministicWorkBudget, DeterministicWorkBudgetViolation, PerfBudget, PerfBudgetViolation,

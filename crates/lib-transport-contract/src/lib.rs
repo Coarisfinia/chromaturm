@@ -8,8 +8,8 @@ mod commands;
 mod types;
 
 pub use commands::{
-    RegisterTransportShaftCmd, RemoveTransportShaftCmd, SetPawnCargoCmd, SetShaftPowerCmd,
-    TransportRejectedEvent,
+    RegisterTransportShaftCmd, RemoveTransportShaftCmd, SetMoveTarget, SetPawnCargoCmd,
+    SetShaftPowerCmd, TransportRejectedEvent,
 };
 pub use types::{
     CargoClass, MAX_TRANSPORT_SHAFTS, MOVEMENT_NAMESPACE, MovementStatusSnapshot,

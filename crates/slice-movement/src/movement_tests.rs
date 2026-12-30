@@ -135,7 +135,22 @@ fn handles_set_move_target_contract_and_preserves_target_losslessly_across_snaps
         &mut store,
     );
     assert_eq!(out_orig, out_rest);
-    assert_eq!(out_orig.commands.len(), 1);
+    assert_eq!(
+        out_orig
+            .commands
+            .iter()
+            .filter(|c| matches!(c, CoreCommand::MoveEntity(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        out_orig
+            .commands
+            .iter()
+            .filter(|c| matches!(c, CoreCommand::RequestAsyncPath(_)))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -362,4 +377,90 @@ fn enforces_shaft_capacity_for_single_rider_tube_and_multi_pawn_freight_lift() {
         VerticalTravelMode::FreightLift,
         "second simultaneous pawn spills over to capacity-4 FreightLift"
     );
+}
+
+#[test]
+fn async_path_caches_waypoints_and_invalidates_only_on_dirty_touched_chunk() {
+    use chromaturm_core::{
+        AsyncPathResolvedEvent, ChunkCoord, CoreEvent, VoxelChangedEvent, VoxelPos,
+    };
+
+    let mut slice = MovementSlice::new(0.5);
+    let pawn_a = EntityId::new(1, 0);
+    let pawn_b = EntityId::new(2, 0);
+    slice.set_target(pawn_a, Vec3::new(5.0, 1.0, 1.0));
+    slice.set_target(pawn_b, Vec3::new(40.0, 1.0, 1.0));
+
+    let mut store = chromaturm_core::InMemoryTypedStore::new();
+    let query = chromaturm_core::EmptyWorldQuery;
+    let out = slice.on_tick(
+        0,
+        &[CoreEvent::TickStarted(0)],
+        &query,
+        &mut store.scoped("slice-movement"),
+    );
+    let reqs: Vec<_> = out
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            CoreCommand::RequestAsyncPath(req) => Some(req.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reqs.len(), 2, "both movers should emit RequestAsyncPath");
+
+    let req_a = reqs.iter().find(|r| r.requester_entity == pawn_a).unwrap();
+    let req_b = reqs.iter().find(|r| r.requester_entity == pawn_b).unwrap();
+
+    // Deliver resolved paths: pawn A in chunk (0,0,0), pawn B in chunk (1,0,0).
+    let _ = slice.on_tick(
+        1,
+        &[
+            CoreEvent::AsyncPathResolved(AsyncPathResolvedEvent {
+                request_id: req_a.request_id,
+                requester_entity: pawn_a,
+                origin_tick: 0,
+                path: Some(vec![VoxelPos::new(0, 1, 1), VoxelPos::new(5, 1, 1)]),
+            }),
+            CoreEvent::AsyncPathResolved(AsyncPathResolvedEvent {
+                request_id: req_b.request_id,
+                requester_entity: pawn_b,
+                origin_tick: 0,
+                path: Some(vec![VoxelPos::new(35, 1, 1), VoxelPos::new(40, 1, 1)]),
+            }),
+        ],
+        &query,
+        &mut store.scoped("slice-movement"),
+    );
+    assert!(slice.cached_path_of(pawn_a).is_some());
+    assert!(slice.cached_path_of(pawn_b).is_some());
+    assert_eq!(slice.dirty_invalidations_count(), 0);
+    assert!(
+        slice
+            .cached_path_of(pawn_a)
+            .unwrap()
+            .touched_chunks
+            .contains(&ChunkCoord::new(0, 0, 0))
+    );
+
+    // Mutating a voxel in chunk (0,0,0) invalidates ONLY pawn A, leaving pawn B cached!
+    let _ = slice.on_tick(
+        2,
+        &[CoreEvent::VoxelChanged(VoxelChangedEvent {
+            pos: VoxelPos::new(3, 1, 1),
+            old_material: 0,
+            new_material: 1,
+        })],
+        &query,
+        &mut store.scoped("slice-movement"),
+    );
+    assert!(
+        slice.cached_path_of(pawn_a).is_none(),
+        "pawn A path in dirty chunk (0,0,0) must be invalidated"
+    );
+    assert!(
+        slice.cached_path_of(pawn_b).is_some(),
+        "pawn B path in untouched chunk (1,0,0) must remain cached"
+    );
+    assert_eq!(slice.dirty_invalidations_count(), 1);
 }

@@ -115,6 +115,7 @@ impl Encoder {
             EventTopic::SliceLifecycle => 9,
             EventTopic::Contract => 10,
             EventTopic::ContractCommand => 11,
+            EventTopic::AsyncPath => 12,
         };
         self.u8(tag);
     }
@@ -237,6 +238,22 @@ impl Encoder {
                 self.u64(env.schema_hash);
                 self.bytes(&env.payload);
             }
+            CoreEvent::AsyncPathResolved(ev) => {
+                self.u8(16);
+                self.u64(ev.request_id);
+                self.entity(ev.requester_entity);
+                self.u64(ev.origin_tick);
+                match &ev.path {
+                    Some(steps) => {
+                        self.bool(true);
+                        self.u32(steps.len() as u32);
+                        for &p in steps {
+                            self.voxel_pos(p);
+                        }
+                    }
+                    None => self.bool(false),
+                }
+            }
         }
     }
 
@@ -312,6 +329,32 @@ impl Encoder {
                         self.str(id);
                     }
                     None => self.bool(false),
+                }
+            }
+            CoreCommand::RequestAsyncPath(req) => {
+                self.u8(11);
+                self.u64(req.request_id);
+                self.entity(req.requester_entity);
+                self.voxel_pos(req.start);
+                self.voxel_pos(req.goal);
+                self.u32(req.cost_profile.horizontal_cost_milli);
+                match req.cost_profile.climb_cost_milli {
+                    Some(c) => {
+                        self.bool(true);
+                        self.u32(c);
+                    }
+                    None => self.bool(false),
+                }
+                self.u32(req.cost_profile.max_expansions);
+                self.u32(req.cost_profile.shaft_hints.len() as u32);
+                for h in &req.cost_profile.shaft_hints {
+                    self.i32(h.x);
+                    self.i32(h.z);
+                    self.i32(h.min_y);
+                    self.i32(h.max_y);
+                    self.u32(h.vertical_cost_milli);
+                    self.bool(h.allow_up);
+                    self.bool(h.allow_down);
                 }
             }
         }

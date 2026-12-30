@@ -1,11 +1,55 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use chromaturm_slice_sdk::{EntityId, SliceError, Snapshot, Vec3};
+use chromaturm_slice_sdk::{ChunkCoord, EntityId, SliceError, Snapshot, Vec3, VoxelPos};
 use lib_transport_contract::{CargoClass, MovementStatusSnapshot, VerticalTravelMode};
 
 pub(crate) const SNAPSHOT_VERSION: u32 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Edge length of a `core-sim` voxel chunk (`32x32x32`) used for dirty-chunk invalidation.
+const CHUNK_EDGE: i32 = 32;
+
+/// Maps a world-space [`VoxelPos`] to its owning `32x32x32` [`ChunkCoord`].
+pub const fn voxel_to_chunk_coord(pos: VoxelPos) -> ChunkCoord {
+    ChunkCoord::new(
+        pos.x.div_euclid(CHUNK_EDGE),
+        pos.y.div_euclid(CHUNK_EDGE),
+        pos.z.div_euclid(CHUNK_EDGE),
+    )
+}
+
+/// Cached resolved async path for a single pawn, tracking every [`ChunkCoord`] it touches
+/// so [`CoreEvent::VoxelChanged`] invalidates only affected pawns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedPawnPath {
+    pub waypoints: Vec<VoxelPos>,
+    pub next_index: usize,
+    pub touched_chunks: BTreeSet<ChunkCoord>,
+}
+
+impl CachedPawnPath {
+    pub fn from_waypoints(waypoints: Vec<VoxelPos>) -> Self {
+        let mut touched_chunks = BTreeSet::new();
+        for &wp in &waypoints {
+            touched_chunks.insert(voxel_to_chunk_coord(wp));
+        }
+        let next_index = usize::from(waypoints.len() > 1);
+        Self {
+            waypoints,
+            next_index,
+            touched_chunks,
+        }
+    }
+
+    pub fn current_waypoint(&self) -> Option<VoxelPos> {
+        self.waypoints.get(self.next_index).copied()
+    }
+
+    pub fn is_final_waypoint(&self) -> bool {
+        self.next_index + 1 >= self.waypoints.len()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MoverState {
     pub(crate) position: Vec3,
     pub(crate) target: Option<Vec3>,
@@ -17,6 +61,9 @@ pub(crate) struct MoverState {
     pub(crate) climb_capable: bool,
     pub(crate) rejection_reported: bool,
     pub(crate) last_published_status: Option<MovementStatusSnapshot>,
+    pub(crate) cached_path: Option<CachedPawnPath>,
+    pub(crate) pending_path_request_id: Option<u64>,
+    pub(crate) needs_repath: bool,
 }
 
 impl MoverState {
@@ -32,6 +79,9 @@ impl MoverState {
             climb_capable: true,
             rejection_reported: false,
             last_published_status: None,
+            cached_path: None,
+            pending_path_request_id: None,
+            needs_repath: target.is_some(),
         }
     }
 
@@ -44,12 +94,20 @@ impl MoverState {
             cargo: self.cargo,
         }
     }
+
+    pub(crate) fn invalidate_path(&mut self) {
+        self.cached_path = None;
+        self.pending_path_request_id = None;
+        self.needs_repath = self.target.is_some();
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct MovementSlice {
     pub(crate) movers: BTreeMap<EntityId, MoverState>,
     pub(crate) default_speed_per_tick: f32,
+    pub(crate) next_path_request_id: u64,
+    pub(crate) dirty_invalidations_count: u64,
 }
 
 impl MovementSlice {
@@ -57,6 +115,8 @@ impl MovementSlice {
         Self {
             movers: BTreeMap::new(),
             default_speed_per_tick: default_speed_per_tick.max(0.01),
+            next_path_request_id: 1,
+            dirty_invalidations_count: 0,
         }
     }
 
@@ -66,6 +126,7 @@ impl MovementSlice {
             .and_modify(|state| {
                 state.target = Some(target);
                 state.rejection_reported = false;
+                state.invalidate_path();
             })
             .or_insert_with(|| {
                 MoverState::new(Vec3::ZERO, Some(target), self.default_speed_per_tick)
@@ -86,8 +147,24 @@ impl MovementSlice {
         self.movers.get(&entity).map(MoverState::status_snapshot)
     }
 
+    pub fn cached_path_of(&self, entity: EntityId) -> Option<&CachedPawnPath> {
+        self.movers
+            .get(&entity)
+            .and_then(|s| s.cached_path.as_ref())
+    }
+
+    pub const fn dirty_invalidations_count(&self) -> u64 {
+        self.dirty_invalidations_count
+    }
+
     pub fn tracked_count(&self) -> usize {
         self.movers.len()
+    }
+
+    pub(crate) fn allocate_path_request_id(&mut self) -> u64 {
+        let id = self.next_path_request_id.max(1);
+        self.next_path_request_id = id.saturating_add(1);
+        id
     }
 
     pub(crate) fn save_state(&self) -> Result<Snapshot, SliceError> {
@@ -213,6 +290,9 @@ impl MovementSlice {
                     climb_capable,
                     rejection_reported: false,
                     last_published_status: None,
+                    cached_path: None,
+                    pending_path_request_id: None,
+                    needs_repath: target.is_some(),
                 },
             );
         }

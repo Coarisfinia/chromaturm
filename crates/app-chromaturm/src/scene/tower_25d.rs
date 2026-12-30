@@ -21,6 +21,7 @@ use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_inventory::InventorySlice;
+use slice_jobs::JobsSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
 use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice, nanomesh_forearm_blade_attachment};
 use slice_needs::NeedsSlice;
@@ -37,7 +38,9 @@ use slice_voxel_build::VoxelBuildSlice;
 use slice_worldgen::WorldgenSlice;
 
 use super::RooftopDemoScene;
-use super::tower_25d_voxels::{dispatch_tower_25d_voxels, equip_tower_showcase_gear};
+use super::tower_25d_voxels::{
+    dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
+};
 use crate::catalog::{build_material_palette, build_prefab_registry};
 
 /// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
@@ -156,6 +159,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-worldgen");
     sim.mount_slice(Box::new(build_cyberpunk_biomes_slice()))
         .expect("mount slice-biomes-cyberpunk");
+    sim.mount_slice(Box::new(JobsSlice::new()))
+        .expect("mount slice-jobs");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -323,6 +328,7 @@ pub fn build_tower_25d_scene(
         entity: runner_flat_right,
         target: Vec3::new(14.0, 10.0, 3.1),
     });
+    enqueue_tower_showcase_jobs(&mut sim, vender);
 
     // Ticks 1..=4: complete tower build, enter AcidDownpour (tick 4+), and settle movement.
     for _ in 1..=4 {

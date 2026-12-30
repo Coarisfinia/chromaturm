@@ -1,3 +1,5 @@
+mod pathing;
+
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{
@@ -8,12 +10,13 @@ use chromaturm_slice_sdk::{
 use lib_stat_contract::tags::TEMPO;
 use lib_stat_contract::{BodyPartId, StatTableSnapshot, entity_stat_snapshot_key};
 use lib_transport_contract::{
-    CargoClass, SetPawnCargoCmd, TRANSPORT_NETWORK_KEY, TransportNetworkSnapshot,
+    CargoClass, SetMoveTarget, SetPawnCargoCmd, TRANSPORT_NETWORK_KEY, TransportNetworkSnapshot,
     TransportRejectReason, TransportRejectedEvent, VerticalTravelMode, entity_movement_status_key,
 };
 
-use crate::SetMoveTarget;
-use crate::state::{MovementSlice, MoverState};
+use crate::state::{CachedPawnPath, MovementSlice, MoverState, voxel_to_chunk_coord};
+
+use self::pathing::{make_async_path_request, voxel_to_waypoint_vec3};
 
 const VERTICAL_EPS: f32 = 0.15;
 const HORIZ_EPS: f32 = 0.15;
@@ -23,10 +26,6 @@ const BASELINE_TEMPO: f32 = 15.0;
 /// Evaluates whether a pawn can climb/vault vertically and computes its anatomy-driven
 /// vertical climbing speed (tiles/tick) from intact limbs (`LeftArm`, `RightArm`,
 /// `LeftHand`, `RightHand`, `LeftLeg`, `RightLeg`) and `Tempo`.
-///
-/// - Missing both arms OR missing both legs blocks climbing (`(false, 0.0)`).
-/// - Missing a hand (e.g. `LeftHand` = 0 HP) noticeably slows climbing (`0.88x`).
-/// - Higher `Tempo` / cyberware scales climbing speed smoothly above baseline.
 pub fn evaluate_climb_speed(
     base_walk_speed: f32,
     stats: Option<&StatTableSnapshot>,
@@ -114,6 +113,8 @@ impl Slice for MovementSlice {
             EventTopic::TickStarted,
             EventTopic::EntityLifecycle,
             EventTopic::EntityMoved,
+            EventTopic::VoxelChanged,
+            EventTopic::AsyncPath,
         ]
     }
 
@@ -174,6 +175,32 @@ impl Slice for MovementSlice {
                         state.position = moved.to.position;
                     }
                 }
+                CoreEvent::VoxelChanged(changed) => {
+                    let dirty_chunk = voxel_to_chunk_coord(changed.pos);
+                    for state in self.movers.values_mut() {
+                        if state
+                            .cached_path
+                            .as_ref()
+                            .is_some_and(|p| p.touched_chunks.contains(&dirty_chunk))
+                        {
+                            state.invalidate_path();
+                            self.dirty_invalidations_count =
+                                self.dirty_invalidations_count.saturating_add(1);
+                        }
+                    }
+                }
+                CoreEvent::AsyncPathResolved(resolved) => {
+                    if let Some(state) = self.movers.get_mut(&resolved.requester_entity)
+                        && state.pending_path_request_id == Some(resolved.request_id)
+                    {
+                        state.pending_path_request_id = None;
+                        state.cached_path = resolved
+                            .path
+                            .as_ref()
+                            .filter(|steps| steps.len() >= 2)
+                            .map(|steps| CachedPawnPath::from_waypoints(steps.clone()));
+                    }
+                }
                 _ => {}
             }
         }
@@ -194,6 +221,7 @@ impl Slice for MovementSlice {
                     .or_insert_with(|| MoverState::new(pos, None, self.default_speed_per_tick));
                 state.cargo = cmd.cargo;
                 state.rejection_reported = false;
+                state.invalidate_path();
                 publish_status_if_needed(cmd.entity, state, store);
             }
         }
@@ -214,6 +242,7 @@ impl Slice for MovementSlice {
                         state.position = pos;
                         state.target = Some(cmd.target);
                         state.rejection_reported = false;
+                        state.invalidate_path();
                     })
                     .or_insert_with(|| {
                         MoverState::new(pos, Some(cmd.target), self.default_speed_per_tick)
@@ -229,17 +258,50 @@ impl Slice for MovementSlice {
             store.get(TRANSPORT_NETWORK_KEY).ok().flatten();
         let mut shaft_occupancy: BTreeMap<u32, u8> = BTreeMap::new();
 
+        // Collect entity IDs first so we can allocate request IDs cleanly without borrow conflicts.
+        let mover_ids: Vec<_> = self.movers.keys().copied().collect();
+        for entity in mover_ids {
+            let needs_req = if let Some(state) = self.movers.get_mut(&entity) {
+                if let Some(live_tf) = query.entity_transform(entity) {
+                    state.position = live_tf.position;
+                }
+                state.target.filter(|&target| {
+                    state.needs_repath
+                        && state.pending_path_request_id.is_none()
+                        && state.position.distance(target) > HORIZ_EPS
+                })
+            } else {
+                None
+            };
+            if let Some(target) = needs_req {
+                let req_id = self.allocate_path_request_id();
+                let stats_snap = store.get(entity_stat_snapshot_key(entity)).ok().flatten();
+                if let Some(state) = self.movers.get_mut(&entity) {
+                    state.pending_path_request_id = Some(req_id);
+                    state.needs_repath = false;
+                    out.push_command(CoreCommand::RequestAsyncPath(make_async_path_request(
+                        req_id,
+                        entity,
+                        state,
+                        target,
+                        stats_snap.as_ref(),
+                        network.as_ref(),
+                    )));
+                }
+            }
+        }
+
         for (&entity, state) in &mut self.movers {
-            let Some(target) = state.target else {
+            let Some(final_target) = state.target else {
                 continue;
             };
-            if let Some(live_tf) = query.entity_transform(entity) {
-                state.position = live_tf.position;
-            }
 
-            let dist = state.position.distance(target);
-            if dist <= f32::EPSILON {
+            let dist_to_final = state.position.distance(final_target);
+            if dist_to_final <= f32::EPSILON {
                 state.target = None;
+                state.cached_path = None;
+                state.pending_path_request_id = None;
+                state.needs_repath = false;
                 state.mode = VerticalTravelMode::Walking;
                 state.active_shaft_id = None;
                 state.last_vertical_speed = 0.0;
@@ -247,15 +309,40 @@ impl Slice for MovementSlice {
                 continue;
             }
 
-            let dy = target.y - state.position.y;
+            // Advance cached path waypoints when reached; follow the active waypoint if present.
+            let mut active_target = final_target;
+            let mut following_intermediate_waypoint = false;
+            if let Some(path) = state.cached_path.as_mut() {
+                while let Some(wp) = path.current_waypoint() {
+                    let wp_vec = if path.is_final_waypoint() {
+                        final_target
+                    } else {
+                        voxel_to_waypoint_vec3(wp)
+                    };
+                    let dx = (wp_vec.x - state.position.x).hypot(wp_vec.z - state.position.z);
+                    let dy = (wp_vec.y - state.position.y).abs();
+                    if !path.is_final_waypoint() && dx <= HORIZ_EPS && dy <= VERTICAL_EPS {
+                        path.next_index += 1;
+                    } else {
+                        active_target = wp_vec;
+                        following_intermediate_waypoint = !path.is_final_waypoint();
+                        break;
+                    }
+                }
+            }
+
+            let dy = active_target.y - state.position.y;
             if dy.abs() <= VERTICAL_EPS {
-                // Same-floor horizontal locomotion.
+                let dist = state.position.distance(active_target);
                 let next_pos = if dist <= state.speed_per_tick {
-                    state.target = None;
-                    target
+                    if !following_intermediate_waypoint {
+                        state.target = None;
+                        state.cached_path = None;
+                    }
+                    active_target
                 } else {
                     let ratio = state.speed_per_tick / dist;
-                    state.position.lerp(target, ratio)
+                    state.position.lerp(active_target, ratio)
                 };
                 state.position = next_pos;
                 state.mode = VerticalTravelMode::Walking;
@@ -283,7 +370,7 @@ impl Slice for MovementSlice {
             let best_shaft = network.as_ref().and_then(|net| {
                 net.best_shaft_for_with_occupancy(
                     state.position,
-                    target,
+                    final_target,
                     state.cargo,
                     &shaft_occupancy,
                 )
@@ -306,14 +393,15 @@ impl Slice for MovementSlice {
                 let next_pos = if horiz_dist > HORIZ_EPS {
                     step_horizontal(state.position, sx, sz, state.speed_per_tick)
                 } else {
-                    step_vertical(state.position, target.y, shaft_speed)
+                    step_vertical(state.position, final_target.y, shaft_speed)
                 };
                 state.position = next_pos;
                 state.mode = VerticalTravelMode::for_shaft(shaft.kind, going_up, shaft.powered);
                 state.active_shaft_id = Some(shaft.shaft_id);
                 state.last_vertical_speed = shaft_speed;
-                if next_pos.distance(target) <= f32::EPSILON {
+                if next_pos.distance(final_target) <= f32::EPSILON {
                     state.target = None;
+                    state.cached_path = None;
                 }
                 publish_status_if_needed(entity, state, store);
                 out.push_command(CoreCommand::MoveEntity(MoveEntityCmd {
@@ -326,15 +414,14 @@ impl Slice for MovementSlice {
                 continue;
             }
 
-            // No compatible shaft available: heavy freight cannot free-climb!
             if state.cargo == CargoClass::HeavyFreight {
                 state.mode = VerticalTravelMode::BlockedHeavyCargoNoLift;
                 state.active_shaft_id = None;
                 state.last_vertical_speed = 0.0;
                 if !state.rejection_reported
-                    && let Some(rej_shaft) = network
-                        .as_ref()
-                        .and_then(|net| net.heavy_cargo_rejecting_shaft(state.position.y, target.y))
+                    && let Some(rej_shaft) = network.as_ref().and_then(|net| {
+                        net.heavy_cargo_rejecting_shaft(state.position.y, final_target.y)
+                    })
                 {
                     state.rejection_reported = true;
                     out.push_contract_event(&TransportRejectedEvent {
@@ -348,7 +435,6 @@ impl Slice for MovementSlice {
                 continue;
             }
 
-            // Anatomy-driven vertical climbing/vaulting fallback (no ladders/stairs needed).
             if !climb_capable {
                 state.mode = VerticalTravelMode::BlockedMissingLimbs;
                 state.active_shaft_id = None;
@@ -357,13 +443,14 @@ impl Slice for MovementSlice {
                 continue;
             }
 
-            let next_pos = step_vertical(state.position, target.y, climb_speed);
+            let next_pos = step_vertical(state.position, active_target.y, climb_speed);
             state.position = next_pos;
             state.mode = VerticalTravelMode::Climbing;
             state.active_shaft_id = None;
             state.last_vertical_speed = climb_speed;
-            if next_pos.distance(target) <= f32::EPSILON {
+            if next_pos.distance(final_target) <= f32::EPSILON {
                 state.target = None;
+                state.cached_path = None;
             }
             publish_status_if_needed(entity, state, store);
             out.push_command(CoreCommand::MoveEntity(MoveEntityCmd {
