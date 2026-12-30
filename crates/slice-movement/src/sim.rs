@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chromaturm_slice_sdk::{
     ContractTopic, CoreCommand, CoreEvent, CorePrimitive, ElementRegistration, EventTopic,
     FallbackChain, MoveEntityCmd, RawTypedStore, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN,
@@ -225,6 +227,7 @@ impl Slice for MovementSlice {
 
         let network: Option<TransportNetworkSnapshot> =
             store.get(TRANSPORT_NETWORK_KEY).ok().flatten();
+        let mut shaft_occupancy: BTreeMap<u32, u8> = BTreeMap::new();
 
         for (&entity, state) in &mut self.movers {
             let Some(target) = state.target else {
@@ -277,9 +280,14 @@ impl Slice for MovementSlice {
                 evaluate_climb_speed(state.speed_per_tick, stats_snap.as_ref());
             state.climb_capable = climb_capable;
 
-            let best_shaft = network
-                .as_ref()
-                .and_then(|net| net.best_shaft_for(state.position, target, state.cargo));
+            let best_shaft = network.as_ref().and_then(|net| {
+                net.best_shaft_for_with_occupancy(
+                    state.position,
+                    target,
+                    state.cargo,
+                    &shaft_occupancy,
+                )
+            });
 
             let use_shaft = best_shaft.filter(|&(_, shaft_speed)| {
                 shaft_speed > climb_speed
@@ -288,6 +296,11 @@ impl Slice for MovementSlice {
             });
 
             if let Some((shaft, shaft_speed)) = use_shaft {
+                *shaft_occupancy.entry(shaft.shaft_id).or_insert(0) = shaft_occupancy
+                    .get(&shaft.shaft_id)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let (sx, sz) = shaft.entrance_xz();
                 let horiz_dist = (sx - state.position.x).hypot(sz - state.position.z);
                 let next_pos = if horiz_dist > HORIZ_EPS {

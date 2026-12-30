@@ -12,9 +12,9 @@ pub use commands::{
     TransportRejectedEvent,
 };
 pub use types::{
-    CargoClass, MOVEMENT_NAMESPACE, MovementStatusSnapshot, TRANSPORT_NAMESPACE,
-    TRANSPORT_NETWORK_KEY, TransportNetworkSnapshot, TransportRejectReason, TransportShaftDesc,
-    TransportShaftKind, VerticalTravelMode, entity_movement_status_key,
+    CargoClass, MAX_TRANSPORT_SHAFTS, MOVEMENT_NAMESPACE, MovementStatusSnapshot,
+    TRANSPORT_NAMESPACE, TRANSPORT_NETWORK_KEY, TransportNetworkSnapshot, TransportRejectReason,
+    TransportShaftDesc, TransportShaftKind, VerticalTravelMode, entity_movement_status_key,
 };
 
 #[cfg(test)]

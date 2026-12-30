@@ -827,6 +827,27 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         "higher Tempo must boost vertical climbing speed"
     );
 
+    // Park Runner A on its current floor so Runner B has sole claim on the capacity-1 Mag-Rail.
+    let runner_a_pos = session
+        .simulation()
+        .entities()
+        .get(actors.runner_a)
+        .unwrap()
+        .transform
+        .position;
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_a,
+                target: Vec3::new(
+                    runner_a_pos.x,
+                    runner_a_pos.y + climb_a.last_vertical_speed,
+                    runner_a_pos.z,
+                ),
+            },
+        )))
+        .expect("park Runner A before single-rider Mag-Rail check");
+
     // Register powered Mag-Rail shaft at (3, -1) -> Runner B zips UP fast via MagRailUp!
     session
         .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
@@ -843,10 +864,10 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         .expect("register powered Mag-Rail shaft");
     session
         .click(UiClick::StepFrames {
-            frames: 2,
+            frames: 3,
             dt_seconds: 0.05,
         })
-        .expect("step 2 frames on powered Mag-Rail");
+        .expect("step 3 frames on powered Mag-Rail");
     let mag_up = session
         .simulation()
         .store()
@@ -1520,9 +1541,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 50);
-    assert_eq!(exit_report.total_ticks, 51);
-    assert_eq!(exit_report.total_deltas_consumed, 51);
+    assert_eq!(exit_report.total_frames, 51);
+    assert_eq!(exit_report.total_ticks, 52);
+    assert_eq!(exit_report.total_deltas_consumed, 52);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");

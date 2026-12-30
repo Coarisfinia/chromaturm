@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{SliceError, Snapshot};
-use lib_transport_contract::{TransportNetworkSnapshot, TransportShaftDesc};
+use lib_transport_contract::{MAX_TRANSPORT_SHAFTS, TransportNetworkSnapshot, TransportShaftDesc};
 
 pub(crate) const SNAPSHOT_VERSION: u32 = 1;
 
@@ -57,7 +57,15 @@ impl TransportSlice {
             return Err(SliceError::new("truncated slice-transport snapshot"));
         }
         let count = u32::from_le_bytes(buf[0..4].try_into().expect("4")) as usize;
-        let expected = 4 + count * TransportShaftDesc::ENCODED_LEN;
+        if count > MAX_TRANSPORT_SHAFTS {
+            return Err(SliceError::new(
+                "slice-transport snapshot shaft count exceeds MAX_TRANSPORT_SHAFTS",
+            ));
+        }
+        let expected = count
+            .checked_mul(TransportShaftDesc::ENCODED_LEN)
+            .and_then(|n| n.checked_add(4))
+            .ok_or_else(|| SliceError::new("slice-transport snapshot length overflow"))?;
         if buf.len() != expected {
             return Err(SliceError::new("corrupt slice-transport snapshot length"));
         }

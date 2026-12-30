@@ -287,3 +287,79 @@ fn routes_mag_rail_powered_vs_unpowered_slide_and_pneumatic_heavy_rejection() {
         TransportRejectReason::OversizedHeavyCargo
     );
 }
+
+#[test]
+fn enforces_shaft_capacity_for_single_rider_tube_and_multi_pawn_freight_lift() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(MovementSlice::new(0.5)))
+        .expect("mount slice-movement");
+
+    for x in [10.5_f32, 11.0] {
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "slice_movement:runner_pawn".into(),
+            transform: Transform::from_xyz(x, 1.0, -0.5),
+            mesh: None,
+        }));
+    }
+    sim.sim_tick();
+    let p1 = sim.entity_ids()[0];
+    let p2 = sim.entity_ids()[1];
+
+    // Single capacity-1 PneumaticTube + capacity-4 FreightLift.
+    let net = TransportNetworkSnapshot {
+        shafts: vec![
+            TransportShaftDesc {
+                shaft_id: 2,
+                kind: TransportShaftKind::PneumaticTube,
+                x: 10,
+                z: -1,
+                min_y: 1,
+                max_y: 15,
+                powered: true,
+                capacity: 1,
+                active_riders: 0,
+            },
+            TransportShaftDesc {
+                shaft_id: 3,
+                kind: TransportShaftKind::FreightLift,
+                x: 16,
+                z: -1,
+                min_y: 1,
+                max_y: 15,
+                powered: true,
+                capacity: 4,
+                active_riders: 0,
+            },
+        ],
+    };
+    sim.store_mut().set(TRANSPORT_NETWORK_KEY, &net).unwrap();
+    for p in [p1, p2] {
+        sim.dispatch_contract_command(&SetMoveTarget {
+            entity: p,
+            target: Vec3::new(10.5, 14.0, -0.5),
+        });
+    }
+    sim.sim_tick();
+    sim.sim_tick();
+
+    let s1 = sim
+        .store()
+        .get(entity_movement_status_key(p1))
+        .unwrap()
+        .unwrap();
+    let s2 = sim
+        .store()
+        .get(entity_movement_status_key(p2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        s1.mode,
+        VerticalTravelMode::PneumaticTube,
+        "first pawn takes capacity-1 PneumaticTube"
+    );
+    assert_eq!(
+        s2.mode,
+        VerticalTravelMode::FreightLift,
+        "second simultaneous pawn spills over to capacity-4 FreightLift"
+    );
+}

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chromaturm_slice_sdk::{CodecError, EntityId, SchemaTyped, TypedKey, Vec3};
 
 /// Canonical Tier 3 `TypedStore` namespace owned by `slice-transport`.
@@ -300,11 +302,30 @@ impl TransportNetworkSnapshot {
         to: Vec3,
         cargo: CargoClass,
     ) -> Option<(TransportShaftDesc, f32)> {
+        self.best_shaft_for_with_occupancy(from, to, cargo, &BTreeMap::new())
+    }
+
+    /// Selects the fastest available transport shaft that still has spare `capacity` given
+    /// per-tick `occupancy` (`shaft_id -> current_riders`).
+    pub fn best_shaft_for_with_occupancy(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        cargo: CargoClass,
+        occupancy: &BTreeMap<u32, u8>,
+    ) -> Option<(TransportShaftDesc, f32)> {
         let going_up = to.y > from.y;
         let mut best: Option<(TransportShaftDesc, f32, f32)> = None;
 
         for &shaft in &self.shafts {
             if !shaft.covers_floors(from.y, to.y) {
+                continue;
+            }
+            let current_riders = occupancy
+                .get(&shaft.shaft_id)
+                .copied()
+                .unwrap_or(shaft.active_riders);
+            if current_riders >= shaft.capacity.max(1) {
                 continue;
             }
             let Some(speed) = shaft
@@ -379,7 +400,12 @@ impl SchemaTyped for TransportNetworkSnapshot {
                 "TransportNetworkSnapshot shaft count exceeds limit",
             ));
         }
-        let expected = 4 + count * TransportShaftDesc::ENCODED_LEN;
+        let expected = count
+            .checked_mul(TransportShaftDesc::ENCODED_LEN)
+            .and_then(|n| n.checked_add(4))
+            .ok_or(CodecError::InvalidValue(
+                "TransportNetworkSnapshot byte length overflow",
+            ))?;
         if bytes.len() < expected {
             return Err(CodecError::UnexpectedEof);
         }
