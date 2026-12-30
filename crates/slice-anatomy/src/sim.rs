@@ -12,19 +12,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, EntityId, RawTypedStore, SliceContractCommand, TAG_ACTOR_PAWN,
-    TickOutput, TypedStore, WorldQuery, decode_contract_events, fnv1a_64,
+    TickOutput, TypedStore, WorldQuery, decode_contract_commands, decode_contract_events,
+    entity_pawn_rig_key, fnv1a_64,
 };
-use lib_stat_contract::tags::{BANDWIDTH, STABILITY, TEMPO};
+use lib_render_desc::AttachmentDesc;
+use lib_stat_contract::tags::{BANDWIDTH, MOOD, STABILITY, TEMPO};
 use lib_stat_contract::{
-    ApplyStatModifierCmd, BodyPartId, RemoveStatModifierCmd, SetStatCmd, StatChangedEvent,
-    StatTableSnapshot, UnregisterStatCmd, entity_stat_snapshot_key,
+    ApplyStatModifierCmd, BodyPartId, RemoveRigAttachmentCmd, RemoveStatModifierCmd,
+    SetRigAttachmentCmd, SetStatCmd, StatChangedEvent, StatId, StatTableSnapshot,
+    UnregisterStatCmd, entity_stat_snapshot_key,
 };
 use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
-use crate::content::{body_part_contribution, build_register_cmd};
+use crate::content::{body_part_contribution, build_register_cmd, project_pawn_rig};
 use crate::state::{AnatomySlice, AppliedAnatomyBonuses};
 use crate::ui;
 use crate::{MODIFIER_ANATOMY_INTEGRITY, SLICE_ID};
+
+const STAT_CAFFEINATED: StatId = StatId::from_canonical_name("slice_coffee:caffeinated");
+const STAT_NANOMESH_ACTIVE: StatId = StatId::from_canonical_name("slice_nanomesh:active");
 
 /// Result of evaluating a pawn's anatomy tree in topological order.
 #[derive(Debug, Clone)]
@@ -90,8 +96,11 @@ impl AnatomySlice {
 
         let stat_changed_id = ContractTopic::of::<StatChangedEvent>().interface_id;
         let ui_updated_id = ContractTopic::of::<UiTreeUpdatedEvent>().interface_id;
+        let set_att_id = ContractTopic::of_command::<SetRigAttachmentCmd>().interface_id;
+        let remove_att_id = ContractTopic::of_command::<RemoveRigAttachmentCmd>().interface_id;
         let mut has_stat_changed = false;
         let mut has_ui_updated = false;
+        let mut has_att_cmds = false;
 
         for event in events {
             match event {
@@ -106,6 +115,8 @@ impl AnatomySlice {
                 }
                 CoreEvent::EntityDespawned(id) => {
                     self.applied.remove(id);
+                    self.attachments.remove(id);
+                    self.last_rig_hashes.remove(id);
                     if self.last_focused_pawn == Some(*id) {
                         ui_dirty = true;
                     }
@@ -119,6 +130,7 @@ impl AnatomySlice {
                         self.registered = false;
                         self.pending_unregister = false;
                         self.applied.clear();
+                        self.last_rig_hashes.clear();
                     }
                     self.last_emitted_ui_hash = None;
                     ui_dirty = true;
@@ -129,7 +141,37 @@ impl AnatomySlice {
                 CoreEvent::Contract(ev) if ev.interface_id == ui_updated_id => {
                     has_ui_updated = true;
                 }
+                CoreEvent::ContractCommand(cmd)
+                    if cmd.interface_id == set_att_id || cmd.interface_id == remove_att_id =>
+                {
+                    has_att_cmds = true;
+                }
                 _ => {}
+            }
+        }
+
+        if has_att_cmds {
+            for cmd in decode_contract_commands::<SetRigAttachmentCmd>(events)
+                .into_iter()
+                .flatten()
+            {
+                self.attachments
+                    .entry(cmd.entity)
+                    .or_default()
+                    .insert(cmd.attachment.attachment_id.clone(), cmd.attachment);
+                dirty_pawns.insert(cmd.entity);
+            }
+            for cmd in decode_contract_commands::<RemoveRigAttachmentCmd>(events)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(map) = self.attachments.get_mut(&cmd.entity) {
+                    map.remove(&cmd.attachment_id);
+                    if map.is_empty() {
+                        self.attachments.remove(&cmd.entity);
+                    }
+                    dirty_pawns.insert(cmd.entity);
+                }
             }
         }
 
@@ -164,7 +206,12 @@ impl AnatomySlice {
                 .into_iter()
                 .flatten()
             {
-                if BodyPartId::from_stat_id(ev.stat_id).is_some() {
+                let affects_rig = BodyPartId::from_stat_id(ev.stat_id).is_some()
+                    || ev.stat_id == MOOD.id()
+                    || ev.stat_id == STABILITY.id()
+                    || ev.stat_id == STAT_CAFFEINATED
+                    || ev.stat_id == STAT_NANOMESH_ACTIVE;
+                if affects_rig {
                     dirty_pawns.insert(ev.entity);
                     stat_overrides.insert((ev.entity, ev.stat_id), ev.new_value);
                 }
@@ -175,8 +222,12 @@ impl AnatomySlice {
         if saw_tick_started {
             self.applied
                 .retain(|&id, _| query.entity_transform(id).is_some());
+            self.attachments
+                .retain(|&id, _| query.entity_transform(id).is_some());
+            self.last_rig_hashes
+                .retain(|&id, _| query.entity_transform(id).is_some());
             for &pawn in &live_pawns {
-                if !self.applied.contains_key(&pawn) {
+                if !self.applied.contains_key(&pawn) || !self.last_rig_hashes.contains_key(&pawn) {
                     dirty_pawns.insert(pawn);
                 }
             }
@@ -200,6 +251,19 @@ impl AnatomySlice {
             if prev.is_none_or(|p| !p.approx_eq(eval.bonuses)) {
                 emit_bonus_modifiers(pawn, eval.bonuses, &mut out);
                 self.applied.insert(pawn, eval.bonuses);
+            }
+
+            let atts: Vec<AttachmentDesc> = self
+                .attachments
+                .get(&pawn)
+                .map(|m| m.values().cloned().collect())
+                .unwrap_or_default();
+            let rig = project_pawn_rig(&snap, &atts);
+            let rig_hash = rig.fnv1a_hash();
+            if self.last_rig_hashes.get(&pawn).copied() != Some(rig_hash)
+                && store.set(entity_pawn_rig_key(pawn), &rig).is_ok()
+            {
+                self.last_rig_hashes.insert(pawn, rig_hash);
             }
         }
 

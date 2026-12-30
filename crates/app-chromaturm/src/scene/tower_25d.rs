@@ -10,7 +10,7 @@ use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_render_desc::WeatherVisualState;
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
-use lib_stat_contract::{ApplyStatModifierCmd, SetStatCmd};
+use lib_stat_contract::{ApplyStatModifierCmd, SetRigAttachmentCmd, SetStatCmd};
 use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UI_TREE_KEY};
 use slice_acid_rain::{
     AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
@@ -19,7 +19,7 @@ use slice_anatomy::AnatomySlice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
-use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice};
+use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice, nanomesh_forearm_blade_attachment};
 use slice_needs::NeedsSlice;
 use slice_pawn_stats::PawnStatsSlice;
 use slice_stat_baseline::build_baseline_stats_slice;
@@ -283,6 +283,10 @@ pub fn build_tower_25d_scene(
         runner_ramen,
         anatomy_tags::HOLO_FACEPLATE,
         14.0,
+    ));
+    sim.dispatch_contract_command(&SetRigAttachmentCmd::new(
+        runner_ramen,
+        nanomesh_forearm_blade_attachment(),
     ));
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(

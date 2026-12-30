@@ -23,13 +23,14 @@ use chromaturm_core::{
 use chromaturm_shell::app_session::{
     ClickOutcome, SessionError, ShellAppSession, ShellSessionConfig,
 };
-use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh;
+use chromaturm_shell::renderer::entities::{DynamicVoxelMesh, build_dynamic_voxel_mesh};
 use chromaturm_shell::renderer::math::Vec3f;
+use chromaturm_shell::renderer::rig::append_procedural_pawn_rig;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::{Camera, RenderFrameInput, RendererBackend};
 use chromaturm_shell::ui::{AppScreen, UiClick};
 use chromaturm_shell::window::VisualScale;
-use lib_render_desc::WeatherVisualPhase;
+use lib_render_desc::{ExpressionVisual, SocketId, WeatherVisualPhase};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
 use lib_stat_contract::{BodyPartId, SetStatCmd, entity_stat_snapshot_key};
@@ -37,6 +38,7 @@ use lib_ui_contract::{SelectPawnCmd, UI_TREE_KEY, UiNode, UiSourceCardKind};
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
 use slice_movement::SetMoveTarget;
+use slice_nanomesh::nanomesh_forearm_blade_attachment;
 use slice_needs::{AVERAGE_MOOD_KEY, entity_needs_key};
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 
@@ -664,6 +666,77 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             ..
         } if (*hp - 14.0).abs() < 1e-3 && (*max_hp - 25.0).abs() < 1e-3
     ));
+
+    // -------------------------------------------------------------------------
+    // 6c. Procedural Pawn Rig, 3-Tier Dynamic Socket Anchors & OLED Holo-Faceplate (Issue #20):
+    //     - Verify RenderDelta carried Runner A's PawnRigSnapshot into RenderDeltaConsumer
+    //     - Verify missing LeftHand omits LeftHand + all 5 left fingers from emitted primitives
+    //     - Verify Nanomesh shifts RightArm outer_skin_point outward for OuterSkinPoint attachments
+    //     - Verify HoloFaceplateState reflects damaged 14/25 amber visor tint & glitching
+    // -------------------------------------------------------------------------
+    let runner_a_rig = session
+        .render_consumer()
+        .renderable(actors.runner_a)
+        .expect("Runner A renderable")
+        .procedural_rig
+        .clone()
+        .expect("PawnRigSnapshot must arrive in RenderDeltaConsumer via RenderDelta::rig_updates");
+    assert!(!runner_a_rig.is_socket_present(SocketId::LeftHand));
+    assert!(runner_a_rig.faceplate.is_damaged());
+    assert!(
+        runner_a_rig.faceplate.damage_ratio > 0.40 && runner_a_rig.faceplate.damage_ratio < 0.50,
+        "14/25 HoloFaceplate must report ~0.44 damage_ratio (got {})",
+        runner_a_rig.faceplate.damage_ratio
+    );
+    assert!(
+        runner_a_rig.faceplate.visor_rgb()[0] > 0.9 && runner_a_rig.faceplate.visor_rgb()[1] > 0.4,
+        "damaged HoloFaceplate must shift to amber warning visor tint"
+    );
+    assert!(
+        runner_a_rig.global_dermal_offset > 0.02,
+        "active Dermal Nanomesh must shift global_dermal_offset outward"
+    );
+
+    // Compare RightArm outer_skin_point with Nanomesh active vs bare skin on a forearm blade.
+    let blade = nanomesh_forearm_blade_attachment();
+    let blade_origin_nanomesh = runner_a_rig.attachment_pawn_origin(&blade);
+    let mut bare_rig = runner_a_rig.clone();
+    bare_rig.global_dermal_offset = 0.0;
+    let blade_origin_bare = bare_rig.attachment_pawn_origin(&blade);
+    assert!(
+        blade_origin_nanomesh[0] > blade_origin_bare[0] + 0.02,
+        "Nanomesh must dynamically shift RightArm OuterSkinPoint attachment outward"
+    );
+
+    let mut rig_check_mesh = DynamicVoxelMesh::default();
+    let pawn_prefab = session
+        .prefab_registry()
+        .resolve("slice_movement:runner_pawn", &[]);
+    let rig_stats = append_procedural_pawn_rig(
+        &mut rig_check_mesh,
+        Vec3f::ZERO,
+        &runner_a_rig,
+        ExpressionVisual::Neutral,
+        pawn_prefab,
+        session.material_palette().effects(),
+        false,
+    );
+    assert!(rig_stats.faceplate_emitted);
+    assert!(rig_stats.sockets_emitted.contains(&SocketId::LeftArm));
+    assert!(rig_stats.sockets_emitted.contains(&SocketId::RightHand));
+    for missing_socket in [
+        SocketId::LeftHand,
+        SocketId::LeftThumb,
+        SocketId::LeftIndexFinger,
+        SocketId::LeftMiddleFinger,
+        SocketId::LeftRingFinger,
+        SocketId::LeftPinkyFinger,
+    ] {
+        assert!(
+            !rig_stats.sockets_emitted.contains(&missing_socket),
+            "procedural rig must omit {missing_socket:?} when LeftHand HP == 0"
+        );
+    }
 
     // -------------------------------------------------------------------------
     // 7. Perf Analyzer HUD + 200+ Pawn Multi-Block Stress Phase (Milestone 4a)

@@ -14,7 +14,10 @@ mod sim;
 mod state;
 pub mod ui;
 
-pub use content::{BodyPartContribution, body_part_contribution, subtree_full_contribution};
+pub use content::{
+    BodyPartContribution, NANOMESH_DERMAL_OFFSET_METERS, body_part_contribution, project_pawn_rig,
+    subtree_full_contribution,
+};
 pub use state::{AnatomySlice, AppliedAnatomyBonuses};
 pub use ui::ANATOMY_PANEL_ID;
 
@@ -22,7 +25,7 @@ use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, EventTopic, RawTypedStore, Slice, SliceError, Snapshot, TickOutput,
     WorldQuery,
 };
-use lib_stat_contract::StatChangedEvent;
+use lib_stat_contract::{RemoveRigAttachmentCmd, SetRigAttachmentCmd, StatChangedEvent};
 use lib_ui_contract::UiTreeUpdatedEvent;
 
 pub const SLICE_ID: &str = "slice-anatomy";
@@ -47,6 +50,14 @@ impl Slice for AnatomySlice {
             ContractTopic::of::<UiTreeUpdatedEvent>(),
         ];
         SUBS
+    }
+
+    fn handled_contract_commands(&self) -> &[ContractTopic] {
+        const CMDS: &[ContractTopic] = &[
+            ContractTopic::of_command::<SetRigAttachmentCmd>(),
+            ContractTopic::of_command::<RemoveRigAttachmentCmd>(),
+        ];
+        CMDS
     }
 
     fn on_tick(

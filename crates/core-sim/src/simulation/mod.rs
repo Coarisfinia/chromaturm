@@ -153,6 +153,8 @@ pub struct Simulation {
     external_commands: Vec<CoreCommand>,
     /// Rolling per-tick & per-slice performance telemetry tracker (Milestone 4a).
     perf: PerfTracker,
+    /// Last emitted `PawnRigSnapshot` FNV-1a hash per entity (diffed into `RenderDelta::rig_updates`).
+    last_rig_hashes: BTreeMap<EntityId, u64>,
 }
 
 impl Default for Simulation {
@@ -214,6 +216,7 @@ impl Simulation {
             last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
             perf: PerfTracker::default(),
+            last_rig_hashes: BTreeMap::new(),
         }
     }
 

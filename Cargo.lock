@@ -396,6 +396,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
  "lib-crypto",
+ "lib-render-desc",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",
@@ -422,6 +423,9 @@ dependencies = [
 [[package]]
 name = "chromaturm-slice-sdk"
 version = "0.1.0"
+dependencies = [
+ "lib-render-desc",
+]
 
 [[package]]
 name = "clipboard-win"
@@ -1629,6 +1633,7 @@ name = "lib-stat-contract"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+ "lib-render-desc",
 ]
 
 [[package]]
@@ -2798,6 +2803,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-render-desc",
  "lib-stat-contract",
  "lib-ui-contract",
 ]
@@ -2831,6 +2837,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-render-desc",
  "lib-stat-contract",
 ]
 

@@ -321,6 +321,28 @@ impl SchemaTyped for String {
     }
 }
 
+impl SchemaTyped for lib_render_desc::PawnRigSnapshot {
+    const SCHEMA_NAME: &'static str = "chromaturm:render_desc/pawn_rig_snapshot:v1";
+
+    fn encode(&self) -> Vec<u8> {
+        self.encode_bytes()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        Self::decode_bytes(bytes).map_err(CodecError::InvalidValue)
+    }
+}
+
+/// Returns the canonical Tier 3 [`TypedKey`] storing `entity`'s projected [`lib_render_desc::PawnRigSnapshot`].
+pub const fn entity_pawn_rig_key(
+    entity: crate::EntityId,
+) -> TypedKey<lib_render_desc::PawnRigSnapshot> {
+    TypedKey::new(
+        lib_render_desc::PAWN_RIG_NAMESPACE,
+        fnv1a_64_pair(lib_render_desc::PAWN_RIG_KEY_SALT, entity.to_u64()),
+    )
+}
+
 impl SchemaTyped for Vec<u8> {
     const SCHEMA_NAME: &'static str = "chromaturm:prim/bytes:v1";
 

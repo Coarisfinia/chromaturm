@@ -8,6 +8,7 @@ pub mod entities;
 pub mod math;
 pub mod mesher;
 pub mod png;
+pub mod rig;
 pub mod software;
 pub mod wgpu_backend;
 

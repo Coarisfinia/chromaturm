@@ -7,6 +7,7 @@ description = "Pure shared Tier 3/4 contract primitives for Chromaturm's domain-
 
 [dependencies]
 chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
 
 [lints]
 workspace = true

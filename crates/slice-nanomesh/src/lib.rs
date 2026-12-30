@@ -17,14 +17,20 @@ use chromaturm_slice_sdk::{
     FallbackChain, RawTypedStore, SliceBuilder, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
     TypedStore, WorldQuery,
 };
+use lib_render_desc::{
+    AttachmentDesc, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketId, SocketZone,
+};
 use lib_stat_contract::tags::{BANDWIDTH, HEALTH, STABILITY};
 use lib_stat_contract::{
-    ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, RemoveStatModifierCmd, StatKey, StatTag,
-    UnregisterStatCmd, define_stat_tag, entity_stat_snapshot_key,
+    ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, RemoveRigAttachmentCmd,
+    RemoveStatModifierCmd, SetRigAttachmentCmd, StatKey, StatTag, UnregisterStatCmd,
+    define_stat_tag, entity_stat_snapshot_key,
 };
 
 pub const SLICE_ID: &str = "slice-nanomesh";
 pub const ELEMENT_DERMAL_NANOMESH: &str = "slice_nanomesh:dermal_nanomesh";
+pub const ATTACHMENT_NANOMESH_DERMAL: &str = "slice_nanomesh:dermal_weave";
+pub const ATTACHMENT_FOREARM_BLADE: &str = "slice_nanomesh:forearm_blade";
 pub const MODIFIER_NANOMESH_STABILITY: &str = "nanomesh_stability";
 pub const MODIFIER_NANOMESH_BANDWIDTH: &str = "nanomesh_bandwidth_load";
 
@@ -51,6 +57,49 @@ define_stat_tag!(
 pub const NANOMESH_ACTIVE: StatKey<NanomeshActive> = StatKey::new();
 /// Semantic alias for [`NANOMESH_ACTIVE`] emphasizing physical equipment durability HP (`0..=30`).
 pub const NANOMESH_HP: StatKey<NanomeshActive> = NANOMESH_ACTIVE;
+
+/// Pure-Rust primitive-kitbash descriptor (~10 LOC) for the metallic/emissive Dermal Nanomesh
+/// subdermal collar & chest weave anchored to `Torso::OuterSkinPoint`.
+pub fn nanomesh_dermal_attachment() -> AttachmentDesc {
+    AttachmentDesc::new(
+        ATTACHMENT_NANOMESH_DERMAL,
+        SocketId::Torso,
+        SocketAnchorTier::OuterSkinPoint,
+    )
+    .with_zone(SocketZone::TorsoFront)
+    .with_stack_layer(0, 0.008)
+    .with_dermal_offset(0.008)
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::Box, [0.34, 0.06, 0.03], 2)
+            .with_offset([0.0, 0.22, 0.015]),
+    )
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::TaperedPrism, [0.18, 0.22, 0.025], 3)
+            .with_offset([0.0, 0.02, 0.02])
+            .with_emissive([0.08, 0.90, 1.0]),
+    )
+}
+
+/// Pure-Rust primitive-kitbash augment (~10 LOC): a cyberpunk forearm mantis blade anchored to
+/// `RightArm::OuterSkinPoint` (`ForearmOuter` zone), dynamically clearing the skin whenever `Nanomesh` is installed.
+pub fn nanomesh_forearm_blade_attachment() -> AttachmentDesc {
+    AttachmentDesc::new(
+        ATTACHMENT_FOREARM_BLADE,
+        SocketId::RightArm,
+        SocketAnchorTier::OuterSkinPoint,
+    )
+    .with_zone(SocketZone::ForearmOuter)
+    .with_stack_layer(10, 0.020)
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::Box, [0.035, 0.14, 0.055], 2)
+            .with_offset([0.018, 0.04, 0.0]),
+    )
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::Wedge, [0.022, 0.24, 0.050], 3)
+            .with_offset([0.045, -0.08, 0.03])
+            .with_emissive([0.10, 0.94, 1.0]),
+    )
+}
 
 /// Co-located pure-Rust [`ContentEntry`] for `slice_nanomesh:dermal_nanomesh`.
 #[derive(Debug, Default)]
@@ -192,6 +241,10 @@ impl ContentEntry for NanomeshImplantEntry {
                     MODIFIER_NANOMESH_BANDWIDTH,
                     SLICE_ID,
                 ));
+                out.push_contract_command(&RemoveRigAttachmentCmd::new(
+                    pawn,
+                    ATTACHMENT_NANOMESH_DERMAL,
+                ));
             }
             out.push_contract_command(&UnregisterStatCmd::new(NANOMESH_ACTIVE, SLICE_ID));
             out.push_contract_command(&UnregisterStatCmd::new(HEALTH, SLICE_ID));
@@ -240,6 +293,10 @@ impl ContentEntry for NanomeshImplantEntry {
                         None,
                         SLICE_ID,
                     ));
+                    out.push_contract_command(&SetRigAttachmentCmd::new(
+                        pawn,
+                        nanomesh_dermal_attachment(),
+                    ));
                 }
             } else if self.active_pawns.remove(&pawn) {
                 out.push_contract_command(&RemoveStatModifierCmd::new(
@@ -253,6 +310,10 @@ impl ContentEntry for NanomeshImplantEntry {
                     BANDWIDTH,
                     MODIFIER_NANOMESH_BANDWIDTH,
                     SLICE_ID,
+                ));
+                out.push_contract_command(&RemoveRigAttachmentCmd::new(
+                    pawn,
+                    ATTACHMENT_NANOMESH_DERMAL,
                 ));
             }
         }

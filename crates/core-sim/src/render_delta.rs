@@ -9,6 +9,7 @@ use std::sync::Arc;
 use chromaturm_slice_sdk::{
     ChunkCoord, EntityId, ExpressionId, RenderMeshId, SparkEffectEvent, Transform, Vec3,
 };
+use lib_render_desc::PawnRigSnapshot;
 
 use crate::voxel::{CHUNK_VOLUME, VoxelChunk};
 
@@ -58,6 +59,14 @@ pub struct LightDelta {
     pub radius: f32,
 }
 
+/// Stat-driven procedural pawn rig update emitted whenever a pawn's anatomy, augments,
+/// or OLED holo-faceplate state changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PawnRigDelta {
+    pub entity: EntityId,
+    pub rig: PawnRigSnapshot,
+}
+
 /// Complete typed delta buffer emitted by the Thin Core at the end of Tick `tick`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RenderDelta {
@@ -65,6 +74,7 @@ pub struct RenderDelta {
     pub dirty_chunks: Vec<DirtyChunkSnapshot>,
     pub transform_updates: Vec<TransformDelta>,
     pub expression_updates: Vec<ExpressionDelta>,
+    pub rig_updates: Vec<PawnRigDelta>,
     pub spawned_renderables: Vec<RenderableSpawn>,
     pub despawned_entities: Vec<EntityId>,
     pub spark_effects: Vec<SparkEffectEvent>,
@@ -83,6 +93,7 @@ impl RenderDelta {
         self.dirty_chunks.is_empty()
             && self.transform_updates.is_empty()
             && self.expression_updates.is_empty()
+            && self.rig_updates.is_empty()
             && self.spawned_renderables.is_empty()
             && self.despawned_entities.is_empty()
             && self.spark_effects.is_empty()
@@ -94,7 +105,7 @@ impl RenderDelta {
     /// Uses fixed wire widths (independent of target pointer size or struct padding) so
     /// perf work-counter assertions produce identical byte counts across every CPU/CI host.
     pub fn estimated_serialized_bytes(&self) -> u64 {
-        const HEADER_BYTES: u64 = 8 + 7 * 4; // tick (u64) + 7 vec length prefixes (u32)
+        const HEADER_BYTES: u64 = 8 + 8 * 4; // tick (u64) + 8 vec length prefixes (u32)
         const CHUNK_VOXEL_BYTES: u64 = (CHUNK_VOLUME as u64) * 2; // u16 VoxelMaterialId per voxel
         const TRANSFORM_BYTES: u64 = 12 + 16 + 12; // Vec3 + Quat + Vec3
         const TRANSFORM_DELTA_BYTES: u64 = 8 + 2 * TRANSFORM_BYTES; // EntityId + prev + curr
@@ -115,6 +126,11 @@ impl RenderDelta {
         total = total.saturating_add((self.transform_updates.len() as u64) * TRANSFORM_DELTA_BYTES);
         total =
             total.saturating_add((self.expression_updates.len() as u64) * EXPRESSION_DELTA_BYTES);
+        for rig_delta in &self.rig_updates {
+            total = total
+                .saturating_add(ENTITY_ID_BYTES)
+                .saturating_add(rig_delta.rig.estimated_wire_bytes());
+        }
 
         for spawn in &self.spawned_renderables {
             let mut bytes = ENTITY_ID_BYTES + TRANSFORM_BYTES + 1;

@@ -2,14 +2,14 @@ use std::time::Instant;
 
 use chromaturm_slice_sdk::{
     CoreCommand, CoreEvent, EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent,
-    ItemDispensedEvent, ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent,
-    Vec3, VoxelChangedEvent,
+    ItemDispensedEvent, RawTypedStore, ReservationDeniedEvent, ReservationGrantedEvent,
+    ReservationReleasedEvent, SchemaTyped, Vec3, VoxelChangedEvent, entity_pawn_rig_key, fnv1a_64,
 };
 
 use crate::bus::CommandBatch;
 use crate::perf::{RenderDeltaMetrics, TickWorkCounters};
 use crate::render_delta::{
-    ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
+    ExpressionDelta, LightDelta, PawnRigDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
 
 use super::{
@@ -221,6 +221,26 @@ impl Simulation {
 
         // Commit staged TypedStore writes atomically at tick boundary.
         let kv_stats = self.store.commit_tick();
+
+        // Diff committed procedural pawn rig snapshots into `RenderDelta::rig_updates`.
+        // Hash raw committed bytes first so unchanged rigs incur zero decode/re-encode work.
+        self.last_rig_hashes
+            .retain(|&id, _| self.entities.is_alive(id));
+        for record in self.entities.iter() {
+            let header = entity_pawn_rig_key(record.id).to_header();
+            if let Ok(Some(raw_bytes)) = self.store.get_raw(&header) {
+                let hash = fnv1a_64(&raw_bytes);
+                if self.last_rig_hashes.get(&record.id).copied() != Some(hash)
+                    && let Ok(rig) = lib_render_desc::PawnRigSnapshot::decode(&raw_bytes)
+                {
+                    self.last_rig_hashes.insert(record.id, hash);
+                    delta.rig_updates.push(PawnRigDelta {
+                        entity: record.id,
+                        rig,
+                    });
+                }
+            }
+        }
 
         // Drain dirty voxel chunks as COW snapshots into RenderDelta and advance tick counter.
         delta.dirty_chunks = self.voxels.take_dirty_chunk_snapshots();
