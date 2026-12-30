@@ -8,10 +8,12 @@ use app_cli::changelog;
 use app_cli::checks::{CheckConfig, format_check_suite, run_all_checks};
 use app_cli::commands::{ImportAssetOptions, format_slices_table, import_asset, list_slices};
 use app_cli::determinism::check_determinism;
+use app_cli::file_allowlist::check_files;
 use app_cli::glb::{format_inspection_report, inspect_glb_file};
 use app_cli::guardrails::{check_assets, format_check_all, format_guardrail_report, run_check_all};
 use app_cli::supply_chain::check_supply_chain;
 use app_cli::ui_hygiene::check_ui_hygiene;
+use app_cli::wasi_build;
 
 fn print_usage() {
     eprintln!(
@@ -55,8 +57,14 @@ Subcommands:
   check-supply-chain [--workspace-root <dir>] [--json]
       Verify SHA-pinned Actions, read-only permissions, 7-day cooldowns, deny/vet/renovate, and manifests.
 
+  check-files [--workspace-root <dir>] [--json]
+      Verify every workspace file matches the strict default-deny allowlist.
+
   check-all [--workspace-root <dir>] [--json]
-      Run check-assets, check-determinism, check-ui-hygiene, and check-supply-chain (exits non-zero on failure).
+      Run check-assets, check-determinism, check-ui-hygiene, check-supply-chain, and check-files.
+
+  build-slices-wasi [--out <dir>] [--release | --debug] [--offline] [--dry-run] [--workspace-root <dir>]
+      Build WASI 0.3 slice components and stage the runtime slice layout.
 
   changelog [--from <ref>] [--to <ref>] [--tag <name>] [--repo-url <url>] [--checksums <path>] [--output <path>]
       Generate clean Markdown release notes from git history and optional SHA256SUMS.txt."
@@ -83,7 +91,9 @@ fn main() -> ExitCode {
         "check-determinism" => cmd_guardrail(&args[1..], "check-determinism"),
         "check-ui-hygiene" => cmd_guardrail(&args[1..], "check-ui-hygiene"),
         "check-supply-chain" => cmd_guardrail(&args[1..], "check-supply-chain"),
+        "check-files" => cmd_guardrail(&args[1..], "check-files"),
         "check-all" => cmd_guardrail(&args[1..], "check-all"),
+        "build-slices-wasi" => wasi_build::run_cli(&args[1..]),
         "changelog" => changelog::run_cli(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
@@ -264,6 +274,19 @@ fn cmd_check_glb(args: &[String]) -> ExitCode {
     }
 }
 
+fn next_flag_val<'a>(
+    args: &'a [String],
+    i: &mut usize,
+    flag: &str,
+) -> Result<&'a String, ExitCode> {
+    let Some(val) = args.get(*i + 1) else {
+        eprintln!("error: missing value for {flag}");
+        return Err(ExitCode::from(2));
+    };
+    *i += 1;
+    Ok(val)
+}
+
 fn cmd_import_asset(args: &[String]) -> ExitCode {
     let mut source_glb: Option<PathBuf> = None;
     let mut slice_id: Option<String> = None;
@@ -278,47 +301,27 @@ fn cmd_import_asset(args: &[String]) -> ExitCode {
     while i < args.len() {
         let arg = &args[i];
         match arg.as_str() {
-            "--slice" => {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!("error: missing value for --slice");
-                    return ExitCode::from(2);
-                };
-                slice_id = Some(val.clone());
-                i += 1;
-            }
-            "--name" => {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!("error: missing value for --name");
-                    return ExitCode::from(2);
-                };
-                name = Some(val.clone());
-                i += 1;
-            }
-            "--assets-root" => {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!("error: missing value for --assets-root");
-                    return ExitCode::from(2);
-                };
-                assets_root = Some(PathBuf::from(val));
-                i += 1;
-            }
+            "--slice" => match next_flag_val(args, &mut i, "--slice") {
+                Ok(v) => slice_id = Some(v.clone()),
+                Err(code) => return code,
+            },
+            "--name" => match next_flag_val(args, &mut i, "--name") {
+                Ok(v) => name = Some(v.clone()),
+                Err(code) => return code,
+            },
+            "--assets-root" => match next_flag_val(args, &mut i, "--assets-root") {
+                Ok(v) => assets_root = Some(PathBuf::from(v)),
+                Err(code) => return code,
+            },
             "--skip-checks" => skip_checks = true,
-            "--provenance" => {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!("error: missing value for --provenance");
-                    return ExitCode::from(2);
-                };
-                provenance = Some(val.clone());
-                i += 1;
-            }
-            "--license" => {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!("error: missing value for --license");
-                    return ExitCode::from(2);
-                };
-                license = Some(val.clone());
-                i += 1;
-            }
+            "--provenance" => match next_flag_val(args, &mut i, "--provenance") {
+                Ok(v) => provenance = Some(v.clone()),
+                Err(code) => return code,
+            },
+            "--license" => match next_flag_val(args, &mut i, "--license") {
+                Ok(v) => license = Some(v.clone()),
+                Err(code) => return code,
+            },
             "-h" | "--help" => {
                 print_usage();
                 return ExitCode::SUCCESS;
@@ -431,6 +434,7 @@ fn cmd_guardrail(args: &[String], cmd: &str) -> ExitCode {
         "check-determinism" => check_determinism(&workspace_root),
         "check-ui-hygiene" => check_ui_hygiene(&workspace_root),
         "check-supply-chain" => check_supply_chain(&workspace_root),
+        "check-files" => check_files(&workspace_root),
         _ => unreachable!(),
     };
     match res {
