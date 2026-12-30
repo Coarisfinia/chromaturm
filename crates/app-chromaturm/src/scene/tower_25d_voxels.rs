@@ -305,10 +305,7 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
     }
 }
 
-/// Equips the focused showcase runner in the 2.5D tower diorama with a multi-material
-/// `BallisticVest` (`60% Steel + 40% Synthweave`), `CourierPack` on `TorsoBack` containing a
-/// `Steel Field Kit`, and `FingerlessGloves` (`10%` finger coverage) so both the procedural rig
-/// and the vertical `INVENTORY` HUD panel showcase live storage & material derivation.
+/// Equips the focused showcase runner in the 2.5D tower diorama with multi-material gear.
 pub fn equip_tower_showcase_gear(
     sim: &mut chromaturm_core::Simulation,
     runner: chromaturm_core::EntityId,
@@ -394,11 +391,9 @@ pub fn equip_tower_showcase_gear(
     });
 }
 
-/// Enqueues showcase colony jobs so `slice-jobs` demonstrates live priority assignment
-/// and renders its Approach B `JOBS` HUD panel docked on the right side.
+/// Enqueues showcase colony jobs for the right-docked `JOBS` HUD panel.
 pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromaturm_core::EntityId) {
     use lib_jobs_contract::{EnqueueJobCmd, JobId, JobKind, JobPriority, JobSpec};
-
     sim.dispatch_contract_command(&EnqueueJobCmd {
         spec: JobSpec {
             job_id: JobId::new(101),
@@ -425,8 +420,7 @@ pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromatu
     });
 }
 
-/// Seeds realistic showcase provenance lineage entries on the focused runner so the
-/// Approach B `PROVENANCE` accordion panel displays persistent cyberpunk history live.
+/// Seeds realistic showcase provenance lineage entries on the focused runner.
 pub(super) fn seed_tower_showcase_provenance(
     sim: &mut Simulation,
     runner: chromaturm_core::EntityId,
@@ -436,7 +430,6 @@ pub(super) fn seed_tower_showcase_provenance(
         cyberpunk_day_tick,
     };
     use lib_stat_contract::BodyPartId;
-
     sim.dispatch_contract_command(&AssignEntityNameCmd::new(
         runner,
         "Kira \"Wire\"",
@@ -465,9 +458,9 @@ pub(super) fn seed_tower_showcase_vending(
     living_id: Option<chromaturm_core::EntityId>,
 ) {
     use chromaturm_core::EntityId;
+    use lib_firmware_contract::{EmitterSourceKind, FirmwareStrain, RegisterFirmwareEmitterCmd};
     use lib_inventory_contract::EntityLocation;
     use lib_vending_contract::{RegisterVendingMachineCmd, VendingMachineKind, VendingStockItem};
-
     let item = |id: u64, name: &str, price: u32| {
         VendingStockItem::new(EntityId::from_u64(id), name, price)
     };
@@ -492,4 +485,13 @@ pub(super) fn seed_tower_showcase_vending(
             stock: vec![item(0x3503, "Kuroda Energy Shot", 55)],
         });
     }
+    sim.dispatch_contract_command(&RegisterFirmwareEmitterCmd {
+        emitter_id: ancient_id,
+        source_kind: EmitterSourceKind::MalfunctioningMachine,
+        label: "OmniVend Rogue Beacon".into(),
+        strain: FirmwareStrain::ViralAdware,
+        radius_tiles: 3.5,
+        signal_strength: 85,
+        ttl_ticks: None,
+    });
 }

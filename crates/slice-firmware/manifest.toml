@@ -1,0 +1,10 @@
+id = "slice-firmware"
+version = "0.1.0"
+description = "Firmware & Signal Ecology: wireless rogue firmware contagion, OLED Holo-Faceplate corruption, live Netrunner patching, and friendly chrome overclocking"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_firmware:rogue_signal_beacon"
+tags = ["wireless_emitter", "cyberpunk_prop", "powered_electronic"]
+fallbacks = ["tag:powered_electronic", "core:prop_static"]

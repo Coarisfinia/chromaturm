@@ -22,6 +22,7 @@ use slice_coffee::build_coffee_slice;
 use slice_common_sense::CommonSenseSlice;
 use slice_disassembly::DisassemblySlice;
 use slice_faulty_vending::{FaultyVendingSlice, VENDING_MALFUNCTIONS_KEY};
+use slice_firmware::FirmwareSlice;
 use slice_inventory::InventorySlice;
 use slice_jobs::JobsSlice;
 use slice_movement::MovementSlice;
@@ -40,8 +41,8 @@ use slice_worldgen::WorldgenSlice;
 
 pub use crate::catalog_prefabs::build_prefab_registry;
 
-/// Ordered canonical IDs of the twenty-two uniform workspace vertical slices.
-pub const WORKSPACE_SLICE_IDS: [&str; 22] = [
+/// Ordered canonical IDs of the twenty-three uniform workspace vertical slices.
+pub const WORKSPACE_SLICE_IDS: [&str; 23] = [
     "slice-voxel-build",
     "slice-movement",
     "slice-needs",
@@ -64,6 +65,7 @@ pub const WORKSPACE_SLICE_IDS: [&str; 22] = [
     "slice-common-sense",
     "slice-provenance",
     "slice-vending",
+    "slice-firmware",
 ];
 
 /// Canonical telemetry counter/gauge keys exposed by the native catalog's HUD telemetry reader.
@@ -316,6 +318,9 @@ pub fn build_native_slice_catalog(
             })),
             "slice-vending" => Some(Box::new(move || {
                 Box::new(VendingSlice::new()) as Box<dyn chromaturm_core::Slice>
+            })),
+            "slice-firmware" => Some(Box::new(move || {
+                Box::new(FirmwareSlice::new()) as Box<dyn chromaturm_core::Slice>
             })),
             _ => None,
         };
