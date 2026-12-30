@@ -54,7 +54,12 @@ impl DoorsSlice {
         } else {
             cmd.closed_material
         };
-        let exterior_revealed = cmd.initial_state.is_open() && cmd.linked_reveal_zone.is_some();
+        let already_revealed = self
+            .doors
+            .get(&cmd.door_id)
+            .is_some_and(|d| d.exterior_revealed);
+        let exterior_revealed =
+            already_revealed || (cmd.initial_state.is_open() && cmd.linked_reveal_zone.is_some());
         let record = DoorRecord {
             door_id: cmd.door_id,
             label: cmd.label,
@@ -67,7 +72,10 @@ impl DoorsSlice {
             closed_material,
         };
         Self::emit_passability_voxels(&record, out);
-        if exterior_revealed && let Some(zone) = record.linked_reveal_zone {
+        if exterior_revealed
+            && !already_revealed
+            && let Some(zone) = record.linked_reveal_zone
+        {
             self.zones_revealed = self.zones_revealed.saturating_add(1);
             out.push_contract_command(&RevealZoneCmd::new(zone.min_pos, zone.max_pos));
         }
@@ -100,14 +108,15 @@ impl DoorsSlice {
             if existing.desired_state == desired_state && existing.pawn_id == cmd.pawn_id {
                 return;
             }
-            // Cancel superseded order before issuing the replacement order.
+            // Cancel superseded order before issuing a replacement (or returning if already satisfied).
             self.orders_by_job.remove(&existing_job_id);
             self.active_job_by_door.remove(&cmd.door_id);
             out.push_contract_command(&CancelJobCmd {
                 job_id: existing_job_id,
             });
-        } else if door.state == desired_state {
-            // Already in the desired state with no conflicting pending order.
+        }
+        if door.state == desired_state {
+            // Door is already in the requested state; do not queue a redundant toggle job.
             return;
         }
 
@@ -187,12 +196,20 @@ impl DoorsSlice {
     }
 
     fn handle_entity_despawned(&mut self, dead: EntityId, out: &mut TickOutput) {
-        // Remove door if it was despawned, cancelling any pending order on it.
-        if self.doors.remove(&dead).is_some()
-            && let Some(job_id) = self.active_job_by_door.remove(&dead)
-        {
-            self.orders_by_job.remove(&job_id);
-            out.push_contract_command(&CancelJobCmd { job_id });
+        // Remove door if it was despawned, clearing any closed bulkhead voxels and pending order.
+        if let Some(removed) = self.doors.remove(&dead) {
+            if removed.state.is_closed() {
+                for dy in 0..i32::from(removed.height_voxels) {
+                    out.push_command(CoreCommand::SetVoxel(SetVoxelCmd {
+                        pos: VoxelPos::new(removed.pos.x, removed.pos.y + dy, removed.pos.z),
+                        material: 0,
+                    }));
+                }
+            }
+            if let Some(job_id) = self.active_job_by_door.remove(&dead) {
+                self.orders_by_job.remove(&job_id);
+                out.push_contract_command(&CancelJobCmd { job_id });
+            }
         }
 
         // Cancel any pending door orders assigned to a despawned pawn.

@@ -220,10 +220,14 @@ pub(crate) fn write_voxel(out: &mut Vec<u8>, pos: VoxelPos) {
 }
 
 pub(crate) fn write_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = u32::try_from(bytes.len().min(MAX_LABEL_LEN)).unwrap_or(0);
+    let mut end = s.len().min(MAX_LABEL_LEN);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bytes = &s.as_bytes()[..end];
+    let len = u32::try_from(bytes.len()).unwrap_or(0);
     out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&bytes[..len as usize]);
+    out.extend_from_slice(bytes);
 }
 
 pub(crate) fn write_opt_entity(out: &mut Vec<u8>, entity: Option<EntityId>) {

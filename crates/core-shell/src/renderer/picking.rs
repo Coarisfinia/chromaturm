@@ -166,6 +166,8 @@ pub fn pick_viewport_entity(
     alpha: f32,
 ) -> Option<ViewportPick> {
     let ray = screen_to_world_ray(camera, cursor.0, cursor.1, viewport.0, viewport.1);
+    let cutaway_limit = consumer.cutaway_y() as f32 + 0.05;
+    let front_z_limit = consumer.front_cutaway_z().map(|z| z as f32 + 0.95);
     let mut candidates = Vec::new();
 
     for (&entity_id, renderable) in consumer.renderables() {
@@ -176,6 +178,9 @@ pub fn pick_viewport_entity(
                     .unwrap_or(renderable.curr_transform)
                     .position,
             );
+            if pos.y > cutaway_limit || front_z_limit.is_some_and(|z_lim| pos.z > z_lim) {
+                continue;
+            }
             candidates.push(PickCandidate {
                 entity_id,
                 kind: PickTargetKind::Pawn,
@@ -189,6 +194,11 @@ pub fn pick_viewport_entity(
 
     if let Some(doors_snap) = doors {
         for door in &doors_snap.doors {
+            if (door.pos.y as f32) > cutaway_limit
+                || front_z_limit.is_some_and(|z_lim| (door.pos.z as f32) > z_lim)
+            {
+                continue;
+            }
             let min = Vec3f::new(
                 door.pos.x as f32 - 0.15,
                 door.pos.y as f32,

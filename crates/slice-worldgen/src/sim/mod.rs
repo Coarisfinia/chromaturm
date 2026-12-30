@@ -6,7 +6,7 @@
 
 mod fog;
 
-pub use fog::{flush_store_snapshots, reveal_fog, reveal_zone};
+pub use fog::{flush_store_snapshots, reveal_fog, reveal_fog_with_occluders, reveal_zone};
 
 use std::collections::{BTreeMap, BTreeSet};
 

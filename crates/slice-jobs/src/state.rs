@@ -19,6 +19,9 @@ pub struct JobRecord {
     pub blocked_by_sub_job: Option<JobId>,
     pub hook_emitted: bool,
     pub move_dispatched: bool,
+    /// When `true`, job was explicitly assigned to a specific pawn (cancel on reservation denial
+    /// rather than requeuing to another random pawn).
+    pub pinned_pawn: bool,
 }
 
 impl JobRecord {
@@ -32,6 +35,7 @@ impl JobRecord {
             blocked_by_sub_job: None,
             hook_emitted: false,
             move_dispatched: false,
+            pinned_pawn: false,
         }
     }
 
@@ -265,6 +269,7 @@ impl JobsSlice {
                     blocked_by_sub_job,
                     hook_emitted,
                     move_dispatched,
+                    pinned_pawn: false,
                 },
             );
         }

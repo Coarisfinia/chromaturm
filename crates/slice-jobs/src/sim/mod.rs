@@ -122,15 +122,23 @@ impl Slice for JobsSlice {
                     }
                 }
                 CoreEvent::ReservationDenied(ev) => {
-                    for job in self.jobs.values_mut() {
+                    let mut pinned_to_cancel = Vec::new();
+                    for (&job_id, job) in &mut self.jobs {
                         if job.status == JobStatus::Reserved
                             && job.spec.target_entity == Some(ev.target)
                             && job.assigned_pawn == Some(ev.claimant)
                         {
-                            job.status = JobStatus::Queued;
-                            job.assigned_pawn = None;
-                            job.move_dispatched = false;
+                            if job.pinned_pawn {
+                                pinned_to_cancel.push(job_id);
+                            } else {
+                                job.status = JobStatus::Queued;
+                                job.assigned_pawn = None;
+                                job.move_dispatched = false;
+                            }
                         }
+                    }
+                    for job_id in pinned_to_cancel {
+                        self.cancel_job(job_id, query, &mut out);
                     }
                 }
                 _ => {}
@@ -169,7 +177,7 @@ impl Slice for JobsSlice {
             );
         }
 
-        // 3. Enqueue new jobs.
+        // 3a. Enqueue new jobs first so same-tick enqueue + cancel still cancels cleanly.
         let mut enqueued_any = false;
         for cmd in decode_contract_commands::<EnqueueJobCmd>(events)
             .into_iter()
@@ -183,7 +191,16 @@ impl Slice for JobsSlice {
             enqueued_any = true;
         }
 
-        // 3b. Handle explicit player-ordered pawn-specific job assignments.
+        // 3b. Process explicit cancellations before `AssignPawnJobCmd` so released reservations
+        //     settle ahead of same-tick pawn reassignment.
+        for cmd in decode_contract_commands::<CancelJobCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            self.cancel_job(cmd.job_id, query, &mut out);
+        }
+
+        // 3c. Handle explicit player-ordered pawn-specific job assignments.
         for cmd in decode_contract_commands::<AssignPawnJobCmd>(events)
             .into_iter()
             .flatten()
@@ -215,6 +232,7 @@ impl Slice for JobsSlice {
             }
             let target_entity = spec.target_entity;
             let mut record = JobRecord::new_queued(spec);
+            record.pinned_pawn = true;
             if let Some(target) = target_entity {
                 record.status = JobStatus::Reserved;
                 record.assigned_pawn = Some(cmd.pawn);
@@ -293,13 +311,7 @@ impl Slice for JobsSlice {
             }
         }
 
-        // 5. Handle explicit cancellations & external work steps.
-        for cmd in decode_contract_commands::<CancelJobCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.cancel_job(cmd.job_id, query, &mut out);
-        }
+        // 5. Handle external work steps.
         for cmd in decode_contract_commands::<CompleteJobStepCmd>(events)
             .into_iter()
             .flatten()

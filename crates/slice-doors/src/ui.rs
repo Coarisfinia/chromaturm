@@ -50,7 +50,7 @@ pub fn project_doors_panel(snap: &DoorsSummarySnapshot) -> RegisterUiPanelCmd {
                 door.pos.x, door.pos.y, door.pos.z, door.height_voxels
             ),
             ceiling_line: match door.pending_order_pawn {
-                Some(p) => format!("Pending order: pawn #{:x}", p.index),
+                Some(p) => format!("Pending order: pawn #{}", p.index),
                 None => "No pending toggle order".into(),
             },
             modifiers: Vec::new(),

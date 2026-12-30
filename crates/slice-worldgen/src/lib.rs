@@ -10,8 +10,9 @@
 use chromaturm_slice_sdk::{
     ChunkCoord, ContractTopic, CoreEvent, CorePrimitive, ElementRegistration, EventTopic,
     FallbackChain, RawTypedStore, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
-    VoxelPos, WorldQuery, decode_contract_commands,
+    TypedStore, VoxelPos, WorldQuery, decode_contract_commands,
 };
+use lib_door_contract::{DOORS_SUMMARY_KEY, RevealZoneBounds};
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, GenerateRegionCmd, MarkChunkModifiedCmd, PrefabId, RegisterBiomeCmd,
     RegisterPrefabCmd, RevealFogCmd, RevealZoneCmd, RoomPrefabDesc, SetWorldSeedCmd,
@@ -254,9 +255,27 @@ impl Slice for WorldgenSlice {
                     );
                     let chunk = chunk_coord_for_voxel(pos);
                     if self.state.generated_chunks.contains_key(&chunk) {
-                        sim::reveal_fog(
+                        let occluded_zones: Vec<RevealZoneBounds> = store
+                            .get(DOORS_SUMMARY_KEY)
+                            .ok()
+                            .flatten()
+                            .map(|doors| {
+                                doors
+                                    .doors
+                                    .into_iter()
+                                    .filter(|d| {
+                                        d.occludes_fog
+                                            && d.state.is_closed()
+                                            && !d.exterior_revealed
+                                    })
+                                    .filter_map(|d| d.linked_reveal_zone)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        sim::reveal_fog_with_occluders(
                             &mut self.state,
                             RevealFogCmd::new(pos, PAWN_SCAN_FOG_RADIUS),
+                            &occluded_zones,
                             &mut out,
                         );
                     }

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use chromaturm_slice_sdk::{ChunkCoord, RawTypedStore, TickOutput, TypedStore, VoxelPos};
+use lib_door_contract::RevealZoneBounds;
 use lib_worldgen_contract::{
     BiomeId, CHUNK_SIZE, ChunkWorldgenSnapshot, FOG_CELL_SIZE, FogRevealedEvent,
     FogVisibilitySnapshot, RevealFogCmd, RevealZoneCmd, WORLDGEN_FOG_VISIBILITY_KEY,
@@ -15,6 +16,17 @@ use super::select_biome;
 
 /// Reveals 2.5D fog-of-war macro cells within `cmd.radius` voxels of `cmd.center`.
 pub fn reveal_fog(state: &mut WorldgenState, cmd: RevealFogCmd, out: &mut TickOutput) {
+    reveal_fog_with_occluders(state, cmd, &[], out);
+}
+
+/// Reveals 2.5D fog-of-war macro cells within `cmd.radius` voxels of `cmd.center`, skipping
+/// cells that fall inside any closed fog-occluding door's unrevealed [`RevealZoneBounds`].
+pub fn reveal_fog_with_occluders(
+    state: &mut WorldgenState,
+    cmd: RevealFogCmd,
+    occluded_zones: &[RevealZoneBounds],
+    out: &mut TickOutput,
+) {
     let radius = i32::from(cmd.radius).min(64);
     let cell_radius = (radius + FOG_CELL_SIZE - 1) / FOG_CELL_SIZE;
     let center_cell = FogCellCoord::from_voxel(cmd.center);
@@ -31,6 +43,19 @@ pub fn reveal_fog(state: &mut WorldgenState, cmd: RevealFogCmd, out: &mut TickOu
                 cell_x: center_cell.cell_x + dx,
                 cell_y: center_cell.cell_y + dy,
             };
+            let cell_min_x = cell.cell_x.saturating_mul(FOG_CELL_SIZE);
+            let cell_max_x = cell_min_x.saturating_add(FOG_CELL_SIZE - 1);
+            let cell_min_y = cell.cell_y.saturating_mul(FOG_CELL_SIZE);
+            let cell_max_y = cell_min_y.saturating_add(FOG_CELL_SIZE - 1);
+            let is_occluded = occluded_zones.iter().any(|z| {
+                cell_max_x >= z.min_pos.x
+                    && cell_min_x <= z.max_pos.x
+                    && cell_max_y >= z.min_pos.y
+                    && cell_min_y <= z.max_pos.y
+            });
+            if is_occluded {
+                continue;
+            }
             if state.revealed_fog_cells.insert(cell) {
                 let (cx, cy) = cell.chunk_xy();
                 let chunk = ChunkCoord::new(cx, cy, center_chunk_z);

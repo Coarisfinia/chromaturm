@@ -221,6 +221,16 @@ impl DoorsSlice {
             let pawn_id = EntityId::from_u64(read_u64(bytes, &mut cursor).map_err(map_err)?);
             let desired_state = DoorState::from_u8(read_u8(bytes, &mut cursor).map_err(map_err)?)
                 .map_err(map_err)?;
+            if !doors.contains_key(&door_id) {
+                return Err(SliceError::new(
+                    "slice-doors snapshot order references unknown door_id",
+                ));
+            }
+            if orders_by_job.contains_key(&job_id) || active_job_by_door.contains_key(&door_id) {
+                return Err(SliceError::new(
+                    "slice-doors snapshot contains duplicate pending job_id or door_id",
+                ));
+            }
             orders_by_job.insert(
                 job_id,
                 PendingDoorOrder {
@@ -254,10 +264,14 @@ fn write_voxel(out: &mut Vec<u8>, pos: VoxelPos) {
 }
 
 fn write_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = u32::try_from(bytes.len().min(MAX_LABEL_LEN)).unwrap_or(0);
+    let mut end = s.len().min(MAX_LABEL_LEN);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bytes = &s.as_bytes()[..end];
+    let len = u32::try_from(bytes.len()).unwrap_or(0);
     out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&bytes[..len as usize]);
+    out.extend_from_slice(bytes);
 }
 
 fn read_slice<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8], CodecError> {
