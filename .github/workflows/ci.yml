@@ -75,3 +75,158 @@ jobs:
 
       - name: Test
         run: cargo test --locked --workspace
+
+  build-release:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact_name: chromaturm-linux-x86_64
+            archive_ext: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: chromaturm-windows-x86_64
+            archive_ext: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact_name: chromaturm-macos-arm64
+            archive_ext: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact_name: chromaturm-macos-x86_64
+            archive_ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binaries
+        run: cargo build --locked --release -p app-chromaturm -p app-cli --target ${{ matrix.target }}
+
+      - name: Package Unix archive and SHA-256
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: |
+          set -euo pipefail
+          STAGE="dist/${ARTIFACT_NAME}"
+          mkdir -p "${STAGE}"
+          cp "target/${TARGET}/release/chromaturm" "${STAGE}/"
+          cp "target/${TARGET}/release/chromaturm-cli" "${STAGE}/"
+          cp README.md LICENSE "${STAGE}/"
+          tar -C dist -czf "dist/${ARTIFACT_NAME}.tar.gz" "${ARTIFACT_NAME}"
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${ARTIFACT_NAME}.tar.gz" > "${ARTIFACT_NAME}.tar.gz.sha256"
+            else
+              shasum -a 256 "${ARTIFACT_NAME}.tar.gz" > "${ARTIFACT_NAME}.tar.gz.sha256"
+            fi
+          )
+
+      - name: Package Windows archive and SHA-256
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = "dist\$($env:ARTIFACT_NAME)"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\$($env:TARGET)\release\chromaturm.exe" -Destination $stage
+          Copy-Item "target\$($env:TARGET)\release\chromaturm-cli.exe" -Destination $stage
+          Copy-Item "README.md", "LICENSE" -Destination $stage
+          $zipPath = "dist\$($env:ARTIFACT_NAME).zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          $line = "$hash  $($env:ARTIFACT_NAME).zip`n"
+          $shaPath = Join-Path $PWD.ProviderPath "$zipPath.sha256"
+          [System.IO.File]::WriteAllText($shaPath, $line, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-${{ matrix.artifact_name }}
+          path: |
+            dist/${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
+            dist/${{ matrix.artifact_name }}.${{ matrix.archive_ext }}.sha256
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify checksums, generate changelog, and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            LC_ALL=C sort -k2 *.sha256 > SHA256SUMS.txt
+            test -s SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          tar -xzf release-assets/chromaturm-linux-x86_64.tar.gz \
+            -C /tmp --strip-components=1 chromaturm-linux-x86_64/chromaturm-cli
+
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          TAG="main-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+
+          /tmp/chromaturm-cli changelog \
+            --tag "${TAG}" \
+            --repo-url "${REPO_URL}" \
+            --run-url "${RUN_URL}" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --output /tmp/release-notes.md
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" \
+              --title "Chromaturm ${TAG}" \
+              --notes-file /tmp/release-notes.md \
+              --prerelease
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" \
+              --target "${GITHUB_SHA}" \
+              --title "Chromaturm ${TAG}" \
+              --notes-file /tmp/release-notes.md \
+              --prerelease \
+              release-assets/*
+          fi
