@@ -120,7 +120,12 @@ impl JobsSlice {
         }
     }
 
-    pub(super) fn cancel_job(&mut self, job_id: JobId, out: &mut TickOutput) {
+    pub(super) fn cancel_job(
+        &mut self,
+        job_id: JobId,
+        query: &dyn WorldQuery,
+        out: &mut TickOutput,
+    ) {
         let Some(job) = self.jobs.get_mut(&job_id) else {
             return;
         };
@@ -129,6 +134,7 @@ impl JobsSlice {
         }
         let previous_pawn = job.assigned_pawn;
         let target_entity = job.spec.target_entity;
+        let parent_id = job.parent_job_id;
         let sub_job_id = job.blocked_by_sub_job;
         job.status = JobStatus::Cancelled;
         job.assigned_pawn = None;
@@ -145,8 +151,30 @@ impl JobsSlice {
             previous_pawn,
         });
 
+        // If this was a prepended sub-job and its parent is still Blocked waiting on it,
+        // resume the parent job so the pawn is never soft-locked.
+        if let Some(pid) = parent_id
+            && let Some(parent) = self.jobs.get_mut(&pid)
+            && parent.status == JobStatus::Blocked
+            && parent.blocked_by_sub_job == Some(job_id)
+        {
+            parent.status = JobStatus::InProgress;
+            parent.blocked_by_sub_job = None;
+            parent.move_dispatched = false;
+            if let Some(pawn) = previous_pawn
+                && query.entity_transform(pawn).is_some()
+                && let Some(target) = resolve_job_target_pos(parent, query)
+            {
+                parent.move_dispatched = true;
+                out.push_contract_command(&SetMoveTarget {
+                    entity: pawn,
+                    target,
+                });
+            }
+        }
+
         if let Some(sub_id) = sub_job_id {
-            self.cancel_job(sub_id, out);
+            self.cancel_job(sub_id, query, out);
         }
     }
 

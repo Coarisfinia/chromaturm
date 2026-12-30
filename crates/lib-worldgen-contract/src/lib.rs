@@ -48,7 +48,8 @@ pub use commands::{
     SetWorldSeedCmd, UnregisterBiomeCmd, UnregisterPrefabCmd,
 };
 pub use events::{
-    ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent, WorldgenSummarySnapshot,
+    ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent, FogVisibilitySnapshot,
+    WorldgenSummarySnapshot,
 };
 pub use prefab::{
     PrefabId, PrefabKey, PrefabMarker, PrefabMarkerKind, PrefabTag, PrefabVoxel, RoomPrefabDesc,
@@ -61,6 +62,10 @@ pub use types::{
 /// Tier 3 summary key publishing overall [`WorldgenSummarySnapshot`] metrics.
 pub const WORLDGEN_STATUS_KEY: TypedKey<WorldgenSummarySnapshot> =
     TypedKey::new(WORLDGEN_NAMESPACE, 1);
+
+/// Tier 3 fog-of-war visibility snapshot key publishing explored 2.5D fog cells.
+pub const WORLDGEN_FOG_VISIBILITY_KEY: TypedKey<FogVisibilitySnapshot> =
+    TypedKey::new(WORLDGEN_NAMESPACE, 2);
 
 /// Returns the Tier 3 [`TypedKey`] publishing metadata for a generated chunk.
 pub const fn chunk_metadata_key(chunk: ChunkCoord) -> TypedKey<ChunkWorldgenSnapshot> {

@@ -325,3 +325,70 @@ fn decode_items(reader: &mut ByteReader<'_>) -> Result<Vec<ItemSummary>, CodecEr
     }
     Ok(items)
 }
+
+/// Compact summary of one world-placed (`EntityLocation::Placed`) item in [`WorldItemsSnapshot`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldItemEntry {
+    pub entity: EntityId,
+    pub name: String,
+    pub pos: VoxelPos,
+    pub effective_weight_kg: f32,
+    pub effective_volume_l: f32,
+    pub shrink_scale: f32,
+    pub is_container: bool,
+}
+
+impl WorldItemEntry {
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        write_entity(out, self.entity);
+        write_str(out, &self.name);
+        write_voxel_pos(out, self.pos);
+        write_f32(out, self.effective_weight_kg);
+        write_f32(out, self.effective_volume_l);
+        write_f32(out, self.shrink_scale);
+        out.push(u8::from(self.is_container));
+    }
+
+    pub fn decode_from(reader: &mut ByteReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            entity: reader.read_entity()?,
+            name: reader.read_str()?,
+            pos: reader.read_voxel_pos()?,
+            effective_weight_kg: reader.read_finite_f32()?,
+            effective_volume_l: reader.read_finite_f32()?,
+            shrink_scale: reader.read_finite_f32()?,
+            is_container: reader.read_bool()?,
+        })
+    }
+}
+
+/// Compact Tier 3 read-only snapshot of all world-placed items published by `slice-inventory`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorldItemsSnapshot {
+    pub items: Vec<WorldItemEntry>,
+}
+
+impl SchemaTyped for WorldItemsSnapshot {
+    const SCHEMA_NAME: &'static str = "chromaturm:lib_inventory_contract/world_items:v1";
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + self.items.len() * 48);
+        let len = u32::try_from(self.items.len().min(MAX_VEC_LEN)).unwrap_or(0);
+        out.extend_from_slice(&len.to_le_bytes());
+        for item in self.items.iter().take(MAX_VEC_LEN) {
+            item.encode_into(&mut out);
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut reader = ByteReader::new(bytes);
+        let len = reader.read_len(MAX_VEC_LEN)?;
+        let mut items = Vec::with_capacity(len);
+        for _ in 0..len {
+            items.push(WorldItemEntry::decode_from(&mut reader)?);
+        }
+        reader.finish()?;
+        Ok(Self { items })
+    }
+}

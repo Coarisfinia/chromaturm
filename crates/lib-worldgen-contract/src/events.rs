@@ -5,9 +5,9 @@ use chromaturm_slice_sdk::{
 };
 
 use crate::codec::{
-    ByteReader, write_chunk_coord, write_u16, write_u32, write_u64, write_voxel_pos,
+    ByteReader, write_chunk_coord, write_i32, write_u16, write_u32, write_u64, write_voxel_pos,
 };
-use crate::{BiomeId, StratumLayer, WorldSeed};
+use crate::{BiomeId, FOG_CELL_SIZE, StratumLayer, WorldSeed};
 
 /// Published on the Central Event Bus whenever `slice-worldgen` generates a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,5 +190,63 @@ impl SchemaTyped for ChunkWorldgenSnapshot {
             revealed_cells,
             prefabs_stamped,
         })
+    }
+}
+
+/// Maximum revealed 2.5D fog cells serialized in a single [`FogVisibilitySnapshot`].
+pub const MAX_FOG_VISIBILITY_CELLS: usize = 65_536;
+
+/// Tier 3 `TypedStore` snapshot publishing all explored 2.5D fog-of-war macro cells
+/// (`(x.div_euclid(FOG_CELL_SIZE), y.div_euclid(FOG_CELL_SIZE))`) at
+/// [`crate::WORLDGEN_FOG_VISIBILITY_KEY`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FogVisibilitySnapshot {
+    pub revealed_cells: Vec<(i32, i32)>,
+}
+
+impl FogVisibilitySnapshot {
+    /// Returns `true` if `pos` falls inside an explored 2.5D fog-of-war macro cell.
+    pub fn is_voxel_revealed(&self, pos: VoxelPos) -> bool {
+        let target = (
+            pos.x.div_euclid(FOG_CELL_SIZE),
+            pos.y.div_euclid(FOG_CELL_SIZE),
+        );
+        self.revealed_cells.binary_search(&target).is_ok()
+    }
+}
+
+impl SchemaTyped for FogVisibilitySnapshot {
+    const SCHEMA_NAME: &'static str =
+        "chromaturm:worldgen/FogVisibilitySnapshot@0.1.0(vec<(i32,i32)>)";
+
+    fn encode(&self) -> Vec<u8> {
+        let len = self.revealed_cells.len().min(MAX_FOG_VISIBILITY_CELLS);
+        let mut out = Vec::with_capacity(4 + len * 8);
+        write_u32(&mut out, u32::try_from(len).unwrap_or(0));
+        for &(cx, cy) in self.revealed_cells.iter().take(len) {
+            write_i32(&mut out, cx);
+            write_i32(&mut out, cy);
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let len = r.read_u32()? as usize;
+        if len > MAX_FOG_VISIBILITY_CELLS {
+            return Err(CodecError::InvalidValue(
+                "FogVisibilitySnapshot cell count exceeds maximum",
+            ));
+        }
+        let mut revealed_cells = Vec::with_capacity(len);
+        for _ in 0..len {
+            let cx = r.read_i32()?;
+            let cy = r.read_i32()?;
+            revealed_cells.push((cx, cy));
+        }
+        r.finish()?;
+        revealed_cells.sort_unstable();
+        revealed_cells.dedup();
+        Ok(Self { revealed_cells })
     }
 }

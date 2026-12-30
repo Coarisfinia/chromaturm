@@ -18,6 +18,7 @@ slice-movement.workspace = true
 slice-needs.workspace = true
 slice-faulty-vending.workspace = true
 slice-acid-rain.workspace = true
+lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
@@ -39,6 +40,7 @@ slice-worldgen.workspace = true
 slice-biomes-cyberpunk.workspace = true
 slice-jobs.workspace = true
 slice-disassembly.workspace = true
+slice-common-sense.workspace = true
 
 [lints]
 workspace = true

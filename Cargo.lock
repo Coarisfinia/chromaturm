@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-shell",
+ "lib-common-sense-contract",
  "lib-disassembly-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
@@ -111,6 +112,7 @@ dependencies = [
  "slice-anatomy",
  "slice-biomes-cyberpunk",
  "slice-coffee",
+ "slice-common-sense",
  "slice-disassembly",
  "slice-faulty-vending",
  "slice-inventory",
@@ -1632,6 +1634,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
+name = "lib-common-sense-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-jobs-contract",
+]
+
+[[package]]
 name = "lib-crypto"
 version = "0.1.0"
 
@@ -2874,6 +2884,20 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-common-sense"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-common-sense-contract",
+ "lib-inventory-contract",
+ "lib-jobs-contract",
+ "lib-render-desc",
+ "lib-ui-contract",
+ "lib-worldgen-contract",
 ]
 
 [[package]]
