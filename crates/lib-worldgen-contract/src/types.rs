@@ -303,6 +303,7 @@ pub struct BiomeSpec {
 }
 
 impl BiomeSpec {
+    // allow-reason: builder constructor takes all declarative BiomeSpec fields explicitly
     #[allow(clippy::too_many_arguments)]
     pub fn for_key<B: BiomeTag>(
         key: BiomeKey<B>,

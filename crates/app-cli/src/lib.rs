@@ -1,6 +1,9 @@
 //! Chromaturm CLI library: pure-Rust GLB 2.0 inspection, zero-slop quality gates,
-//! asset importing, and workspace slice discovery.
+//! asset importing, workspace slice discovery, and CI anti-slop guardrails.
 
 pub mod checks;
 pub mod commands;
+pub mod determinism;
 pub mod glb;
+pub mod guardrails;
+pub mod ui_hygiene;

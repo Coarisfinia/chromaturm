@@ -16,6 +16,7 @@
 //!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
 //!   --stress-200                Launch 200+ pawn multi-story cyberpunk enclave & print PerfSnapshot
 //!   --tower-25d                 Launch 4-story 2.5D side-view cross-section cyberpunk tower diorama
+//!   --pseudo-l10n               Deterministically expand HUD strings by ~40% to catch layout clipping
 
 use std::env;
 use std::fs;
@@ -34,7 +35,7 @@ use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend
 use chromaturm_shell::ui::SliceModalRow;
 use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
 
-const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-200] [--tower-25d]";
+const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-200] [--tower-25d] [--pseudo-l10n]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum BackendChoice {
@@ -171,6 +172,9 @@ where
             "--tower-25d" => {
                 opts.tower_25d = true;
             }
+            "--pseudo-l10n" => {
+                opts.window.pseudo_l10n = true;
+            }
             "--help" | "-h" => {
                 println!("{CLI_USAGE}");
                 process::exit(0);
@@ -306,6 +310,7 @@ fn main() {
 
     backend.set_cutaway_y(scene.consumer.cutaway_y());
     backend.set_front_cutaway_z(scene.consumer.front_cutaway_z());
+    backend.set_pseudo_l10n(opts.window.pseudo_l10n);
     backend.sync_dirty_chunks(scene.consumer.chunks(), &scene.dirty_chunks_remeshed);
 
     let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);

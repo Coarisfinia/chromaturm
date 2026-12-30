@@ -6,7 +6,10 @@ use lib_ui_contract::{
     UiSourceCardKind, UiTone, UiTree,
 };
 
-use super::{draw_ui_tree, ui_action_to_core_command};
+use super::{
+    HudRenderOptions, draw_ui_tree, draw_ui_tree_with_options, pseudo_localize,
+    ui_action_to_core_command,
+};
 
 #[test]
 fn toggle_expand_action_translates_to_typed_contract_command() {
@@ -90,4 +93,79 @@ fn draw_ui_tree_renders_expanded_accordion_and_conditional_equipment_hp() {
         damaged_out.shapes.len(),
         full_out.shapes.len()
     );
+}
+
+#[test]
+fn pseudo_l10n_expands_deterministically_and_renders_cleanly_in_all_docks() {
+    let expanded = pseudo_localize("Inventory");
+    assert!(expanded.starts_with('[') && expanded.ends_with(']'));
+    assert!(expanded.contains("Învéntóry"));
+    assert!(
+        expanded.chars().count() >= ("Inventory".chars().count() * 140) / 100,
+        "expected >=40% expansion, got '{expanded}'"
+    );
+    assert_eq!(expanded, pseudo_localize("Inventory"));
+    assert_eq!(pseudo_localize(""), "");
+
+    let ctx = egui::Context::default();
+    let tree = UiTree {
+        top_bar_title: "CHROMATURM // SECTOR 09 ENCLAVE".into(),
+        selected_pawn: Some(EntityId::new(7, 1)),
+        expanded_ids: BTreeSet::new(),
+        panels: vec![
+            UiPanel {
+                panel_id: "inventory".into(),
+                owner_slice: "slice-inventory".into(),
+                title: "INVENTORY".into(),
+                dock: UiDock::Left,
+                order: 20,
+                nodes: vec![
+                    UiNode::KeyValue {
+                        key: "Weight (kg)".into(),
+                        value: "14.9 / 40".into(),
+                    },
+                    UiNode::SourceCard {
+                        item_id: "item:vest".into(),
+                        title: "Ballistic Vest".into(),
+                        source_slice: "slice-inventory".into(),
+                        accent_tag: UiTone::Cyan,
+                        kind: UiSourceCardKind::PassiveAugment {
+                            badge: "EQUIPPED".into(),
+                            damaged_hp: Some((14.0, 25.0)),
+                        },
+                        chips: vec![
+                            UiChip::new("-0.09 Tempo", UiTone::Danger),
+                            UiChip::new("-0.44 Bandwidth", UiTone::Danger),
+                            UiChip::new("-0.09 Stability", UiTone::Danger),
+                        ],
+                        detail: None,
+                    },
+                ],
+            },
+            UiPanel {
+                panel_id: "pawn-stats".into(),
+                owner_slice: "slice-pawn-stats".into(),
+                title: "PAWN STATS".into(),
+                dock: UiDock::Right,
+                order: 10,
+                nodes: vec![UiNode::SectionHeader("CORE BASELINE (0-30+)".into())],
+            },
+        ],
+    };
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1280.0, 720.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let normal = ctx.run(raw_input.clone(), |c| {
+        let _ = draw_ui_tree_with_options(c, &tree, HudRenderOptions { pseudo_l10n: false });
+    });
+    let pseudo = ctx.run(raw_input, |c| {
+        let _ = draw_ui_tree_with_options(c, &tree, HudRenderOptions { pseudo_l10n: true });
+    });
+    assert!(!normal.shapes.is_empty());
+    assert!(!pseudo.shapes.is_empty());
 }

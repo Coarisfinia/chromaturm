@@ -6,7 +6,10 @@ use std::process::ExitCode;
 
 use app_cli::checks::{CheckConfig, format_check_suite, run_all_checks};
 use app_cli::commands::{ImportAssetOptions, format_slices_table, import_asset, list_slices};
+use app_cli::determinism::check_determinism;
 use app_cli::glb::{format_inspection_report, inspect_glb_file};
+use app_cli::guardrails::{check_assets, format_check_all, format_guardrail_report, run_check_all};
+use app_cli::ui_hygiene::check_ui_hygiene;
 
 fn print_usage() {
     eprintln!(
@@ -36,7 +39,19 @@ Subcommands:
       Validate a GLB, copy into <slice-dir>/assets/<name>.glb, and update assets.toml.
 
   list-slices [--workspace-root <dir>] [--json]
-      Scan crates/slice-* manifests and display IDs, versions, capabilities, and asset counts."
+      Scan crates/slice-* manifests and display IDs, versions, capabilities, and asset counts.
+
+  check-assets [--workspace-root <dir>] [--json]
+      Validate every slice assets.toml catalog, SHA-256, provenance/license, and GLB quality gates.
+
+  check-determinism [--workspace-root <dir>] [--json]
+      Scan core-sim, slice-*, and lib-* for nondeterministic APIs and undocumented #[allow(...)].
+
+  check-ui-hygiene [--workspace-root <dir>] [--json]
+      Scan slice UI and egui_hud for raw Color32 literals, Unicode emojis, and bloated labels.
+
+  check-all [--workspace-root <dir>] [--json]
+      Run check-assets, check-determinism, and check-ui-hygiene (exits non-zero on failure)."
     );
 }
 
@@ -56,6 +71,10 @@ fn main() -> ExitCode {
         "check-glb" => cmd_check_glb(&args[1..]),
         "import-asset" => cmd_import_asset(&args[1..]),
         "list-slices" => cmd_list_slices(&args[1..]),
+        "check-assets" => cmd_guardrail(&args[1..], "check-assets"),
+        "check-determinism" => cmd_guardrail(&args[1..], "check-determinism"),
+        "check-ui-hygiene" => cmd_guardrail(&args[1..], "check-ui-hygiene"),
+        "check-all" => cmd_guardrail(&args[1..], "check-all"),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
             print_usage();
@@ -119,69 +138,41 @@ fn parse_check_flag(
     next_val: Option<&String>,
     config: &mut CheckConfig,
 ) -> Result<bool, String> {
-    let need_val = |name: &str| -> Result<&str, String> {
+    let val = || {
         next_val
             .map(String::as_str)
-            .ok_or_else(|| format!("missing value for {name}"))
+            .ok_or_else(|| format!("missing value for {flag}"))
     };
-
     match flag {
         "--max-tris" => {
-            config.max_tris = need_val(flag)?
-                .parse::<usize>()
+            config.max_tris = val()?
+                .parse()
                 .map_err(|_| format!("invalid integer for {flag}"))?;
-            Ok(true)
         }
-        "--min-height" => {
-            config.min_height = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--max-height" => {
-            config.max_height = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--min-width" => {
-            config.min_width = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--max-width" => {
-            config.max_width = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--min-depth" => {
-            config.min_depth = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--max-depth" => {
-            config.max_depth = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--ground-eps" => {
-            config.ground_eps = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
-        "--max-footprint" => {
-            config.max_footprint = parse_finite_f32(flag, need_val(flag)?)?;
-            Ok(true)
-        }
+        "--min-height" => config.min_height = parse_finite_f32(flag, val()?)?,
+        "--max-height" => config.max_height = parse_finite_f32(flag, val()?)?,
+        "--min-width" => config.min_width = parse_finite_f32(flag, val()?)?,
+        "--max-width" => config.max_width = parse_finite_f32(flag, val()?)?,
+        "--min-depth" => config.min_depth = parse_finite_f32(flag, val()?)?,
+        "--max-depth" => config.max_depth = parse_finite_f32(flag, val()?)?,
+        "--ground-eps" => config.ground_eps = parse_finite_f32(flag, val()?)?,
+        "--max-footprint" => config.max_footprint = parse_finite_f32(flag, val()?)?,
         "--max-texture-bytes" => {
-            config.max_texture_bytes = need_val(flag)?
-                .parse::<usize>()
+            config.max_texture_bytes = val()?
+                .parse()
                 .map_err(|_| format!("invalid integer for {flag}"))?;
-            Ok(true)
         }
         "--require-clips" => {
-            let raw = need_val(flag)?;
-            config.require_clips = raw
+            config.require_clips = val()?
                 .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
                 .collect();
-            Ok(true)
         }
-        _ => Ok(false),
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
 fn parse_finite_f32(flag: &str, raw: &str) -> Result<f32, String> {
@@ -270,6 +261,8 @@ fn cmd_import_asset(args: &[String]) -> ExitCode {
     let mut assets_root: Option<PathBuf> = None;
     let mut skip_checks = false;
     let mut check_config = CheckConfig::default();
+    let mut provenance: Option<String> = None;
+    let mut license: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -300,6 +293,22 @@ fn cmd_import_asset(args: &[String]) -> ExitCode {
                 i += 1;
             }
             "--skip-checks" => skip_checks = true,
+            "--provenance" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("error: missing value for --provenance");
+                    return ExitCode::from(2);
+                };
+                provenance = Some(val.clone());
+                i += 1;
+            }
+            "--license" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("error: missing value for --license");
+                    return ExitCode::from(2);
+                };
+                license = Some(val.clone());
+                i += 1;
+            }
             "-h" | "--help" => {
                 print_usage();
                 return ExitCode::SUCCESS;
@@ -342,6 +351,8 @@ fn cmd_import_asset(args: &[String]) -> ExitCode {
         assets_root,
         skip_checks,
         check_config,
+        provenance,
+        license,
     };
 
     match import_asset(&opts) {
@@ -364,17 +375,81 @@ fn cmd_import_asset(args: &[String]) -> ExitCode {
 }
 
 fn cmd_list_slices(args: &[String]) -> ExitCode {
+    let Some((workspace_root, json)) = parse_workspace_args(args, "list-slices") else {
+        return ExitCode::from(2);
+    };
+    match list_slices(&workspace_root) {
+        Ok(slices) => {
+            if json {
+                print_json(&slices)
+            } else {
+                print!("{}", format_slices_table(&slices));
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_guardrail(args: &[String], cmd: &str) -> ExitCode {
+    let Some((workspace_root, json)) = parse_workspace_args(args, cmd) else {
+        return ExitCode::from(2);
+    };
+    if cmd == "check-all" {
+        return match run_check_all(&workspace_root) {
+            Ok(report) => {
+                let ok = report.passed;
+                let code = if json {
+                    print_json(&report)
+                } else {
+                    print!("{}", format_check_all(&report));
+                    ExitCode::SUCCESS
+                };
+                if ok { code } else { ExitCode::from(1) }
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let res = match cmd {
+        "check-assets" => check_assets(&workspace_root),
+        "check-determinism" => check_determinism(&workspace_root),
+        "check-ui-hygiene" => check_ui_hygiene(&workspace_root),
+        _ => unreachable!(),
+    };
+    match res {
+        Ok(report) => {
+            let ok = report.passed;
+            let code = if json {
+                print_json(&report)
+            } else {
+                print!("{}", format_guardrail_report(&report));
+                ExitCode::SUCCESS
+            };
+            if ok { code } else { ExitCode::from(1) }
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn parse_workspace_args(args: &[String], cmd: &str) -> Option<(PathBuf, bool)> {
     let mut workspace_root = PathBuf::from(".");
     let mut json = false;
-
     let mut i = 0;
     while i < args.len() {
-        let arg = &args[i];
-        match arg.as_str() {
+        match args[i].as_str() {
             "--workspace-root" => {
                 let Some(val) = args.get(i + 1) else {
                     eprintln!("error: missing value for --workspace-root");
-                    return ExitCode::from(2);
+                    return None;
                 };
                 workspace_root = PathBuf::from(val);
                 i += 1;
@@ -382,33 +457,26 @@ fn cmd_list_slices(args: &[String]) -> ExitCode {
             "--json" => json = true,
             "-h" | "--help" => {
                 print_usage();
-                return ExitCode::SUCCESS;
+                std::process::exit(0);
             }
             other => {
-                eprintln!("error: unknown argument '{other}' for list-slices");
-                return ExitCode::from(2);
+                eprintln!("error: unknown argument '{other}' for {cmd}");
+                return None;
             }
         }
         i += 1;
     }
+    Some((workspace_root, json))
+}
 
-    match list_slices(&workspace_root) {
-        Ok(slices) => {
-            if json {
-                match serde_json::to_string_pretty(&slices) {
-                    Ok(s) => println!("{s}"),
-                    Err(e) => {
-                        eprintln!("error: failed to serialize JSON: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-            } else {
-                print!("{}", format_slices_table(&slices));
-            }
+fn print_json<T: serde::Serialize>(val: &T) -> ExitCode {
+    match serde_json::to_string_pretty(val) {
+        Ok(s) => {
+            println!("{s}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("error: failed to serialize JSON: {e}");
             ExitCode::from(1)
         }
     }

@@ -48,7 +48,8 @@ fn cli_defaults_to_software_and_parses_wgpu_and_windowed_flags() {
     assert_eq!(tower_opts.camera_preset, CameraPreset::SideMacro);
     assert_eq!(tower_opts.cutaway_y, 24);
 
-    let room_opts =
-        parse(&["--tower-25d", "--camera", "side-room"]).expect("tower-25d side-room valid");
+    let room_opts = parse(&["--tower-25d", "--camera", "side-room", "--pseudo-l10n"])
+        .expect("tower-25d side-room pseudo-l10n valid");
     assert_eq!(room_opts.camera_preset, CameraPreset::SideRoom);
+    assert!(room_opts.window.pseudo_l10n);
 }

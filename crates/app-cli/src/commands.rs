@@ -36,6 +36,22 @@ pub struct AssetsCatalog {
     pub assets: BTreeMap<String, AssetCatalogEntry>,
 }
 
+/// Valid asset provenance categories enforced by `check-assets`.
+pub const VALID_PROVENANCES: &[&str] = &["human", "ai-assisted", "ai-generated", "procedural"];
+
+/// Returns `true` if a GLB inspection `generator_markers` entry indicates AI generation.
+pub fn is_ai_generator_marker(marker: &str) -> bool {
+    let lower = marker.to_ascii_lowercase();
+    lower.contains("meshy")
+        || lower.contains("c2pa")
+        || lower.contains("ai_generated")
+        || lower.contains("ai_marker")
+        || lower.contains("tripo")
+        || lower.contains("rodin")
+        || lower.contains("kaedim")
+        || lower.contains("luma")
+}
+
 /// Per-asset metadata persisted in `assets.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssetCatalogEntry {
@@ -52,6 +68,10 @@ pub struct AssetCatalogEntry {
     pub footprint_radius: f32,
     #[serde(default)]
     pub clips: Vec<String>,
+    #[serde(default)]
+    pub provenance: String,
+    #[serde(default)]
+    pub license: String,
 }
 
 /// Parameters for `import-asset`.
@@ -63,6 +83,8 @@ pub struct ImportAssetOptions {
     pub assets_root: Option<PathBuf>,
     pub skip_checks: bool,
     pub check_config: CheckConfig,
+    pub provenance: Option<String>,
+    pub license: Option<String>,
 }
 
 /// Outcome of a successful `import-asset` invocation.
@@ -175,6 +197,33 @@ pub fn import_asset(opts: &ImportAssetOptions) -> Result<ImportAssetResult, Stri
         None => (0.0, 0.0, 0.0, 0.0, 0.0),
     };
 
+    let provenance = match &opts.provenance {
+        Some(p) => {
+            if !VALID_PROVENANCES.contains(&p.as_str()) {
+                return Err(format!(
+                    "invalid provenance '{p}': expected one of {}",
+                    VALID_PROVENANCES.join(", ")
+                ));
+            }
+            p.clone()
+        }
+        None => {
+            if report
+                .generator_markers
+                .iter()
+                .any(|m| is_ai_generator_marker(m))
+            {
+                "ai-generated".to_string()
+            } else {
+                "human".to_string()
+            }
+        }
+    };
+    let license = opts
+        .license
+        .clone()
+        .unwrap_or_else(|| "CC0-1.0".to_string());
+
     catalog.assets.insert(
         asset_name.clone(),
         AssetCatalogEntry {
@@ -190,6 +239,8 @@ pub fn import_asset(opts: &ImportAssetOptions) -> Result<ImportAssetResult, Stri
             min_y,
             footprint_radius,
             clips: report.animations.iter().map(|a| a.name.clone()).collect(),
+            provenance,
+            license,
         },
     );
 

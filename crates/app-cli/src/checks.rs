@@ -19,6 +19,8 @@ pub struct CheckConfig {
     pub max_texture_bytes: usize,
     pub min_albedo_luminance: f32,
     pub require_clips: Vec<String>,
+    pub allow_rotated_nodes: bool,
+    pub high_poly_single_mat_tris: usize,
 }
 
 impl Default for CheckConfig {
@@ -36,6 +38,8 @@ impl Default for CheckConfig {
             max_texture_bytes: 4 * 1024 * 1024,
             min_albedo_luminance: 0.03,
             require_clips: Vec::new(),
+            allow_rotated_nodes: false,
+            high_poly_single_mat_tris: 2_000,
         }
     }
 }
@@ -65,6 +69,8 @@ pub fn run_all_checks(report: &GlbInspectionReport, config: &CheckConfig) -> Che
         check_triangle_budget(report, config),
         check_materials(report, config),
         check_clip_set(report, config),
+        check_no_unapplied_rotation(report, config),
+        check_material_differentiation(report, config),
     ];
     let passed = checks.iter().all(|c| c.passed);
     CheckSuiteReport { passed, checks }
@@ -383,6 +389,72 @@ pub fn check_clip_set(report: &GlbInspectionReport, config: &CheckConfig) -> Che
             passed: false,
             message: parts.join("; "),
         }
+    }
+}
+
+/// Gate 8: Rejects unapplied node rotations on mesh nodes (common export bug).
+pub fn check_no_unapplied_rotation(
+    report: &GlbInspectionReport,
+    config: &CheckConfig,
+) -> CheckResult {
+    let name = "no_unapplied_rotation".to_string();
+    if config.allow_rotated_nodes || report.rotated_mesh_nodes.is_empty() {
+        return CheckResult {
+            name,
+            passed: true,
+            message: if report.rotated_mesh_nodes.is_empty() {
+                "no rotated mesh nodes".to_string()
+            } else {
+                format!(
+                    "allow_rotated_nodes enabled ({} rotated node(s))",
+                    report.rotated_mesh_nodes.len()
+                )
+            },
+        };
+    }
+    CheckResult {
+        name,
+        passed: false,
+        message: format!(
+            "unapplied rotation on mesh node(s): {}",
+            report.rotated_mesh_nodes.join(", ")
+        ),
+    }
+}
+
+/// Gate 9: Rejects high-poly (>2,000 tris) single-material blobs with zero metallic/roughness texture.
+pub fn check_material_differentiation(
+    report: &GlbInspectionReport,
+    config: &CheckConfig,
+) -> CheckResult {
+    let name = "material_differentiation".to_string();
+    let has_mr_tex = report
+        .materials
+        .iter()
+        .any(|m| m.has_metallic_roughness_texture);
+    if report.triangle_count > config.high_poly_single_mat_tris
+        && report.materials.len() <= 1
+        && !has_mr_tex
+    {
+        return CheckResult {
+            name,
+            passed: false,
+            message: format!(
+                "high-poly mesh ({} tris > {}) has {} material(s) and zero metallic/roughness texture",
+                report.triangle_count,
+                config.high_poly_single_mat_tris,
+                report.materials.len()
+            ),
+        };
+    }
+    CheckResult {
+        name,
+        passed: true,
+        message: format!(
+            "{} tris, {} material(s), metallic_roughness_tex={has_mr_tex}",
+            report.triangle_count,
+            report.materials.len()
+        ),
     }
 }
 

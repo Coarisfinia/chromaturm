@@ -156,6 +156,7 @@ pub struct WgpuBackend {
     egui_offscreen: EguiRenderTarget,
     egui_surface: Option<(wgpu::TextureFormat, EguiRenderTarget)>,
     last_ui_actions: Vec<UiAction>,
+    pseudo_l10n: bool,
 }
 
 impl fmt::Debug for WgpuBackend {
@@ -224,6 +225,10 @@ impl RendererBackend for WgpuBackend {
         for (coord, mesh) in existing {
             self.upload_chunk_mesh(coord, &mesh);
         }
+    }
+
+    fn set_pseudo_l10n(&mut self, enabled: bool) {
+        self.pseudo_l10n = enabled;
     }
 
     fn sync_dirty_chunks(&mut self, chunks: &ChunkSnapshotCache, dirty_chunks: &[ChunkCoord]) {

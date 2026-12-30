@@ -149,6 +149,7 @@ pub trait RendererBackend: fmt::Debug {
     fn set_cutaway_y(&mut self, cutaway_y: i32);
     fn set_front_cutaway_z(&mut self, front_cutaway_z: Option<i32>);
     fn set_material_palette(&mut self, palette: MaterialPalette);
+    fn set_pseudo_l10n(&mut self, _enabled: bool) {}
     fn sync_dirty_chunks(&mut self, chunks: &ChunkSnapshotCache, dirty_chunks: &[ChunkCoord]);
     fn render_frame(&mut self, frame: &RenderFrameInput<'_>) -> FrameStats;
     fn framebuffer(&self) -> Option<&RgbaFramebuffer>;
