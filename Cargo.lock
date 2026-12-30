@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-shell",
+ "lib-inventory-contract",
  "lib-render-desc",
  "lib-stat-contract",
  "lib-transport-contract",
@@ -109,6 +110,7 @@ dependencies = [
  "slice-biomes-cyberpunk",
  "slice-coffee",
  "slice-faulty-vending",
+ "slice-inventory",
  "slice-movement",
  "slice-nanomesh",
  "slice-needs",
@@ -1630,6 +1632,14 @@ name = "lib-crypto"
 version = "0.1.0"
 
 [[package]]
+name = "lib-inventory-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-render-desc",
+]
+
+[[package]]
 name = "lib-render-desc"
 version = "0.1.0"
 
@@ -2850,6 +2860,19 @@ name = "slice-faulty-vending"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+]
+
+[[package]]
+name = "slice-inventory"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-inventory-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+ "lib-transport-contract",
+ "lib-ui-contract",
 ]
 
 [[package]]

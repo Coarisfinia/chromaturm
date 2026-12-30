@@ -1,0 +1,35 @@
+id = "slice-inventory"
+version = "0.1.0"
+description = "Zero-clone EntityId pawn storage, Weight + Volume containers, multi-material % equipment stat derivation, procedural rig projection, and Approach B INVENTORY HUD"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_inventory:courier_pack"
+tags = ["item", "container", "equipment"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_inventory:ballistic_vest"
+tags = ["item", "equipment", "armor"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_inventory:fingerless_gloves"
+tags = ["item", "equipment", "armor"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_inventory:cyber_earring"
+tags = ["item", "equipment"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_inventory:subdermal_stash_cavity"
+tags = ["container", "chrome_implant"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_inventory:mag_lock_dermal_pads"
+tags = ["container", "chrome_implant"]
+fallbacks = ["core:item_generic"]
