@@ -13,6 +13,7 @@ use app_cli::commands::{
     AssetsCatalog, ImportAssetOptions, import_asset, list_slices, validate_safe_identifier,
 };
 use app_cli::determinism::{check_determinism, scan_determinism_source};
+use app_cli::file_allowlist::check_files;
 use app_cli::glb::{GlbError, inspect_glb_bytes};
 use app_cli::guardrails::{check_assets, run_check_all};
 use app_cli::supply_chain::{check_supply_chain, parse_duration_seconds, scan_workflow_yaml};
@@ -755,8 +756,16 @@ fn workspace_check_all_passes_cleanly() {
     let sc = check_supply_chain(ws_root).expect("check_supply_chain");
     assert!(sc.passed, "check_supply_chain failed: {:#?}", sc.violations);
 
+    let files = check_files(ws_root).expect("check_files");
+    assert!(files.passed, "check_files failed: {:#?}", files.violations);
+
     let all = run_check_all(ws_root).expect("run_check_all");
     assert!(all.passed, "run_check_all failed: {all:#?}");
+    assert_eq!(
+        all.suites.len(),
+        5,
+        "expected 5 guardrail suites in check-all"
+    );
 }
 
 #[test]
@@ -980,4 +989,40 @@ jobs:
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_check_files_and_build_slices_wasi_dry_run_succeed() {
+    let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+    let bin = env!("CARGO_BIN_EXE_chromaturm-cli");
+
+    let files_out = std::process::Command::new(bin)
+        .args(["check-files", "--workspace-root"])
+        .arg(ws_root)
+        .output()
+        .expect("run chromaturm-cli check-files");
+    assert!(
+        files_out.status.success(),
+        "check-files failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&files_out.stdout),
+        String::from_utf8_lossy(&files_out.stderr)
+    );
+
+    let wasi_out = std::process::Command::new(bin)
+        .args(["build-slices-wasi", "--dry-run", "--workspace-root"])
+        .arg(ws_root)
+        .output()
+        .expect("run chromaturm-cli build-slices-wasi --dry-run");
+    assert!(
+        wasi_out.status.success(),
+        "build-slices-wasi --dry-run failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&wasi_out.stdout),
+        String::from_utf8_lossy(&wasi_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&wasi_out.stdout);
+    assert!(stdout.contains("wasm32-wasip3 (release)"), "got:\n{stdout}");
+    assert!(stdout.contains("[dry-run]"), "got:\n{stdout}");
 }

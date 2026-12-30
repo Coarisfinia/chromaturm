@@ -177,7 +177,7 @@ impl SliceRuntimeHost for WasmtimeHostScaffold {
         }
         Err(HostError::RuntimeUnavailable {
             target: "wasm32-wasip3",
-            instructions: "use `WasmtimeSliceHost::new()` to instantiate compiled `wasm32-wasip3` components built with `./scripts/build-slices-wasi.sh`",
+            instructions: "use `WasmtimeSliceHost::new()` to instantiate compiled `wasm32-wasip3` components built with `cargo run -p app-cli -- build-slices-wasi`",
         })
     }
 }
