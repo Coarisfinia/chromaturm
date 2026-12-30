@@ -182,28 +182,45 @@ impl Slice for JobsSlice {
             enqueued_any = true;
         }
 
-        // 4. Prepend opportunistic sub-jobs ahead of an assigned parent job.
+        // 4. Prepend opportunistic sub-jobs ahead of an assigned parent job (supporting chained
+        //    pre-tasks when multiple hooks or slices prepend onto the same parent job).
         for cmd in decode_contract_commands::<PrependSubJobCmd>(events)
             .into_iter()
             .flatten()
         {
+            let mut attach_parent_id = cmd.parent_job_id;
+            for _ in 0..8 {
+                let next_sub = self.jobs.get(&attach_parent_id).and_then(|p| {
+                    (p.status == JobStatus::Blocked)
+                        .then_some(p.blocked_by_sub_job)
+                        .flatten()
+                });
+                match next_sub {
+                    Some(sub_id) if sub_id != attach_parent_id => attach_parent_id = sub_id,
+                    _ => break,
+                }
+            }
+
             let assigned_pawn = self
                 .jobs
-                .get(&cmd.parent_job_id)
+                .get(&attach_parent_id)
                 .filter(|p| matches!(p.status, JobStatus::InProgress | JobStatus::Reserved))
                 .and_then(|p| p.assigned_pawn);
             if let Some(pawn) = assigned_pawn {
                 let mut sub_spec = cmd.sub_job;
                 sub_spec.required_work_ticks = sub_spec.required_work_ticks.max(1);
                 let sub_id = sub_spec.job_id;
+                if self.jobs.contains_key(&sub_id) {
+                    continue;
+                }
 
-                if let Some(parent) = self.jobs.get_mut(&cmd.parent_job_id) {
+                if let Some(parent) = self.jobs.get_mut(&attach_parent_id) {
                     parent.status = JobStatus::Blocked;
                     parent.blocked_by_sub_job = Some(sub_id);
                 }
 
                 let mut sub_record = JobRecord::new_queued(sub_spec);
-                sub_record.parent_job_id = Some(cmd.parent_job_id);
+                sub_record.parent_job_id = Some(attach_parent_id);
                 sub_record.status = JobStatus::InProgress;
                 sub_record.assigned_pawn = Some(pawn);
                 sub_record.hook_emitted = true;

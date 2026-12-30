@@ -28,7 +28,7 @@ pub use materials::{
 };
 pub use storage::{
     ContainerKind, ContainerSpec, ContainerUsage, EntityLocation, ItemSummary,
-    PawnInventorySnapshot,
+    PawnInventorySnapshot, WorldItemEntry, WorldItemsSnapshot,
 };
 
 /// Canonical Tier 3 `TypedStore` namespace owned by `slice-inventory`.
@@ -38,3 +38,7 @@ pub const INVENTORY_NAMESPACE: &str = "slice_inventory";
 pub const fn entity_inventory_snapshot_key(pawn: EntityId) -> TypedKey<PawnInventorySnapshot> {
     TypedKey::new(INVENTORY_NAMESPACE, pawn.to_u64())
 }
+
+/// Tier 3 [`TypedKey`] publishing all world-placed items in [`WorldItemsSnapshot`].
+pub const WORLD_ITEMS_SNAPSHOT_KEY: TypedKey<WorldItemsSnapshot> =
+    TypedKey::new(INVENTORY_NAMESPACE, u64::MAX - 1);

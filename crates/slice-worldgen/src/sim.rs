@@ -12,9 +12,9 @@ use chromaturm_slice_sdk::{
 };
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, CHUNK_SIZE, ChunkGeneratedEvent, ChunkWorldgenSnapshot, FOG_CELL_SIZE,
-    FogRevealedEvent, GenerateRegionCmd, RevealFogCmd, RoomPrefabDesc, StratumLayer,
-    WORLDGEN_STATUS_KEY, WorldSeed, WorldgenSummarySnapshot, chunk_coord_for_voxel,
-    chunk_metadata_key,
+    FogRevealedEvent, FogVisibilitySnapshot, GenerateRegionCmd, RevealFogCmd, RoomPrefabDesc,
+    StratumLayer, WORLDGEN_FOG_VISIBILITY_KEY, WORLDGEN_STATUS_KEY, WorldSeed,
+    WorldgenSummarySnapshot, chunk_coord_for_voxel, chunk_metadata_key,
 };
 
 use crate::state::{FogCellCoord, GeneratedChunkRecord, WorldgenState};
@@ -430,6 +430,14 @@ pub fn flush_store_snapshots(state: &mut WorldgenState, store: &mut dyn RawTyped
             revealed_cells: state.revealed_fog_cells.len() as u32,
         };
         let _ = store.set(WORLDGEN_STATUS_KEY, &summary);
+        let fog_snap = FogVisibilitySnapshot {
+            revealed_cells: state
+                .revealed_fog_cells
+                .iter()
+                .map(|c| (c.cell_x, c.cell_y))
+                .collect(),
+        };
+        let _ = store.set(WORLDGEN_FOG_VISIBILITY_KEY, &fog_snap);
         state.dirty_summary = false;
     }
 

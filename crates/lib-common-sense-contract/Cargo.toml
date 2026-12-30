@@ -1,0 +1,13 @@
+[package]
+name = "lib-common-sense-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3 / Tier 4 contract library for Pawn Common Sense AI (opportunistic pocket-fill, tool prep queuing, and visibility/safety-gated opportunity rules)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-jobs-contract.workspace = true
+
+[lints]
+workspace = true

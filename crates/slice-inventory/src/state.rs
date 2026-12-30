@@ -52,6 +52,7 @@ pub struct InventorySlice {
     pub(crate) last_cargo_class: BTreeMap<EntityId, CargoClass>,
     pub(crate) last_focused_pawn: Option<EntityId>,
     pub(crate) last_emitted_ui_hash: Option<u64>,
+    pub(crate) last_world_items_hash: Option<u64>,
 }
 
 impl Default for InventorySlice {
@@ -70,6 +71,7 @@ impl InventorySlice {
             last_cargo_class: BTreeMap::new(),
             last_focused_pawn: None,
             last_emitted_ui_hash: None,
+            last_world_items_hash: None,
         }
     }
 
@@ -480,6 +482,7 @@ impl InventorySlice {
         self.last_cargo_class.clear();
         self.last_focused_pawn = None;
         self.last_emitted_ui_hash = None;
+        self.last_world_items_hash = None;
         Ok(())
     }
 }

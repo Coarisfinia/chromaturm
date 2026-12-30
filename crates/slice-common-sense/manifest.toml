@@ -1,0 +1,5 @@
+id = "slice-common-sense"
+version = "0.1.0"
+description = "Opportunistic Pawn Common Sense AI: visibility/safety-gated pocket-fill before heavy hauls, Shrink Ray automatic prep queuing, and slice-extensible opportunity rules"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]

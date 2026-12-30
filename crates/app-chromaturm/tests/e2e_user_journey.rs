@@ -58,6 +58,11 @@ use lib_worldgen_contract::{
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
+use slice_common_sense::{
+    COMMON_SENSE_SUMMARY_KEY, CommonSenseSlice, HazardKind, JOB_KIND_CUSTOM_OPPORTUNITY,
+    OpportunityRuleSpec, RegisterOpportunityRuleCmd, RegisterPrepToolCmd, SHRINK_RAY_ITEM_NAME,
+    SetHazardTileCmd, shrink_ray_equipment_spec,
+};
 use slice_disassembly::{DisassemblySlice, RECIPE_ASM_FIELD_PATCH_KIT};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
 use slice_inventory::{
@@ -2286,7 +2291,242 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(d_restored_summary.completed_assemblies, 1);
 
     // -------------------------------------------------------------------------
-    // 12. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 12. Pawn Common Sense AI (Issue #34):
+    //     - Opportunistic pocket-fill before heavy haul (strictly gated to
+    //       revealed fog-of-war & safe non-hazard tiles within radius N,
+    //       respecting reservations & personal container weight/volume).
+    //     - Automatic Shrink Ray prep queuing ahead of bulky furniture haul
+    //       with double-shrink protection.
+    //     - Slice-extensible opportunity rules + lossless save/load round-trip.
+    // -------------------------------------------------------------------------
+    let mut cs_sim = Simulation::new(SimulationConfig::default());
+    cs_sim
+        .mount_slice(Box::new(MovementSlice::new(1.5)))
+        .unwrap();
+    cs_sim.mount_slice(Box::new(InventorySlice::new())).unwrap();
+    cs_sim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+    cs_sim
+        .mount_slice(Box::new(WorldgenSlice::new(WorldSeed(0x34E2))))
+        .unwrap();
+    cs_sim.mount_slice(Box::new(JobsSlice::new())).unwrap();
+    cs_sim
+        .mount_slice(Box::new(CommonSenseSlice::new()))
+        .unwrap();
+
+    cs_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_movement:runner_pawn".into(),
+        transform: Transform::from_xyz(5.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    cs_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:prop_static".into(),
+        transform: Transform::from_xyz(6.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    cs_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:item_generic".into(),
+        transform: Transform::from_xyz(5.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    cs_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:item_generic".into(),
+        transform: Transform::from_xyz(7.5, 1.0, 2.5),
+        mesh: None,
+    }));
+    cs_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:item_generic".into(),
+        transform: Transform::from_xyz(12.1, 1.0, 2.5),
+        mesh: None,
+    }));
+    cs_sim.sim_tick();
+
+    let cs_ids = cs_sim.entity_ids();
+    let cs_pawn = cs_ids[0];
+    let cs_fridge = cs_ids[1];
+    let cs_loot_safe = cs_ids[2];
+    let cs_loot_hazard = cs_ids[3];
+    let cs_loot_fog = cs_ids[4];
+    let cs_shrink_ray = chromaturm_core::EntityId::from_u64(0x9000_0E2E);
+
+    // Reveal fog cells x=0..=2 (voxels 0..=11) so `cs_loot_fog` at x=12 stays behind fog-of-war.
+    cs_sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(5, 1, 2), 2));
+    cs_sim.dispatch_contract_command(&SetHazardTileCmd {
+        pos: VoxelPos::new(7, 1, 2),
+        kind: HazardKind::AcidPool,
+        active: true,
+    });
+    let ray_spec = shrink_ray_equipment_spec();
+    cs_sim.dispatch_contract_command(&RegisterItemCmd {
+        entity: cs_shrink_ray,
+        name: SHRINK_RAY_ITEM_NAME.into(),
+        weight_kg: 1.2,
+        volume_l: ray_spec.base_volume_l,
+        composition: MaterialComposition::pure(MAT_STEEL),
+        equipment: Some(ray_spec),
+        initial_location: EntityLocation::CarriedBy(cs_pawn),
+    });
+    cs_sim.dispatch_contract_command(&EquipItemCmd {
+        wearer: cs_pawn,
+        item: cs_shrink_ray,
+        socket: SocketId::RightHand,
+        zone: SocketZone::Default,
+    });
+    cs_sim.dispatch_contract_command(&RegisterPrepToolCmd {
+        item_entity: cs_shrink_ray,
+        shrink_scale: 0.25,
+    });
+    for (ent, name, w, v, pos) in [
+        (
+            cs_fridge,
+            "Bulky Fridge",
+            60.0,
+            100.0,
+            VoxelPos::new(6, 1, 2),
+        ),
+        (cs_loot_safe, "Safe Cells", 2.0, 2.5, VoxelPos::new(5, 1, 2)),
+        (
+            cs_loot_hazard,
+            "Acid Scrap",
+            1.5,
+            2.0,
+            VoxelPos::new(7, 1, 2),
+        ),
+        (cs_loot_fog, "Fog Scrap", 1.5, 2.0, VoxelPos::new(12, 1, 2)),
+    ] {
+        cs_sim.dispatch_contract_command(&RegisterItemCmd {
+            entity: ent,
+            name: name.into(),
+            weight_kg: w,
+            volume_l: v,
+            composition: MaterialComposition::pure(MAT_STEEL),
+            equipment: None,
+            initial_location: EntityLocation::Placed(pos),
+        });
+    }
+    cs_sim.dispatch_contract_command(&RegisterOpportunityRuleCmd {
+        spec: OpportunityRuleSpec {
+            rule_id: "e2e:sweep_before_repair".into(),
+            owner_slice: "slice-jobs".into(),
+            match_job_kind: JobKind::Repair,
+            search_radius: 4.0,
+            require_visible: true,
+            require_safe: true,
+            required_target_tag: None,
+            sub_job_kind: JobKind::Custom(JOB_KIND_CUSTOM_OPPORTUNITY),
+            sub_job_title: "Sweep Worksite".into(),
+            work_ticks: 1,
+        },
+    });
+    cs_sim.sim_tick();
+
+    // Heavy haul triggers BOTH Shrink Ray prep AND opportunistic pocket-fill!
+    cs_sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(201),
+            kind: JobKind::Haul,
+            title: "Haul Bulky Fridge".into(),
+            target_entity: Some(cs_fridge),
+            target_voxel: Some(VoxelPos::new(6, 1, 2)),
+            required_work_ticks: 2,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: None,
+        },
+    });
+    for _ in 0..10 {
+        cs_sim.sim_tick();
+    }
+    let cs_summary = cs_sim
+        .store()
+        .get(COMMON_SENSE_SUMMARY_KEY)
+        .unwrap()
+        .expect("CommonSenseSummarySnapshot published");
+    assert_eq!(cs_summary.pocket_fills_completed, 1);
+    assert_eq!(cs_summary.shrink_preps_completed, 1);
+    assert_eq!(cs_summary.fog_blocked_candidates, 1);
+    assert_eq!(cs_summary.hazard_blocked_candidates, 1);
+    let cs_inv = cs_sim
+        .store()
+        .get(entity_inventory_snapshot_key(cs_pawn))
+        .unwrap()
+        .unwrap();
+    assert!(
+        cs_inv
+            .contained_items
+            .iter()
+            .any(|i| i.entity == cs_loot_safe),
+        "safe visible loot must be pocket-filled into pawn container"
+    );
+    let cs_world = cs_sim
+        .store()
+        .get(lib_inventory_contract::WORLD_ITEMS_SNAPSHOT_KEY)
+        .unwrap()
+        .unwrap();
+    let cs_fridge_rec = cs_world
+        .items
+        .iter()
+        .find(|i| i.entity == cs_fridge)
+        .expect("fridge still tracked");
+    assert!(
+        (cs_fridge_rec.shrink_scale - 0.25).abs() < 1e-4,
+        "Shrink Ray auto-prep must compress bulky fridge to 0.25 scale"
+    );
+
+    // Trigger custom opportunity rule on a Repair job.
+    cs_sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(202),
+            kind: JobKind::Repair,
+            title: "Repair Relay".into(),
+            target_entity: None,
+            target_voxel: Some(VoxelPos::new(5, 1, 2)),
+            required_work_ticks: 1,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: None,
+        },
+    });
+    for _ in 0..6 {
+        cs_sim.sim_tick();
+    }
+    let cs_after = cs_sim
+        .store()
+        .get(COMMON_SENSE_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cs_after.custom_rules_triggered, 1);
+
+    // Save/load round-trip preserves slice-common-sense state deterministically.
+    let cs_save = cs_sim.capture_save_snapshot().encode();
+    let cs_decoded = SaveGameSnapshot::decode(&cs_save).unwrap();
+    let mut cs_restored = Simulation::new(SimulationConfig::default());
+    cs_restored
+        .mount_slice(Box::new(MovementSlice::new(1.5)))
+        .unwrap();
+    cs_restored
+        .mount_slice(Box::new(InventorySlice::new()))
+        .unwrap();
+    cs_restored
+        .mount_slice(Box::new(UiBaseSlice::new()))
+        .unwrap();
+    cs_restored
+        .mount_slice(Box::new(WorldgenSlice::new(WorldSeed(0x34E2))))
+        .unwrap();
+    cs_restored.mount_slice(Box::new(JobsSlice::new())).unwrap();
+    cs_restored
+        .mount_slice(Box::new(CommonSenseSlice::new()))
+        .unwrap();
+    cs_restored.restore_save_snapshot(&cs_decoded).unwrap();
+    cs_restored.sim_tick();
+    let cs_restored_summary = cs_restored
+        .store()
+        .get(COMMON_SENSE_SUMMARY_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cs_restored_summary.pocket_fills_completed, 1);
+    assert_eq!(cs_restored_summary.shrink_preps_completed, 1);
+    assert_eq!(cs_restored_summary.custom_rules_triggered, 1);
+
+    // -------------------------------------------------------------------------
+    // 13. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()

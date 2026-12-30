@@ -7,10 +7,13 @@ mod handlers;
 use std::collections::BTreeSet;
 
 use chromaturm_slice_sdk::{
-    ContractTopic, CoreEvent, EntityId, RawTypedStore, SliceContractCommand, TAG_ACTOR_PAWN,
-    TickOutput, TypedStore, WorldQuery, fnv1a_64,
+    ContractTopic, CoreEvent, EntityId, RawTypedStore, SchemaTyped, SliceContractCommand,
+    TAG_ACTOR_PAWN, TickOutput, TypedStore, WorldQuery, fnv1a_64,
 };
-use lib_inventory_contract::{PawnInventorySnapshot, entity_inventory_snapshot_key};
+use lib_inventory_contract::{
+    EntityLocation, PawnInventorySnapshot, WORLD_ITEMS_SNAPSHOT_KEY, WorldItemEntry,
+    WorldItemsSnapshot, entity_inventory_snapshot_key,
+};
 use lib_transport_contract::{CargoClass, SetPawnCargoCmd};
 use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
@@ -104,6 +107,16 @@ impl InventorySlice {
             let _ = store.set(entity_inventory_snapshot_key(pawn), &snap);
         }
 
+        // Publish compact Tier 3 snapshot of all world-placed items when changed.
+        if has_contract_cmds || saw_tick_started || ui_dirty {
+            let world_snap = self.build_world_items_snapshot();
+            let world_hash = fnv1a_64(&world_snap.encode());
+            if self.last_world_items_hash != Some(world_hash) {
+                self.last_world_items_hash = Some(world_hash);
+                let _ = store.set(WORLD_ITEMS_SNAPSHOT_KEY, &world_snap);
+            }
+        }
+
         // Project focused pawn's stateless vertical `INVENTORY` HUD panel.
         let focused = store
             .get(UI_FOCUS_KEY)
@@ -154,5 +167,25 @@ fn classify_pawn_cargo(snap: &PawnInventorySnapshot) -> CargoClass {
         CargoClass::Light
     } else {
         CargoClass::None
+    }
+}
+
+impl InventorySlice {
+    fn build_world_items_snapshot(&self) -> WorldItemsSnapshot {
+        let mut items = Vec::new();
+        for rec in self.items.values() {
+            if let EntityLocation::Placed(pos) = rec.location {
+                items.push(WorldItemEntry {
+                    entity: rec.entity,
+                    name: rec.name.clone(),
+                    pos,
+                    effective_weight_kg: self.effective_item_weight_kg(rec.entity, 0),
+                    effective_volume_l: self.effective_item_volume_l(rec.entity),
+                    shrink_scale: rec.shrink_scale,
+                    is_container: self.containers.contains_key(&rec.entity),
+                });
+            }
+        }
+        WorldItemsSnapshot { items }
     }
 }

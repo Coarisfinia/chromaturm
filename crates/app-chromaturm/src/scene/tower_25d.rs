@@ -19,6 +19,7 @@ use slice_acid_rain::{
 use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
+use slice_common_sense::CommonSenseSlice;
 use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_inventory::InventorySlice;
@@ -74,20 +75,12 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 5 uniform vertical slices via the Central Event Bus:
-/// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep **8-tile** (`z=-2..=5`) server vault
-///   crossing chunk `(0, 0, -1)` to prove non-locked back-depth, with glowing cyan racks & coolant strips.
-/// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`) with
-///   warm amber & magenta storefront framing, sparking synth-noodle vending machine (`slice-faulty-vending`),
-///   and an annoyed runner (`!`) alongside a calm sheltered ramen-bar patron.
-/// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`), split into 2 cozy
-///   glowing neon apartments with neon beds, rear window openings onto the rainy megacity skyline,
-///   and calm/happy cyan-visor runners.
-/// - **Floor 3 (Rooftop Terrace, y=14..=17):** Exposed to live Acid Rain (`slice-acid-rain`), with
-///   glowing acid-green rain collector, outdoor sparking electronic unit, acid puddles, and an
-///   exposed annoyed rooftop runner (`!`) contrasting with dry sheltered tenants on Floors 0–2.
-/// - **Front Facade Auto-Culling:** A real front facade is built at `z=6` and automatically hidden
-///   via `front_cutaway_z = Some(5)`, exposing clean watertight `+Z` cross-section caps.
+/// driven by all 20 uniform vertical slices via the Central Event Bus:
+/// - **Floor 0 (Basement Server Vault, y=0..=3):** Deep 8-tile (`z=-2..=5`) server vault.
+/// - **Floor 1 (Street-Level Ramen & Vending Lounge, y=4..=8):** 6 tiles deep (`z=0..=5`).
+/// - **Floor 2 (Mid-Tower Capsule Flats, y=9..=13):** 6 tiles deep (`z=0..=5`) with rear windows.
+/// - **Floor 3 (Rooftop Terrace, y=14..=17):** Exposed to live Acid Rain (`slice-acid-rain`).
+/// - **Front Facade Auto-Culling:** `z=6` front facade auto-hidden via `front_cutaway_z = Some(5)`.
 pub fn build_tower_25d_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
@@ -164,6 +157,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-jobs");
     sim.mount_slice(Box::new(DisassemblySlice::new()))
         .expect("mount slice-disassembly");
+    sim.mount_slice(Box::new(CommonSenseSlice::new()))
+        .expect("mount slice-common-sense");
 
     dispatch_tower_25d_voxels(&mut sim);
 
