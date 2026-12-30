@@ -25,10 +25,10 @@
 ```text
 +-------------------------------------------------------------------+
 |  THIN WRAPPER (shell / app)                                       |
-|  winit (Window/Input) + wgpu (Hybrid PBR/Voxel Renderer) + egui   |
+|  winit (Window/Input) + wgpu (Unified Voxel/Primitive Renderer)   |
 |  - Translates OS/UI input -> Typed Core Commands                  |
 |  - Consumes typed RenderDelta stream & interpolates frames        |
-|  - Runs async deterministic Asset Baker (.glb -> Voxel LOD cache) |
+|  - Projects stat-driven procedural rigs & OLED holo-faceplates    |
 +---------------------------------+---------------------------------+
                                   |
                                   v
@@ -118,9 +118,9 @@ To keep the WASM boundary fast without chatty FFI overhead while keeping causal 
 * **Single Megablock Now, Horizontally Expandable via Slices:** Starts as one vertical tower (~24–32 tiles wide, stacking up & digging down) with zero hardcoded horizontal limits in Core so future DLC-style slices can expand sideways into adjacent towers and skybridges.
 * **Smooth Macro-to-Micro Zoom:** Continuous zoom from **macro tower view** (8–15+ glowing floors at once against a parallax rainy skyline) right into a **single-room close-up** for micro *Sims* domesticity.
 
-Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay fast without over-engineering v1:
-- **v1 (Step 2):** A single cohesive **stylized-voxel + articulated-voxel-pawn** 2.5D side-view pipeline (100% aligned with `AGENTS.md`'s simple-voxel rule) with face-culled/2D greedy chunk meshing, 4-corner vertex AO, front-wall auto-culling + optional floor cutaways, 2D expressive face decals, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
-- **Later Milestone (Step 6 — Post-Benchmark Polish & AAA Scaling):** Dual-Scale `.glb`/voxel pipeline, Local Asset Baker, GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling, Triplanar PBR + GTAO, VAT compute skinning, and Clustered Forward+ — unlocked only when Step 4 benchmarks or real `.glb` art assets demand them.
+Built as **one unified procedural model at all zoom levels** (no split zoomed-in vs. zoomed-out models or LOD proxy swaps):
+- **v1 (Step 2):** A single cohesive **stylized-voxel + stat-driven procedural primitive rig** 2.5D side-view pipeline with face-culled/2D greedy chunk meshing, 4-corner vertex AO, front-wall auto-culling + optional floor cutaways, procedural OLED holo-faceplates, Voxel RGB bounce light + up to 64 dynamic point lights, HDR + ACES + bloom, and `egui` HUD.
+- **Later Milestone (Step 6 — Post-Benchmark Polish & GPU Scaling):** GPU arena megabuffer + `multi_draw_indirect` + compute frustum culling, Triplanar PBR + GTAO, Clustered Forward+, and optional `.glb` hero-prop rendering — unlocked only when Step 4 benchmarks or custom hero props demand them.
 
 ### A. Decoupled Sync: The Typed `RenderDelta` Stream *(v1)*
 * **Simulation (Thin Core):** Runs at a fixed tick (20–30 Hz). At the end of each tick, it emits a strictly typed `RenderDelta` buffer containing only what changed: dirty voxel chunk snapshots (`Option<Arc<VoxelChunk>>`), updated entity transforms, animation/expression IDs, and light/spark deltas.
@@ -130,9 +130,14 @@ Built in two clear tiers so we reach playable, great-looking cyberpunk gameplay 
 * **Chunking & Per-Chunk Meshing:** World is partitioned into `32×32×32` sparse chunks (unbounded horizontally, vertically, and toward the back). Dirty chunks are face-culled / 2D greedy meshed with 4-corner vertex AO and uploaded to per-chunk GPU vertex/index buffers.
 * **Front-Wall Auto-Culling (`front_cutaway_z`) & Watertight Framing:** The camera-facing front plane is automatically hidden with clean solid cross-section framing on sliced walls/floors, while optional `cutaway_y` / X-ray overlays remain available for utility inspection.
 
-### C. Colonists & Props *(v1)*
-* **Articulated Simple Voxel Assemblies:** Colonists and props render from data-driven voxel box prefabs (head/torso/arms/legs, vending kiosks, beds, rain collectors) defined in shared `lib-*` descriptors — zero hardcoded `slice-*` imports in Shell.
-* **2D Decal Face / Visor Expressions:** Swapping expressions (`neutral`, `happy`, `annoyed`, `caffeinated`, `cyberpsychosis_twitch`) is a single integer atlas/visor offset driven by `RenderDelta`.
+### C. Stat-Driven Procedural Colonists, Dynamic Sockets & Holo-Faceplates *(v1)*
+* **Single Unified Model Across All Zooms:** Pawns use the exact same instanced procedural primitive rig from `SideMacro` to `SideRoom` (zero split-model swaps or pop-in). At extreme macro zoom, tiny sub-pixel leaf sockets (e.g. individual fingers/toes) may simply be culled.
+* **3-Tier Dynamic Socket Anchors (Anatomy SSOT):** Every anatomical socket driven by `slice-anatomy` exposes three dynamic anchors in normalized socket-local axes:
+  * `bone_origin` — skeletal/internal anchor (full limb replacements, deep cyberware).
+  * `outer_skin_point` — dynamic surface anchor shifted outward by dermal/subdermal implants (e.g. `Nanomesh`, subdermal armor) so exposed augments like an elbow blade always clear the skin cleanly.
+  * `outermost_layer_point` — dynamic outer anchor shifted by clothing/outerwear so holsters, straps, or armor plates never clip jackets.
+* **Agent-Friendly Primitive Kitbashing:** Mod slices register pure-Rust `AttachmentDesc` primitive assemblies (`Box`, `Wedge`, `Cylinder`, `Capsule`, `TaperedPrism`) anchored to named sockets — zero Blender/Meshy required. Missing anatomy parts (`HP == 0`) omit their bone + child sub-meshes automatically; damaged parts (`0 < HP < max`) apply procedural damage feedback.
+* **OLED / Holo-Faceplates Only (No Vanilla Human Eyes / Eye Bionics):** Every pawn has a stylized procedural OLED holo-faceplate rendering crisp SDF/vector expressions driven purely by stats (`Mood`, `Caffeinated`, `Stability` glitch scanlines, faceplate cracks). Optical/sensory augments attach as cyberpunk augments of the faceplate.
 
 ### D. Cyberpunk Lighting & Post-Processing *(v1)*
 * **Voxel RGB Light Propagation:** Fast flood-fill RGB lightmaps per chunk provide true colored neon bounce light through alleys and apartment windows at near-zero GPU cost.
@@ -189,7 +194,7 @@ A background file watcher (`notify`) monitors `/slices` even mid-game. When new,
 ### C. Async Compilation & Tick-Barrier Mounting
 To keep the `wgpu` render loop stutter-free while preserving deterministic simulation state:
 1. **Persist:** When the user clicks **OK**, approved permissions and binary SHA-256 hashes are written to `slices_lock.toml`.
-2. **Compile & Bake Async:** Background worker threads compile new/updated `.wasm` modules via Wasmtime (Cranelift), instantiate scoped `WasiCtx` instances, and run the Local Asset Baker on any new `.glb` files off the main thread.
+2. **Compile Async:** Background worker threads compile new/updated `.wasm` modules via Wasmtime (Cranelift) and instantiate scoped `WasiCtx` instances off the main thread.
 3. **Mount at Tick Barrier:** At the exact boundary between Tick $N$ and Tick $N+1$, the Thin Core atomically swaps the active slice registry, runs `on_load()` / fallback sweeps, and resumes. Zero mid-tick race conditions.
 
 ### D. Graceful Slice Removal: Core Primitive Floor & Typed Fallback Chains
@@ -236,14 +241,14 @@ Chromaturm separates deterministic simulation, uncapped presentation, and heavy 
 |  RENDER & UI THREAD (60–144 FPS)  |   |  BACKGROUND WORKER POOL               |
 |  - core-shell (winit + wgpu +     |   |  - Chunk remeshing & 4-corner AO      |
 |    stateless egui HUD overlay)    |   |  - Batch pathfinding vs Arc<VoxelChunk>|
-|  - Transform interpolation N-1→N  |   |  - Async .glb -> voxel LOD baking     |
+|  - Transform interpolation N-1→N  |   |  - Async Wasmtime Cranelift compiles  |
 |  - Translates clicks -> CoreCmds  |   |  - Async COW autosave & compression   |
 +-----------------------------------+   +---------------------------------------+
 ```
 
 * **Sim Thread (1 thread, deterministic 20–30 Hz):** Owns authoritative Core tables, the Central Event Bus, and the Phase 1/2/3 tick loop. Because slices only observe frozen tick-start `TypedStore` reads and read-only `WorldQuery` state during Phase 1, independent slices can optionally fan out across worker threads in the future and merge their `TickOutput` command/event batches back in deterministic slice load order before Core applies commands.
 * **Render & UI Thread (`core-shell` `wgpu` + `egui`, 60–144 FPS):** Completely decoupled from `Simulation::sim_tick()` via immutable COW `RenderDelta` streams (`Option<Arc<VoxelChunk>>`) and immutable `UiTree` snapshots. Interpolates transforms between Tick $N-1$ and Tick $N$ and sends user input back strictly as typed `CoreCommand`s with zero lock contention.
-* **Background Worker Pool:** Consumes immutable COW snapshots (`Arc<VoxelChunk>`, `Snapshot`) off the critical path for CPU chunk remeshing & vertex AO, batch pathfinding against frozen chunk snapshots, async `.glb` asset baking / Wasmtime Cranelift compilation, and async COW autosave serialization & compression.
+* **Background Worker Pool:** Consumes immutable COW snapshots (`Arc<VoxelChunk>`, `Snapshot`) off the critical path for CPU chunk remeshing & vertex AO, batch pathfinding against frozen chunk snapshots, async Wasmtime Cranelift compilation, and async COW autosave serialization & compression.
 
 ---
 
@@ -277,7 +282,7 @@ chromaturm/
 chromaturm-app/
 ├── chromaturm(.exe)            # Thin Wrapper (wgpu/winit/egui) + Thin Core
 ├── slices_lock.toml            # Persisted slice approvals, permissions & SHA-256 hashes
-├── cache/                      # Deterministic SHA-256 keyed auto-baked voxel LODs
+├── cache/                      # Compiled Wasmtime module cache
 └── slices/                     # All slices live here, loaded identically
     ├── slice-movement/
     │   ├── manifest.toml
