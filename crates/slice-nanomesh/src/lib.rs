@@ -17,7 +17,9 @@ use chromaturm_slice_sdk::{
     FallbackChain, RawTypedStore, SliceBuilder, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
     TypedStore, WorldQuery,
 };
-use lib_render_desc::{AttachmentDesc, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketId};
+use lib_render_desc::{
+    AttachmentDesc, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketId, SocketZone,
+};
 use lib_stat_contract::tags::{BANDWIDTH, HEALTH, STABILITY};
 use lib_stat_contract::{
     ApplyStatModifierCmd, ModifyStatCmd, RegisterStatCmd, RemoveRigAttachmentCmd,
@@ -64,6 +66,8 @@ pub fn nanomesh_dermal_attachment() -> AttachmentDesc {
         SocketId::Torso,
         SocketAnchorTier::OuterSkinPoint,
     )
+    .with_zone(SocketZone::TorsoFront)
+    .with_stack_layer(0, 0.008)
     .with_dermal_offset(0.008)
     .with_primitive(
         PrimitiveDesc::new(PrimitiveShape::Box, [0.34, 0.06, 0.03], 2)
@@ -77,20 +81,22 @@ pub fn nanomesh_dermal_attachment() -> AttachmentDesc {
 }
 
 /// Pure-Rust primitive-kitbash augment (~10 LOC): a cyberpunk forearm mantis blade anchored to
-/// `RightArm::OuterSkinPoint`, dynamically clearing the skin whenever `Nanomesh` is installed.
+/// `RightArm::OuterSkinPoint` (`ForearmOuter` zone), dynamically clearing the skin whenever `Nanomesh` is installed.
 pub fn nanomesh_forearm_blade_attachment() -> AttachmentDesc {
     AttachmentDesc::new(
         ATTACHMENT_FOREARM_BLADE,
         SocketId::RightArm,
         SocketAnchorTier::OuterSkinPoint,
     )
+    .with_zone(SocketZone::ForearmOuter)
+    .with_stack_layer(10, 0.020)
     .with_primitive(
         PrimitiveDesc::new(PrimitiveShape::Box, [0.035, 0.14, 0.055], 2)
-            .with_offset([0.018, -0.06, 0.0]),
+            .with_offset([0.018, 0.04, 0.0]),
     )
     .with_primitive(
         PrimitiveDesc::new(PrimitiveShape::Wedge, [0.022, 0.24, 0.050], 3)
-            .with_offset([0.045, -0.18, 0.03])
+            .with_offset([0.045, -0.08, 0.03])
             .with_emissive([0.10, 0.94, 1.0]),
     )
 }

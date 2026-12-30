@@ -123,3 +123,28 @@ fn all_five_primitive_shapes_emit_valid_geometry_and_react_to_nanomesh_anchor() 
     assert!(mesh.triangle_count() > 80);
     assert!(!mesh.lights.is_empty());
 }
+
+#[test]
+fn cylinder_and_capsule_primitives_emit_outward_ccw_normals() {
+    for shape in [PrimitiveShape::Cylinder, PrimitiveShape::Capsule] {
+        let mut mesh = DynamicVoxelMesh::default();
+        let prim = PrimitiveDesc::new(shape, [0.2, 0.4, 0.2], 2);
+        push_primitive_desc(&mut mesh, Vec3f::ZERO, &prim);
+        assert!(mesh.triangle_count() >= 18);
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            let v0 = mesh.vertices[tri[0] as usize];
+            let v1 = mesh.vertices[tri[1] as usize];
+            let v2 = mesh.vertices[tri[2] as usize];
+            let centroid = Vec3f::new(
+                (v0.position.x + v1.position.x + v2.position.x) / 3.0,
+                (v0.position.y + v1.position.y + v2.position.y) / 3.0,
+                (v0.position.z + v1.position.z + v2.position.z) / 3.0,
+            );
+            assert!(
+                v0.normal.dot(centroid) > 0.0,
+                "{shape:?} triangle normal {:?} must point outward (centroid={centroid:?})",
+                v0.normal
+            );
+        }
+    }
+}

@@ -2,8 +2,8 @@ use std::time::Instant;
 
 use chromaturm_slice_sdk::{
     CoreCommand, CoreEvent, EntityMovedEvent, EntitySpawnedEvent, ExpressionChangedEvent,
-    ItemDispensedEvent, ReservationDeniedEvent, ReservationGrantedEvent, ReservationReleasedEvent,
-    TypedStore, Vec3, VoxelChangedEvent, entity_pawn_rig_key,
+    ItemDispensedEvent, RawTypedStore, ReservationDeniedEvent, ReservationGrantedEvent,
+    ReservationReleasedEvent, SchemaTyped, Vec3, VoxelChangedEvent, entity_pawn_rig_key, fnv1a_64,
 };
 
 use crate::bus::CommandBatch;
@@ -223,12 +223,16 @@ impl Simulation {
         let kv_stats = self.store.commit_tick();
 
         // Diff committed procedural pawn rig snapshots into `RenderDelta::rig_updates`.
+        // Hash raw committed bytes first so unchanged rigs incur zero decode/re-encode work.
         self.last_rig_hashes
             .retain(|&id, _| self.entities.is_alive(id));
         for record in self.entities.iter() {
-            if let Ok(Some(rig)) = self.store.get(entity_pawn_rig_key(record.id)) {
-                let hash = rig.fnv1a_hash();
-                if self.last_rig_hashes.get(&record.id).copied() != Some(hash) {
+            let header = entity_pawn_rig_key(record.id).to_header();
+            if let Ok(Some(raw_bytes)) = self.store.get_raw(&header) {
+                let hash = fnv1a_64(&raw_bytes);
+                if self.last_rig_hashes.get(&record.id).copied() != Some(hash)
+                    && let Ok(rig) = lib_render_desc::PawnRigSnapshot::decode(&raw_bytes)
+                {
                     self.last_rig_hashes.insert(record.id, hash);
                     delta.rig_updates.push(PawnRigDelta {
                         entity: record.id,

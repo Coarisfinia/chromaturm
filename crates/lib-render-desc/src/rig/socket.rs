@@ -254,6 +254,71 @@ impl SocketAnchorTier {
     }
 }
 
+/// Directional mounting zone on a [`SocketId`] so stacked gear/augments accumulate along
+/// distinct faces (e.g. chest vs. back, left/right hip, outer forearm/elbow) without clipping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(u8)]
+pub enum SocketZone {
+    #[default]
+    Default = 0,
+    TorsoFront = 1,
+    TorsoBack = 2,
+    HipLeft = 3,
+    HipRight = 4,
+    ForearmOuter = 5,
+    ElbowOuter = 6,
+    FaceplateTop = 7,
+    FaceplateFront = 8,
+}
+
+impl SocketZone {
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Default),
+            1 => Some(Self::TorsoFront),
+            2 => Some(Self::TorsoBack),
+            3 => Some(Self::HipLeft),
+            4 => Some(Self::HipRight),
+            5 => Some(Self::ForearmOuter),
+            6 => Some(Self::ElbowOuter),
+            7 => Some(Self::FaceplateTop),
+            8 => Some(Self::FaceplateFront),
+            _ => None,
+        }
+    }
+
+    /// Outward surface normal for this directional zone (falls back to socket default normal).
+    pub const fn surface_normal(self, socket: SocketId) -> [f32; 3] {
+        match self {
+            Self::Default => default_socket_layout(socket).surface_normal,
+            Self::TorsoFront | Self::FaceplateFront => [0.0, 0.0, 1.0],
+            Self::TorsoBack => [0.0, 0.0, -1.0],
+            Self::HipLeft => [-1.0, 0.0, 0.0],
+            Self::HipRight => [1.0, 0.0, 0.0],
+            Self::ForearmOuter | Self::ElbowOuter => default_socket_layout(socket).surface_normal,
+            Self::FaceplateTop => [0.0, 1.0, 0.0],
+        }
+    }
+
+    /// Local bone-relative offset for this directional zone.
+    pub const fn local_offset(self) -> [f32; 3] {
+        match self {
+            Self::Default | Self::TorsoFront | Self::TorsoBack | Self::FaceplateFront => {
+                [0.0, 0.0, 0.0]
+            }
+            Self::HipLeft => [-0.22, -0.24, 0.0],
+            Self::HipRight => [0.22, -0.24, 0.0],
+            Self::ForearmOuter => [0.0, -0.10, 0.0],
+            Self::ElbowOuter => [0.0, -0.02, -0.04],
+            Self::FaceplateTop => [0.0, 0.09, 0.0],
+        }
+    }
+}
+
 /// Resolved 3-tier dynamic anchor positions in normalized socket-local coordinates
 /// (relative to the socket's `bone_origin`).
 #[derive(Debug, Clone, Copy, PartialEq)]

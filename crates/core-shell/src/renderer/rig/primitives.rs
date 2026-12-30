@@ -200,9 +200,9 @@ pub(super) fn push_oriented_primitive(
                 let br = xform(c1 * hx, -body_hy, s1 * hz);
                 let tr = xform(c1 * hx, body_hy, s1 * hz);
                 let tl = xform(c0 * hx, body_hy, s0 * hz);
-                push_quad(mesh, bl, br, tr, tl, material);
-                push_tri(mesh, tl, tr, top_apex, material);
-                push_tri(mesh, br, bl, bot_apex, material);
+                push_quad(mesh, br, bl, tl, tr, material);
+                push_tri(mesh, tr, tl, top_apex, material);
+                push_tri(mesh, bl, br, bot_apex, material);
             }
         }
     }

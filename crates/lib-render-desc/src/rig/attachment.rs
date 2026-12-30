@@ -5,7 +5,36 @@
 
 use crate::material::MaterialId;
 
-use super::socket::{SocketAnchorTier, SocketId};
+use super::socket::{SocketAnchorTier, SocketId, SocketZone};
+
+/// Explicit per-socket coverage percentage (`0..=100%`, never inferred).
+///
+/// Examples: earring = `0%`, fingerless glove = `10%` per finger, full plate gauntlet = `100%`.
+/// Only `100%` opaque coverage may cull inner layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PartCoverage {
+    pub socket: SocketId,
+    /// Explicit coverage percentage clamped to `0..=100`.
+    pub coverage_pct: u8,
+}
+
+impl PartCoverage {
+    pub const fn new(socket: SocketId, coverage_pct: u8) -> Self {
+        Self {
+            socket,
+            coverage_pct: if coverage_pct > 100 {
+                100
+            } else {
+                coverage_pct
+            },
+        }
+    }
+
+    /// Returns `true` strictly for `100%` opaque coverage eligible to cull inner layers.
+    pub const fn is_full_opaque(self) -> bool {
+        self.coverage_pct >= 100
+    }
+}
 
 /// Simple geometric primitive shape supported by the procedural rig renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -85,22 +114,31 @@ impl PrimitiveDesc {
     }
 }
 
-/// Pure-Rust procedural attachment descriptor anchored to a [`SocketId`] and [`SocketAnchorTier`].
+/// Pure-Rust procedural attachment descriptor anchored to a [`SocketId`], directional
+/// [`SocketZone`], and [`SocketAnchorTier`], participating in a cumulative surface stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttachmentDesc {
     /// Canonical unique ID (e.g. `"slice_nanomesh:forearm_blade"`).
     pub attachment_id: String,
     /// Target anatomical socket on the pawn's skeleton.
     pub socket: SocketId,
+    /// Directional mounting zone on `socket` (e.g. `TorsoFront`, `TorsoBack`, `ForearmOuter`).
+    pub zone: SocketZone,
     /// Which of the 3 dynamic anchor tiers (`BoneOrigin`, `OuterSkinPoint`, `OutermostLayerPoint`)
     /// this attachment mounts onto.
     pub anchor: SocketAnchorTier,
+    /// Cumulative surface-stack ordering on `(socket, zone)` (lower values sit closer to skin).
+    pub layer_order: i32,
+    /// Physical thickness in meters pushed outward onto subsequent items in the `(socket, zone)` stack.
+    pub thickness: f32,
     /// When `true`, suppresses the base anatomical segment mesh on `socket` (e.g. full cyberlimb).
     pub replaces_base: bool,
     /// Additional dermal thickness pushed outward onto `socket`'s `outer_skin_point` (meters).
     pub dermal_offset: f32,
     /// Additional outerwear thickness pushed outward onto `socket`'s `outermost_layer_point` (meters).
     pub outerwear_offset: f32,
+    /// Explicit per-socket coverage percentages (`0..=100%`; only `100%` may cull inner layers).
+    pub coverage: Vec<PartCoverage>,
     /// Primitive pieces composing this attachment.
     pub primitives: Vec<PrimitiveDesc>,
 }
@@ -114,12 +152,32 @@ impl AttachmentDesc {
         Self {
             attachment_id: attachment_id.into(),
             socket,
+            zone: SocketZone::Default,
             anchor,
+            layer_order: 0,
+            thickness: 0.0,
             replaces_base: false,
             dermal_offset: 0.0,
             outerwear_offset: 0.0,
+            coverage: Vec::new(),
             primitives: Vec::new(),
         }
+    }
+
+    pub const fn with_zone(mut self, zone: SocketZone) -> Self {
+        self.zone = zone;
+        self
+    }
+
+    pub const fn with_stack_layer(mut self, layer_order: i32, thickness: f32) -> Self {
+        self.layer_order = layer_order;
+        self.thickness = thickness;
+        self
+    }
+
+    pub fn with_coverage(mut self, socket: SocketId, coverage_pct: u8) -> Self {
+        self.coverage.push(PartCoverage::new(socket, coverage_pct));
+        self
     }
 
     pub const fn with_replaces_base(mut self, replaces_base: bool) -> Self {

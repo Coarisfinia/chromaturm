@@ -77,3 +77,51 @@ fn rig_snapshot_round_trips_binary_codec_losslessly() {
         "Nanomesh dermal offset must shift OuterSkinPoint attachment outward by +0.025m"
     );
 }
+
+#[test]
+fn directional_zone_surface_stack_and_explicit_part_coverage_work_without_clipping() {
+    let shirt = AttachmentDesc::new(
+        "test:shirt",
+        SocketId::Torso,
+        SocketAnchorTier::OutermostLayerPoint,
+    )
+    .with_zone(SocketZone::TorsoFront)
+    .with_stack_layer(10, 0.012)
+    .with_coverage(SocketId::Torso, 100);
+
+    let vest = AttachmentDesc::new(
+        "test:kevlar_vest",
+        SocketId::Torso,
+        SocketAnchorTier::OutermostLayerPoint,
+    )
+    .with_zone(SocketZone::TorsoFront)
+    .with_stack_layer(20, 0.025)
+    .with_coverage(SocketId::Torso, 80);
+
+    let fingerless_glove = AttachmentDesc::new(
+        "test:fingerless_glove",
+        SocketId::RightHand,
+        SocketAnchorTier::OuterSkinPoint,
+    )
+    .with_coverage(SocketId::RightIndexFinger, 10);
+
+    let rig = PawnRigSnapshot {
+        attachments: vec![shirt.clone(), vest.clone(), fingerless_glove],
+        ..PawnRigSnapshot::default()
+    };
+
+    let shirt_origin = rig.attachment_pawn_origin(&shirt);
+    let vest_origin = rig.attachment_pawn_origin(&vest);
+    assert!(
+        (vest_origin[2] - shirt_origin[2] - 0.012).abs() < 1e-5,
+        "vest (layer 20) must stack strictly outside shirt (layer 10, thickness 0.012m) on TorsoFront"
+    );
+    assert!(
+        rig.is_socket_fully_occluded(SocketId::Torso),
+        "100% explicit coverage may cull inner torso layer"
+    );
+    assert!(
+        !rig.is_socket_fully_occluded(SocketId::RightIndexFinger),
+        "10% fingerless glove coverage must NEVER cull finger"
+    );
+}

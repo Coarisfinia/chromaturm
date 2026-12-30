@@ -6,10 +6,10 @@ pub mod faceplate;
 pub mod layout;
 pub mod socket;
 
-pub use attachment::{AttachmentDesc, PrimitiveDesc, PrimitiveShape};
+pub use attachment::{AttachmentDesc, PartCoverage, PrimitiveDesc, PrimitiveShape};
 pub use faceplate::{FaceplateMood, HoloFaceplateState};
 pub use layout::{SocketLayout, default_socket_layout};
-pub use socket::{SocketAnchorTier, SocketAnchors, SocketId};
+pub use socket::{SocketAnchorTier, SocketAnchors, SocketId, SocketZone};
 
 /// Canonical Tier 3 `TypedStore` namespace owning serialized [`PawnRigSnapshot`] entries.
 pub const PAWN_RIG_NAMESPACE: &str = "slice_anatomy";
@@ -96,16 +96,60 @@ impl PawnRigSnapshot {
         SocketAnchors::resolve(socket, dermal, outerwear)
     }
 
-    /// Returns the pawn-local origin `[x, y, z]` for `attachment` using its target socket & tier.
+    /// Returns the pawn-local origin `[x, y, z]` for `attachment`, accumulating the surface stack
+    /// (`layer_order`, `thickness`) along its directional [`SocketZone`] normal so stacked items
+    /// never clip or share the exact same outer anchor point.
     pub fn attachment_pawn_origin(&self, attachment: &AttachmentDesc) -> [f32; 3] {
         let layout = default_socket_layout(attachment.socket);
         let anchors = self.socket_anchors(attachment.socket);
-        let tier_offset = anchors.anchor_for(attachment.anchor);
+        let zone_normal = attachment.zone.surface_normal(attachment.socket);
+        let zone_offset = attachment.zone.local_offset();
+
+        // Cumulative surface-stack clearance from all items beneath `attachment` on the same `(socket, zone)`.
+        let mut stack_clearance = 0.0_f32;
+        if attachment.anchor != SocketAnchorTier::BoneOrigin {
+            for other in &self.attachments {
+                if other.socket == attachment.socket
+                    && other.zone == attachment.zone
+                    && other.anchor != SocketAnchorTier::BoneOrigin
+                    && (other.layer_order < attachment.layer_order
+                        || (other.layer_order == attachment.layer_order
+                            && other.attachment_id < attachment.attachment_id))
+                {
+                    stack_clearance += other.thickness.max(0.0);
+                }
+            }
+        }
+
+        let tier_dist = match attachment.anchor {
+            SocketAnchorTier::BoneOrigin => 0.0,
+            SocketAnchorTier::OuterSkinPoint => {
+                layout.skin_radius + anchors.dermal_thickness + stack_clearance
+            }
+            SocketAnchorTier::OutermostLayerPoint => {
+                layout.skin_radius
+                    + anchors.dermal_thickness
+                    + anchors.outerwear_thickness
+                    + stack_clearance
+            }
+        };
         [
-            layout.origin[0] + tier_offset[0],
-            layout.origin[1] + tier_offset[1],
-            layout.origin[2] + tier_offset[2],
+            layout.origin[0] + zone_offset[0] + zone_normal[0] * tier_dist,
+            layout.origin[1] + zone_offset[1] + zone_normal[1] * tier_dist,
+            layout.origin[2] + zone_offset[2] + zone_normal[2] * tier_dist,
         ]
+    }
+
+    /// Returns `true` strictly when an active attachment explicitly declares `100%` opaque
+    /// [`PartCoverage`] over `socket` (never inferred; partial coverage like `0%` or `10%` never culls).
+    pub fn is_socket_fully_occluded(&self, socket: SocketId) -> bool {
+        self.attachments.iter().any(|att| {
+            self.is_socket_present(att.socket)
+                && att
+                    .coverage
+                    .iter()
+                    .any(|cov| cov.socket == socket && cov.is_full_opaque())
+        })
     }
 
     /// Returns `true` if any active attachment on `socket` replaces its base anatomical mesh.
@@ -132,8 +176,10 @@ impl PawnRigSnapshot {
         let mut total: u64 = 1 + 8 + 4 + 4 + 18 + 2 + 2;
         total = total.saturating_add((self.damaged_parts.len() as u64) * 5);
         for att in &self.attachments {
-            total =
-                total.saturating_add(2 + att.attachment_id.len() as u64 + 1 + 1 + 1 + 4 + 4 + 2);
+            total = total.saturating_add(
+                2 + att.attachment_id.len() as u64 + 1 + 1 + 1 + 4 + 4 + 1 + 4 + 4 + 2 + 2,
+            );
+            total = total.saturating_add((att.coverage.len() as u64) * 2);
             for prim in &att.primitives {
                 total = total.saturating_add(1 + 12 + 12 + 12 + 2 + 1);
                 if prim.emissive_tint.is_some() {
@@ -171,14 +217,26 @@ impl PawnRigSnapshot {
         out.extend_from_slice(&att_len.to_le_bytes());
         for att in self.attachments.iter().take(att_len as usize) {
             let id_bytes = att.attachment_id.as_bytes();
-            let id_len = id_bytes.len().min(MAX_ID_BYTES) as u16;
-            out.extend_from_slice(&id_len.to_le_bytes());
-            out.extend_from_slice(&id_bytes[..id_len as usize]);
+            let mut id_len = id_bytes.len().min(MAX_ID_BYTES);
+            while id_len > 0 && !att.attachment_id.is_char_boundary(id_len) {
+                id_len -= 1;
+            }
+            out.extend_from_slice(&(id_len as u16).to_le_bytes());
+            out.extend_from_slice(&id_bytes[..id_len]);
             out.push(att.socket.as_u8());
+            out.push(att.zone.as_u8());
             out.push(att.anchor.as_u8());
+            out.extend_from_slice(&att.layer_order.to_le_bytes());
+            out.extend_from_slice(&att.thickness.to_le_bytes());
             out.push(u8::from(att.replaces_base));
             out.extend_from_slice(&att.dermal_offset.to_le_bytes());
             out.extend_from_slice(&att.outerwear_offset.to_le_bytes());
+            let cov_len = att.coverage.len().min(SocketId::COUNT) as u16;
+            out.extend_from_slice(&cov_len.to_le_bytes());
+            for cov in att.coverage.iter().take(cov_len as usize) {
+                out.push(cov.socket.as_u8());
+                out.push(cov.coverage_pct.min(100));
+            }
             let prim_len = att.primitives.len().min(MAX_PRIMITIVES_PER_ATTACHMENT) as u16;
             out.extend_from_slice(&prim_len.to_le_bytes());
             for prim in att.primitives.iter().take(prim_len as usize) {
@@ -280,11 +338,29 @@ impl PawnRigSnapshot {
             let attachment_id =
                 String::from_utf8(id_slice.to_vec()).map_err(|_| "invalid utf8 attachment_id")?;
             let socket = SocketId::from_u8(read_u8(&mut cursor)?).ok_or("invalid SocketId")?;
+            let zone = SocketZone::from_u8(read_u8(&mut cursor)?).ok_or("invalid SocketZone")?;
             let anchor =
                 SocketAnchorTier::from_u8(read_u8(&mut cursor)?).ok_or("invalid anchor tier")?;
+            let layer_order = {
+                let s = bytes.get(cursor..cursor + 4).ok_or("truncated i32")?;
+                cursor += 4;
+                i32::from_le_bytes(s.try_into().map_err(|_| "bad i32")?)
+            };
+            let thickness = read_f32(&mut cursor)?;
             let replaces_base = read_u8(&mut cursor)? != 0;
             let dermal_offset = read_f32(&mut cursor)?;
             let outerwear_offset = read_f32(&mut cursor)?;
+            let cov_len = read_u16(&mut cursor)? as usize;
+            if cov_len > SocketId::COUNT {
+                return Err("coverage exceeds limit");
+            }
+            let mut coverage = Vec::with_capacity(cov_len);
+            for _ in 0..cov_len {
+                let cov_socket =
+                    SocketId::from_u8(read_u8(&mut cursor)?).ok_or("invalid coverage SocketId")?;
+                let pct = read_u8(&mut cursor)?;
+                coverage.push(PartCoverage::new(cov_socket, pct));
+            }
             let prim_len = read_u16(&mut cursor)? as usize;
             if prim_len > MAX_PRIMITIVES_PER_ATTACHMENT {
                 return Err("primitives exceeds limit");
@@ -315,10 +391,14 @@ impl PawnRigSnapshot {
             attachments.push(AttachmentDesc {
                 attachment_id,
                 socket,
+                zone,
                 anchor,
+                layer_order,
+                thickness,
                 replaces_base,
                 dermal_offset,
                 outerwear_offset,
+                coverage,
                 primitives,
             });
         }

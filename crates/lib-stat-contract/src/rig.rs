@@ -91,16 +91,15 @@ impl SliceContractCommand for SetRigAttachmentCmd {
         let mut reader = ByteReader::new(bytes);
         let entity = reader.read_entity()?;
         let len = reader.read_u32()? as usize;
-        let mut buf = Vec::with_capacity(len);
-        for _ in 0..len {
-            buf.push(reader.read_u8()?);
-        }
+        let buf = reader.read_slice(len)?;
         reader.finish()?;
-        let mut wrapper = PawnRigSnapshot::decode_bytes(&buf).map_err(CodecError::InvalidValue)?;
-        let attachment = wrapper
-            .attachments
-            .pop()
-            .ok_or(CodecError::InvalidValue("missing attachment payload"))?;
+        let mut wrapper = PawnRigSnapshot::decode_bytes(buf).map_err(CodecError::InvalidValue)?;
+        if wrapper.attachments.len() != 1 {
+            return Err(CodecError::InvalidValue(
+                "SetRigAttachmentCmd must contain exactly one attachment",
+            ));
+        }
+        let attachment = wrapper.attachments.pop().expect("len == 1");
         Ok(Self { entity, attachment })
     }
 }

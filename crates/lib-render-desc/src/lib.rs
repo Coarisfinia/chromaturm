@@ -19,8 +19,8 @@ pub use prefab::{
 };
 pub use rig::{
     AttachmentDesc, FaceplateMood, HoloFaceplateState, PAWN_RIG_KEY_SALT, PAWN_RIG_NAMESPACE,
-    PawnRigSnapshot, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketAnchors, SocketId,
-    SocketLayout, default_socket_layout,
+    PartCoverage, PawnRigSnapshot, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketAnchors,
+    SocketId, SocketLayout, SocketZone, default_socket_layout,
 };
 pub use weather::{
     WEATHER_VISUAL_KEY_ID, WEATHER_VISUAL_KEY_NAMESPACE, WeatherVisualPhase, WeatherVisualState,

@@ -149,15 +149,10 @@ impl AnatomySlice {
                     .read_u32()
                     .map_err(|e| SliceError::new(format!("corrupt attachment blob len: {e}")))?
                     as usize;
-                let mut blob = Vec::with_capacity(blob_len);
-                for _ in 0..blob_len {
-                    blob.push(
-                        reader.read_u8().map_err(|e| {
-                            SliceError::new(format!("corrupt attachment blob: {e}"))
-                        })?,
-                    );
-                }
-                let decoded = PawnRigSnapshot::decode_bytes(&blob)
+                let blob = reader
+                    .read_slice(blob_len)
+                    .map_err(|e| SliceError::new(format!("corrupt attachment blob: {e}")))?;
+                let decoded = PawnRigSnapshot::decode_bytes(blob)
                     .map_err(|e| SliceError::new(format!("corrupt attachment payload: {e}")))?;
                 let mut by_id = BTreeMap::new();
                 for att in decoded.attachments {
