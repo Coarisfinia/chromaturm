@@ -1,0 +1,10 @@
+id = "slice-doors"
+version = "0.1.0"
+description = "Interactive Doors & Fog-of-War Reveal: passability-blocking doors, pawn-ordered toggling via slice-jobs, and instant exterior fog reveal"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_doors:exterior_door"
+tags = ["door", "interactive_door", "cyberpunk_prop"]
+fallbacks = ["core:prop_static"]

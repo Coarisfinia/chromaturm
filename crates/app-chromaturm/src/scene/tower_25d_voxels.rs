@@ -99,12 +99,11 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
             designate(VoxelPos::new(x, 4, z), mat);
         }
     }
-    // Exterior cantilevered street-side catwalk balconies (x = -2..=-1 and x = 22..=23) at y = 4.
+    // Exterior cantilevered street-side catwalk balcony on the left side (x = -2..=-1) at y = 4.
+    // The right side (x = 22..=33) opens directly onto the cluttered cyberpunk street.
     for z in 1..=4 {
         designate(VoxelPos::new(-1, 4, z), MAT_CATWALK_GRATE);
         designate(VoxelPos::new(-2, 4, z), MAT_CHROME_STEEL);
-        designate(VoxelPos::new(22, 4, z), MAT_CATWALK_GRATE);
-        designate(VoxelPos::new(23, 4, z), MAT_CHROME_STEEL);
     }
     // Floor 1 back wall (z = 0) & side walls (x = 0, x = 21) for y = 5..=8.
     // Generous framed transparent glass windows & transparent transport-shaft doors at
@@ -143,9 +142,13 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
                 MAT_NEON_CONCRETE
             };
             designate(VoxelPos::new(0, y, z), mat);
+            // Leave an exterior doorway opening at x = 21, y = 5..=7, z = 2 for `slice-doors`.
+            if z == 2 && (5..=7).contains(&y) {
+                continue;
+            }
             let right_mat = if z == 5 {
                 MAT_CHROME_STEEL
-            } else if y == 7 && (z == 2 || z == 3) {
+            } else if y == 7 && z == 3 {
                 MAT_NEON_MAGENTA
             } else {
                 MAT_NEON_CONCRETE

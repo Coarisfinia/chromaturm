@@ -7,6 +7,7 @@ description = "Data-driven deterministic procedural worldgen slice: multi-layer 
 
 [dependencies]
 chromaturm-slice-sdk.workspace = true
+lib-door-contract.workspace = true
 lib-worldgen-contract.workspace = true
 
 [dev-dependencies]

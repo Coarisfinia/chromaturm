@@ -45,7 +45,7 @@ mod types;
 pub use codec::ByteReader;
 pub use commands::{
     GenerateRegionCmd, MarkChunkModifiedCmd, RegisterBiomeCmd, RegisterPrefabCmd, RevealFogCmd,
-    SetWorldSeedCmd, UnregisterBiomeCmd, UnregisterPrefabCmd,
+    RevealZoneCmd, SetWorldSeedCmd, UnregisterBiomeCmd, UnregisterPrefabCmd,
 };
 pub use events::{
     ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent, FogVisibilitySnapshot,

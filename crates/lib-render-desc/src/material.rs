@@ -27,6 +27,8 @@ pub enum SurfacePattern {
     AcidRainStreak,
     /// Translucent framed acrylic glass for back-wall windows, shaft doors, and pneumatic tubes.
     AcrylicGlass,
+    /// Dark holographic 2.5D fog-of-war scanline shroud veiling unexplored areas.
+    FogShroud,
 }
 
 /// Complete surface appearance descriptor for a single voxel [`MaterialId`].
@@ -72,7 +74,10 @@ impl MaterialDef {
 
     /// Returns `true` when this material is translucent/see-through (does not occlude solid faces behind it).
     pub const fn is_transparent(&self) -> bool {
-        matches!(self.pattern, SurfacePattern::AcrylicGlass)
+        matches!(
+            self.pattern,
+            SurfacePattern::AcrylicGlass | SurfacePattern::FogShroud
+        )
     }
 }
 
@@ -99,6 +104,8 @@ pub const DEFAULT_MAT_SPARK_TRAIL: MaterialId = 65_002;
 pub const DEFAULT_MAT_RAIN_STREAK_PRIMARY: MaterialId = 65_003;
 pub const DEFAULT_MAT_RAIN_STREAK_SECONDARY: MaterialId = 65_004;
 pub const DEFAULT_MAT_RAIN_SPLASH: MaterialId = 65_005;
+pub const DEFAULT_MAT_FOG_SHROUD: MaterialId = 65_006;
+pub const DEFAULT_MAT_SELECTION_RING: MaterialId = 65_007;
 
 impl Default for EffectMaterials {
     fn default() -> Self {
@@ -202,6 +209,32 @@ impl MaterialPalette {
                 shininess: 72.0,
                 pattern: SurfacePattern::AcidLiquid,
                 neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_FOG_SHROUD,
+            MaterialDef {
+                albedo: [0.012, 0.018, 0.036],
+                emissive_rgb: [0.08, 0.36, 0.56],
+                emissive_strength: 0.65,
+                roughness: 0.85,
+                specular: 0.25,
+                shininess: 24.0,
+                pattern: SurfacePattern::FogShroud,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_SELECTION_RING,
+            MaterialDef {
+                albedo: [0.06, 0.96, 1.0],
+                emissive_rgb: [0.06, 0.98, 1.0],
+                emissive_strength: 3.1,
+                roughness: 0.25,
+                specular: 0.70,
+                shininess: 64.0,
+                pattern: SurfacePattern::NeonTube,
+                neon_white_mix: 0.35,
             },
         );
     }

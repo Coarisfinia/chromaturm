@@ -4,6 +4,7 @@ members = [
     "crates/lib-common-sense-contract",
     "crates/lib-crypto",
     "crates/lib-disassembly-contract",
+    "crates/lib-door-contract",
     "crates/lib-firmware-contract",
     "crates/lib-inventory-contract",
     "crates/lib-jobs-contract",
@@ -42,6 +43,7 @@ members = [
     "crates/slice-provenance",
     "crates/slice-vending",
     "crates/slice-firmware",
+    "crates/slice-doors",
 ]
 
 [workspace.package]
@@ -53,6 +55,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 lib-common-sense-contract = { path = "crates/lib-common-sense-contract", version = "0.1.0" }
 lib-crypto = { path = "crates/lib-crypto", version = "0.1.0" }
 lib-disassembly-contract = { path = "crates/lib-disassembly-contract", version = "0.1.0" }
+lib-door-contract = { path = "crates/lib-door-contract", version = "0.1.0" }
 lib-firmware-contract = { path = "crates/lib-firmware-contract", version = "0.1.0" }
 lib-inventory-contract = { path = "crates/lib-inventory-contract", version = "0.1.0" }
 lib-jobs-contract = { path = "crates/lib-jobs-contract", version = "0.1.0" }
@@ -89,6 +92,7 @@ slice-common-sense = { path = "crates/slice-common-sense", version = "0.1.0" }
 slice-provenance = { path = "crates/slice-provenance", version = "0.1.0" }
 slice-vending = { path = "crates/slice-vending", version = "0.1.0" }
 slice-firmware = { path = "crates/slice-firmware", version = "0.1.0" }
+slice-doors = { path = "crates/slice-doors", version = "0.1.0" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

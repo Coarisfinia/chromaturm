@@ -101,6 +101,7 @@ dependencies = [
  "chromaturm-shell",
  "lib-common-sense-contract",
  "lib-disassembly-contract",
+ "lib-door-contract",
  "lib-firmware-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
@@ -117,6 +118,7 @@ dependencies = [
  "slice-coffee",
  "slice-common-sense",
  "slice-disassembly",
+ "slice-doors",
  "slice-faulty-vending",
  "slice-firmware",
  "slice-inventory",
@@ -432,8 +434,10 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "lib-crypto",
+ "lib-door-contract",
  "lib-render-desc",
  "lib-ui-contract",
+ "lib-worldgen-contract",
  "pollster",
  "wgpu",
  "winit",
@@ -1659,6 +1663,13 @@ dependencies = [
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-stat-contract",
+]
+
+[[package]]
+name = "lib-door-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
 ]
 
 [[package]]
@@ -2949,6 +2960,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "slice-doors"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-door-contract",
+ "lib-jobs-contract",
+ "lib-render-desc",
+ "lib-ui-contract",
+ "lib-worldgen-contract",
+]
+
+[[package]]
 name = "slice-faulty-vending"
 version = "0.1.0"
 dependencies = [
@@ -3118,6 +3142,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-door-contract",
  "lib-worldgen-contract",
 ]
 

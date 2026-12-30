@@ -10,12 +10,13 @@
 use chromaturm_slice_sdk::{
     ChunkCoord, ContractTopic, CoreEvent, CorePrimitive, ElementRegistration, EventTopic,
     FallbackChain, RawTypedStore, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
-    VoxelPos, WorldQuery, decode_contract_commands,
+    TypedStore, VoxelPos, WorldQuery, decode_contract_commands,
 };
+use lib_door_contract::{DOORS_SUMMARY_KEY, RevealZoneBounds};
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, GenerateRegionCmd, MarkChunkModifiedCmd, PrefabId, RegisterBiomeCmd,
-    RegisterPrefabCmd, RevealFogCmd, RoomPrefabDesc, SetWorldSeedCmd, UnregisterBiomeCmd,
-    UnregisterPrefabCmd, WorldSeed, chunk_coord_for_voxel,
+    RegisterPrefabCmd, RevealFogCmd, RevealZoneCmd, RoomPrefabDesc, SetWorldSeedCmd,
+    UnregisterBiomeCmd, UnregisterPrefabCmd, WorldSeed, chunk_coord_for_voxel,
 };
 
 mod sim;
@@ -108,6 +109,7 @@ impl Slice for WorldgenSlice {
             ContractTopic::of_command::<UnregisterPrefabCmd>(),
             ContractTopic::of_command::<GenerateRegionCmd>(),
             ContractTopic::of_command::<RevealFogCmd>(),
+            ContractTopic::of_command::<RevealZoneCmd>(),
             ContractTopic::of_command::<MarkChunkModifiedCmd>(),
         ];
         COMMANDS
@@ -253,9 +255,27 @@ impl Slice for WorldgenSlice {
                     );
                     let chunk = chunk_coord_for_voxel(pos);
                     if self.state.generated_chunks.contains_key(&chunk) {
-                        sim::reveal_fog(
+                        let occluded_zones: Vec<RevealZoneBounds> = store
+                            .get(DOORS_SUMMARY_KEY)
+                            .ok()
+                            .flatten()
+                            .map(|doors| {
+                                doors
+                                    .doors
+                                    .into_iter()
+                                    .filter(|d| {
+                                        d.occludes_fog
+                                            && d.state.is_closed()
+                                            && !d.exterior_revealed
+                                    })
+                                    .filter_map(|d| d.linked_reveal_zone)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        sim::reveal_fog_with_occluders(
                             &mut self.state,
                             RevealFogCmd::new(pos, PAWN_SCAN_FOG_RADIUS),
+                            &occluded_zones,
                             &mut out,
                         );
                     }
@@ -280,6 +300,13 @@ impl Slice for WorldgenSlice {
             .flatten()
         {
             sim::reveal_fog(&mut self.state, cmd, &mut out);
+        }
+
+        for cmd in decode_contract_commands::<RevealZoneCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            sim::reveal_zone(&mut self.state, cmd, &mut out);
         }
 
         // 4. Publish dirty Tier 3 snapshots only when state changed.

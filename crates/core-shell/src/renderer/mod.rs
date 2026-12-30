@@ -7,6 +7,8 @@
 pub mod entities;
 pub mod math;
 pub mod mesher;
+pub mod overlays;
+pub mod picking;
 pub mod png;
 pub mod rig;
 pub mod software;

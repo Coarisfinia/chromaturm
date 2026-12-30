@@ -285,6 +285,46 @@ impl SliceContractCommand for RevealFogCmd {
     }
 }
 
+/// Reveals all 2.5D fog-of-war macro cells intersecting the inclusive voxel bounds `[min_pos, max_pos]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RevealZoneCmd {
+    pub min_pos: VoxelPos,
+    pub max_pos: VoxelPos,
+}
+
+impl RevealZoneCmd {
+    pub const fn new(min_pos: VoxelPos, max_pos: VoxelPos) -> Self {
+        Self { min_pos, max_pos }
+    }
+}
+
+impl SliceContractCommand for RevealZoneCmd {
+    const INTERFACE_ID: &'static str = "chromaturm:worldgen/reveal-zone@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str(
+        "chromaturm:worldgen/reveal-zone@0.1.0|RevealZoneCmd(min_pos:i32x3,max_pos:i32x3)",
+    );
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(24);
+        write_voxel_pos(&mut out, self.min_pos);
+        write_voxel_pos(&mut out, self.max_pos);
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let min_pos = r.read_voxel_pos()?;
+        let max_pos = r.read_voxel_pos()?;
+        r.finish()?;
+        if min_pos.x > max_pos.x || min_pos.y > max_pos.y || min_pos.z > max_pos.z {
+            return Err(CodecError::InvalidValue(
+                "RevealZoneCmd min_pos must be <= max_pos on all axes",
+            ));
+        }
+        Ok(Self { min_pos, max_pos })
+    }
+}
+
 /// Explicitly marks `chunk` as player-modified so lazy save compaction retains its deltas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MarkChunkModifiedCmd {

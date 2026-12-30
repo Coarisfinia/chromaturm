@@ -1,0 +1,12 @@
+[package]
+name = "lib-door-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Tier 3/4 typed contract crate for Interactive Doors & Fog-of-War Reveal (GitHub Issue #56)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

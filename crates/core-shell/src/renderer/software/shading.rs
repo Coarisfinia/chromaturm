@@ -58,13 +58,23 @@ pub(super) fn edge_fn(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f
 /// discarded so background `-Z` transport shafts remain visible behind framed glass windows.
 #[inline]
 pub(super) fn should_discard_fragment(uv: [f32; 2], def: lib_render_desc::MaterialDef) -> bool {
-    if def.pattern != SurfacePattern::AcrylicGlass {
-        return false;
+    match def.pattern {
+        SurfacePattern::AcrylicGlass => {
+            let edge_dist = uv[0].min(1.0 - uv[0]).min(uv[1].min(1.0 - uv[1]));
+            let is_frame = edge_dist < 0.045;
+            let diag_glint = (uv[0] - uv[1]).abs() < 0.016;
+            !is_frame && !diag_glint
+        }
+        SurfacePattern::FogShroud => {
+            let edge_dist = uv[0].min(1.0 - uv[0]).min(uv[1].min(1.0 - uv[1]));
+            if edge_dist < 0.028 {
+                return false;
+            }
+            let scan_y = (uv[1] * 12.0).fract();
+            scan_y >= 0.74
+        }
+        _ => false,
     }
-    let edge_dist = uv[0].min(1.0 - uv[0]).min(uv[1].min(1.0 - uv[1]));
-    let is_frame = edge_dist < 0.045;
-    let diag_glint = (uv[0] - uv[1]).abs() < 0.016;
-    !is_frame && !diag_glint
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -173,6 +183,15 @@ pub(super) fn shade_fragment(
             }
             spec_strength = 0.95;
             shininess = 112.0;
+        }
+        SurfacePattern::FogShroud => {
+            if edge_dist < 0.028 {
+                albedo = Vec3f::new(0.04, 0.09, 0.16);
+                emissive = emissive_color.scale(def.emissive_strength * 0.72);
+            } else {
+                albedo = base_albedo;
+                emissive = emissive_color.scale(def.emissive_strength * 0.09);
+            }
         }
         SurfacePattern::Plain => {
             albedo = albedo.scale(0.8 + 0.2 * bevel);

@@ -28,7 +28,6 @@ use app_chromaturm::scene::{
     build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
 };
 use chromaturm_core::{SliceManifest, assess_slice_change};
-use chromaturm_shell::renderer::entities::build_dynamic_voxel_mesh_for_view;
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
@@ -230,17 +229,7 @@ fn main() {
 
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();
     let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
-
-    let dynamic_mesh = build_dynamic_voxel_mesh_for_view(
-        &scene.consumer,
-        &scene.prefabs,
-        &scene.palette,
-        scene.interpolation_alpha,
-        scene.consumer.cutaway_y(),
-        scene.consumer.front_cutaway_z(),
-        Some(camera_dist),
-        scene.weather,
-    );
+    let dynamic_mesh = scene.build_dynamic_mesh(Some(camera_dist));
 
     if opts.windowed {
         let report = match run_windowed_wgpu(
@@ -472,6 +461,7 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-provenance/manifest.toml",
         "crates/slice-vending/manifest.toml",
         "crates/slice-firmware/manifest.toml",
+        "crates/slice-doors/manifest.toml",
     ];
     for rel in manifest_paths {
         let Ok(raw) = fs::read_to_string(Path::new(rel)) else {
