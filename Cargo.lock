@@ -101,6 +101,7 @@ dependencies = [
  "chromaturm-shell",
  "lib-common-sense-contract",
  "lib-disassembly-contract",
+ "lib-firmware-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-provenance-contract",
@@ -117,6 +118,7 @@ dependencies = [
  "slice-common-sense",
  "slice-disassembly",
  "slice-faulty-vending",
+ "slice-firmware",
  "slice-inventory",
  "slice-jobs",
  "slice-movement",
@@ -1660,6 +1662,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-firmware-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-stat-contract",
+]
+
+[[package]]
 name = "lib-inventory-contract"
 version = "0.1.0"
 dependencies = [
@@ -2943,6 +2953,20 @@ name = "slice-faulty-vending"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+]
+
+[[package]]
+name = "slice-firmware"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-firmware-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+ "lib-ui-contract",
+ "lib-vending-contract",
 ]
 
 [[package]]

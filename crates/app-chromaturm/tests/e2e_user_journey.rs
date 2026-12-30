@@ -35,6 +35,11 @@ use lib_disassembly_contract::{
     ASSEMBLY_SKILL, ASSEMBLY_XP, DISASSEMBLY_SUMMARY_KEY, DesignateAssembleCmd,
     DesignateDisassembleCmd, WRIST_TORCH_HP,
 };
+use lib_firmware_contract::{
+    ChromeGlitchEvent, EmitterSourceKind, FIRMWARE_SUMMARY_KEY, FirmwareStrain, OverclockChromeCmd,
+    PatchFirmwareCmd, RegisterFirmwareEmitterCmd, compute_infection_chance_pct,
+    entity_firmware_state_key,
+};
 use lib_inventory_contract::{
     ApplyShrinkCmd, DropEntityCmd, EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition,
     PickUpEntityCmd, RegisterItemCmd, StoreInContainerCmd, entity_inventory_snapshot_key,
@@ -77,6 +82,7 @@ use slice_common_sense::{
 };
 use slice_disassembly::{DisassemblySlice, RECIPE_ASM_FIELD_PATCH_KIT};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
+use slice_firmware::{ATTACHMENT_FACEPLATE_POPUP_AD, ELEMENT_ROGUE_SIGNAL_BEACON, FirmwareSlice};
 use slice_inventory::{
     InventorySlice, ballistic_vest_equipment_spec, builtin_materials, courier_pack_equipment_spec,
     cyber_earring_equipment_spec, fingerless_gloves_equipment_spec, padded_jacket_equipment_spec,
@@ -3066,7 +3072,323 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(v_restored_sum.living_count, 0);
 
     // -------------------------------------------------------------------------
-    // 15. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 15. Firmware & Signal Ecology (GitHub Issue #32):
+    //     - Wireless emitter contagion propagation & Bandwidth resistance
+    //     - Visible Holo-Faceplate corruption + Stability drain + ChromeGlitchEvent
+    //     - MegacorpRetaliationEvent::SignalInterference emitter hookup
+    //     - Live Netrunner patching (clears infection, restores faceplate, grants
+    //       strain immunity, records provenance)
+    //     - Friendly chrome overclock (+Tempo / -Stability timed buff + expiry)
+    //     - Lossless binary save/load roundtrip
+    // -------------------------------------------------------------------------
+    assert!(
+        compute_infection_chance_pct(90, 1.0, 5.0, 6.0)
+            > compute_infection_chance_pct(90, 1.0, 5.0, 26.0),
+        "higher Bandwidth firewall must reduce wireless contagion risk"
+    );
+
+    let mut fw_sim = Simulation::new(SimulationConfig::default());
+    fw_sim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
+    fw_sim
+        .mount_slice(Box::new(build_baseline_stats_slice()))
+        .unwrap();
+    fw_sim.mount_slice(Box::new(AnatomySlice::new())).unwrap();
+    fw_sim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+    fw_sim
+        .mount_slice(Box::new(ProvenanceSlice::new()))
+        .unwrap();
+    fw_sim.mount_slice(Box::new(VendingSlice::new())).unwrap();
+    fw_sim.mount_slice(Box::new(FirmwareSlice::new())).unwrap();
+
+    #[derive(Debug, Clone, Default)]
+    struct GlitchProbe {
+        glitches: Arc<std::sync::Mutex<Vec<ChromeGlitchEvent>>>,
+    }
+    impl chromaturm_core::Slice for GlitchProbe {
+        fn id(&self) -> &'static str {
+            "e2e-firmware-glitch-probe"
+        }
+        fn subscriptions(&self) -> &[chromaturm_core::EventTopic] {
+            &[]
+        }
+        fn contract_subscriptions(&self) -> &[chromaturm_core::ContractTopic] {
+            const SUBS: &[chromaturm_core::ContractTopic] =
+                &[chromaturm_core::ContractTopic::of::<ChromeGlitchEvent>()];
+            SUBS
+        }
+        fn on_tick(
+            &mut self,
+            _tick: u64,
+            events: &[chromaturm_core::CoreEvent],
+            _query: &dyn chromaturm_core::WorldQuery,
+            _store: &mut dyn chromaturm_core::RawTypedStore,
+        ) -> chromaturm_core::TickOutput {
+            for ev in chromaturm_core::decode_contract_events::<ChromeGlitchEvent>(events)
+                .into_iter()
+                .flatten()
+            {
+                self.glitches.lock().unwrap().push(ev);
+            }
+            chromaturm_core::TickOutput::new()
+        }
+    }
+    let glitch_probe = GlitchProbe::default();
+    let recorded_glitches = glitch_probe.glitches.clone();
+    fw_sim.mount_slice(Box::new(glitch_probe)).unwrap();
+
+    fw_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_ROGUE_SIGNAL_BEACON.into(),
+        transform: Transform::from_xyz(2.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    fw_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:actor_pawn".into(),
+        transform: Transform::from_xyz(3.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    fw_sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "core:actor_pawn".into(),
+        transform: Transform::from_xyz(5.0, 1.0, 2.0),
+        mesh: None,
+    }));
+    fw_sim.sim_tick();
+
+    let fw_ids = fw_sim.entity_ids();
+    let fw_beacon = fw_ids[0];
+    let fw_victim = fw_ids[1];
+    let fw_netrunner = fw_ids[2];
+
+    fw_sim.dispatch_contract_command(&SetStatCmd::new(fw_victim, BANDWIDTH, 6.0));
+    fw_sim.dispatch_contract_command(&SetStatCmd::new(fw_netrunner, BANDWIDTH, 24.0));
+    fw_sim.sim_tick();
+
+    let pre_stability = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap()
+        .effective(STABILITY)
+        .unwrap();
+
+    // Activate wireless emitter -> victim catches ViralAdware, suffers faceplate corruption,
+    // Stability drain, and periodic ChromeGlitchEvent.
+    fw_sim.dispatch_contract_command(&RegisterFirmwareEmitterCmd {
+        emitter_id: fw_beacon,
+        source_kind: EmitterSourceKind::DarknetVault,
+        label: "Darknet Relay #32".into(),
+        strain: FirmwareStrain::ViralAdware,
+        radius_tiles: 2.0,
+        signal_strength: 100,
+        ttl_ticks: Some(100),
+    });
+    for _ in 0..12 {
+        fw_sim.sim_tick();
+    }
+
+    let victim_fw = fw_sim
+        .store()
+        .get(entity_firmware_state_key(fw_victim))
+        .unwrap()
+        .expect("victim firmware snapshot published");
+    assert_eq!(
+        victim_fw.infection.map(|i| i.strain),
+        Some(FirmwareStrain::ViralAdware)
+    );
+    assert!(victim_fw.faceplate_corrupted);
+    assert!(victim_fw.total_glitches >= 1);
+    assert!(
+        recorded_glitches
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|g| g.entity == fw_victim && g.strain == FirmwareStrain::ViralAdware),
+        "ChromeGlitchEvent must be emitted on the Central Event Bus for infected pawns"
+    );
+    assert_eq!(
+        fw_sim.entities().get(fw_victim).unwrap().expression,
+        ExpressionId::CyberpsychosisTwitch
+    );
+    let victim_rig = fw_sim
+        .store()
+        .get(chromaturm_core::entity_pawn_rig_key(fw_victim))
+        .unwrap()
+        .expect("victim rig snapshot");
+    assert!(
+        victim_rig
+            .attachments
+            .iter()
+            .any(|a| a.attachment_id == ATTACHMENT_FACEPLATE_POPUP_AD),
+        "infected pawn rig must display OLED Holo-Faceplate pop-up ad corruption overlay"
+    );
+    let infected_stability = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap()
+        .effective(STABILITY)
+        .unwrap();
+    assert!(
+        infected_stability < pre_stability,
+        "infection must drain Stability ({infected_stability} < {pre_stability})"
+    );
+
+    // Live Netrunner patching: clears infection, restores faceplate, grants immunity, records provenance.
+    fw_sim.dispatch_contract_command(&PatchFirmwareCmd {
+        netrunner: fw_netrunner,
+        target: fw_victim,
+    });
+    fw_sim.sim_tick();
+    fw_sim.sim_tick();
+
+    let patched_fw = fw_sim
+        .store()
+        .get(entity_firmware_state_key(fw_victim))
+        .unwrap()
+        .unwrap();
+    assert!(patched_fw.infection.is_none());
+    assert!(!patched_fw.faceplate_corrupted);
+    assert_eq!(patched_fw.total_patches_received, 1);
+    assert_eq!(patched_fw.immunities.len(), 1);
+    let restored_rig = fw_sim
+        .store()
+        .get(chromaturm_core::entity_pawn_rig_key(fw_victim))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !restored_rig
+            .attachments
+            .iter()
+            .any(|a| a.attachment_id == ATTACHMENT_FACEPLATE_POPUP_AD),
+        "patching must remove Holo-Faceplate corruption overlay"
+    );
+    let victim_prov = fw_sim
+        .store()
+        .get(entity_provenance_key(fw_victim))
+        .unwrap()
+        .expect("victim provenance recorded");
+    assert!(
+        victim_prov
+            .entries
+            .iter()
+            .any(|e| e.detail.contains("patched Viral Adware rogue firmware")),
+        "patching must record provenance entry"
+    );
+
+    // Friendly chrome overclock (+Tempo / -Stability timed buff + automatic expiry cleanup).
+    let pre_oc_tempo = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap()
+        .effective(TEMPO)
+        .unwrap();
+    let pre_oc_stab = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap()
+        .effective(STABILITY)
+        .unwrap();
+    fw_sim.dispatch_contract_command(&OverclockChromeCmd {
+        netrunner: fw_netrunner,
+        target: fw_victim,
+        duration_ticks: Some(6),
+    });
+    fw_sim.sim_tick();
+    fw_sim.sim_tick();
+
+    let oc_stats = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap();
+    assert!(oc_stats.effective(TEMPO).unwrap() > pre_oc_tempo);
+    assert!(oc_stats.effective(STABILITY).unwrap() < pre_oc_stab);
+
+    // MegacorpRetaliationEvent::SignalInterference hookup seeds a rogue firmware emitter.
+    #[derive(Debug)]
+    struct CorpSignalInjector(Option<lib_vending_contract::MegacorpRetaliationEvent>);
+    impl chromaturm_core::Slice for CorpSignalInjector {
+        fn id(&self) -> &'static str {
+            "e2e-corp-signal-injector"
+        }
+        fn subscriptions(&self) -> &[chromaturm_core::EventTopic] {
+            &[chromaturm_core::EventTopic::TickStarted]
+        }
+        fn published_contracts(&self) -> &[chromaturm_core::ContractTopic] {
+            const PUB: &[chromaturm_core::ContractTopic] = &[chromaturm_core::ContractTopic::of::<
+                lib_vending_contract::MegacorpRetaliationEvent,
+            >()];
+            PUB
+        }
+        fn on_tick(
+            &mut self,
+            _tick: u64,
+            _events: &[chromaturm_core::CoreEvent],
+            _query: &dyn chromaturm_core::WorldQuery,
+            _store: &mut dyn chromaturm_core::RawTypedStore,
+        ) -> chromaturm_core::TickOutput {
+            let mut out = chromaturm_core::TickOutput::new();
+            if let Some(ev) = self.0.take() {
+                out.push_contract_event(&ev);
+            }
+            out
+        }
+    }
+    fw_sim
+        .mount_slice(Box::new(CorpSignalInjector(Some(
+            lib_vending_contract::MegacorpRetaliationEvent {
+                machine_id: fw_beacon,
+                corp_name: "Kuroda-Sato Corp".into(),
+                kind: lib_vending_contract::RetaliationKind::SignalInterference,
+                severity: 3,
+                offender: fw_netrunner,
+            },
+        ))))
+        .unwrap();
+    fw_sim.sim_tick();
+    assert_eq!(
+        fw_sim
+            .store()
+            .get(FIRMWARE_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .megacorp_emitters_seeded,
+        1
+    );
+
+    // Lossless binary save/load roundtrip while overclock & immunity are active.
+    let fw_save = fw_sim.capture_save_snapshot();
+    let fw_blob = fw_save
+        .slice_snapshots
+        .get("slice-firmware")
+        .expect("slice-firmware snapshot present")
+        .clone();
+    let mut fw_restored = FirmwareSlice::new();
+    chromaturm_core::Slice::load(&mut fw_restored, fw_blob.clone()).unwrap();
+    assert_eq!(chromaturm_core::Slice::save(&fw_restored).unwrap(), fw_blob);
+
+    // Step past overclock expiry and verify Tempo modifier cleanup.
+    for _ in 0..8 {
+        fw_sim.sim_tick();
+    }
+    let post_oc_fw = fw_sim
+        .store()
+        .get(entity_firmware_state_key(fw_victim))
+        .unwrap()
+        .unwrap();
+    assert!(post_oc_fw.overclock.is_none());
+    let post_oc_tempo = fw_sim
+        .store()
+        .get(entity_stat_snapshot_key(fw_victim))
+        .unwrap()
+        .unwrap()
+        .effective(TEMPO)
+        .unwrap();
+    assert!((post_oc_tempo - pre_oc_tempo).abs() < 1e-3);
+
+    // -------------------------------------------------------------------------
+    // 16. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()

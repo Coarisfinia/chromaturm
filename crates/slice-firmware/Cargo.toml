@@ -1,0 +1,21 @@
+[package]
+name = "slice-firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice implementing Firmware & Signal Ecology (GitHub Issue #32)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-firmware-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-render-desc.workspace = true
+lib-stat-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-vending-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

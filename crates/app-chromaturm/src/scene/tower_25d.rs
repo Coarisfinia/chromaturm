@@ -22,6 +22,7 @@ use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_common_sense::CommonSenseSlice;
 use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
 use slice_faulty_vending::FaultyVendingSlice;
+use slice_firmware::FirmwareSlice;
 use slice_inventory::InventorySlice;
 use slice_jobs::JobsSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
@@ -78,7 +79,7 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 22 uniform vertical slices via the Central Event Bus.
+/// driven by all 23 uniform vertical slices via the Central Event Bus.
 pub fn build_tower_25d_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
@@ -94,7 +95,7 @@ pub fn build_tower_25d_scene(
     let palette = build_material_palette();
     let prefabs = build_prefab_registry();
 
-    // Mount all 22 uniform vertical slices.
+    // Mount all 23 uniform vertical slices.
     sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
         .expect("mount slice-voxel-build");
     sim.mount_slice(Box::new(MovementSlice::new(0.32)))
@@ -161,6 +162,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-provenance");
     sim.mount_slice(Box::new(VendingSlice::new()))
         .expect("mount slice-vending");
+    sim.mount_slice(Box::new(FirmwareSlice::new()))
+        .expect("mount slice-firmware");
 
     dispatch_tower_25d_voxels(&mut sim);
 
@@ -336,11 +339,7 @@ pub fn build_tower_25d_scene(
         consumer.consume(delta);
     }
 
-    // Tick 5: keep Dermal Nanomesh at full 30/30 HP (+5 Stability / -3 Bandwidth + health regen),
-    // dispense Canned Synth-Coffee (+4 Tempo / -3 Stability / +12 Mood / +60 Caffeinated),
-    // apply a 30+ Synaptic Overclock ceiling-raiser, and showcase hierarchical anatomy on
-    // `runner_ramen` (missing Left Hand collapsing all 5 left fingers + damaged Holo Faceplate
-    // at 14/25 HP), then focus that runner and unfold the Tempo `[30+]` accordion row.
+    // Tick 5: apply showcase stats, augments, anatomy, inventory, provenance, vending, and firmware.
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 30.0));
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, HEALTH, 82.0));
     sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, anatomy_tags::LEFT_HAND, 0.0));
@@ -388,14 +387,11 @@ pub fn build_tower_25d_scene(
     let d5 = sim.sim_tick();
     consumer.consume(d5);
 
-    // Tick 6: `slice-nanomesh` applies +5 Stability / -3 Bandwidth + Health regen while HP > 0;
-    // `slice-pawn-stats` projects the updated Approach B UI panel + inline accordion details.
+    // Tick 6: nanomesh modifiers & Approach B UI panels settle.
     let d6 = sim.sim_tick();
     consumer.consume(d6);
 
-    // Tick 7 (final tick): trigger Floor 1 synth-noodle vending malfunction via Event Bus
-    // (DispenseItem -> FaultyVending -> Needs -> Annoyed expression + SparkEffectEvent)
-    // alongside live AcidDownpour sparks on Floor 3 and live `UiTree` in `UI_TREE_KEY`!
+    // Tick 7: trigger Floor 1 vending malfunction alongside AcidDownpour & live UiTree.
     sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
         dispenser: vender,
         recipient: runner_vending,
