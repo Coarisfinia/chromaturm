@@ -5,11 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use app_cli::checks::{CheckConfig, check_materials, run_all_checks};
+use app_cli::checks::{
+    CheckConfig, check_material_differentiation, check_materials, check_no_unapplied_rotation,
+    run_all_checks,
+};
 use app_cli::commands::{
     AssetsCatalog, ImportAssetOptions, import_asset, list_slices, validate_safe_identifier,
 };
+use app_cli::determinism::{check_determinism, scan_determinism_source};
 use app_cli::glb::{GlbError, inspect_glb_bytes};
+use app_cli::guardrails::{check_assets, run_check_all};
+use app_cli::ui_hygiene::{check_ui_hygiene, scan_ui_source};
 
 /// Builds a valid binary GLB 2.0 container from a JSON object and optional BIN bytes.
 fn build_glb(json: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
@@ -464,6 +470,8 @@ fn import_asset_copies_glb_and_writes_assets_toml_catalog() {
         assets_root: Some(assets_root.clone()),
         skip_checks: false,
         check_config: CheckConfig::default(),
+        provenance: Some("ai-generated".to_string()),
+        license: Some("CC0-1.0".to_string()),
     })
     .expect("import_asset should succeed");
 
@@ -478,6 +486,8 @@ fn import_asset_copies_glb_and_writes_assets_toml_catalog() {
     assert_eq!(entry.sha256, result.sha256);
     assert_eq!(entry.triangles, 12);
     assert_eq!(entry.clips, vec!["idle".to_string()]);
+    assert_eq!(entry.provenance, "ai-generated");
+    assert_eq!(entry.license, "CC0-1.0");
 
     // Verify path-traversal slice_id is rejected before any filesystem writes.
     let err = import_asset(&ImportAssetOptions {
@@ -487,6 +497,8 @@ fn import_asset_copies_glb_and_writes_assets_toml_catalog() {
         assets_root: Some(assets_root),
         skip_checks: true,
         check_config: CheckConfig::default(),
+        provenance: None,
+        license: None,
     })
     .unwrap_err();
     assert!(err.contains("invalid slice-id"));
@@ -565,6 +577,8 @@ fn import_asset_in_place_reimport_does_not_truncate_glb() {
         assets_root: Some(assets_root),
         skip_checks: false,
         check_config: CheckConfig::default(),
+        provenance: None,
+        license: None,
     })
     .expect("in-place re-import should succeed without truncating");
 
@@ -612,4 +626,161 @@ fn list_slices_discovers_workspace_slices() {
         coffee.asset_count, 1,
         "slice-coffee must report 1 imported GLB asset"
     );
+}
+
+#[test]
+fn rotated_mesh_node_and_high_poly_single_mat_gates_catch_slop() {
+    let glb = build_cube_glb([0.0, 0.0, 0.0], &[], [0.5, 0.5, 0.5, 1.0], false);
+    let mut report = inspect_glb_bytes(&glb, None).unwrap();
+
+    // Gate 8: no_unapplied_rotation
+    assert!(check_no_unapplied_rotation(&report, &CheckConfig::default()).passed);
+    report.rotated_mesh_nodes.push("TiltedMesh".to_string());
+    let rot_res = check_no_unapplied_rotation(&report, &CheckConfig::default());
+    assert!(!rot_res.passed);
+    assert!(rot_res.message.contains("TiltedMesh"));
+
+    // Gate 9: material_differentiation
+    report.rotated_mesh_nodes.clear();
+    report.triangle_count = 3_500;
+    let mat_res = check_material_differentiation(&report, &CheckConfig::default());
+    assert!(!mat_res.passed);
+    assert!(mat_res.message.contains("3500 tris"));
+}
+
+#[test]
+fn determinism_scanner_flags_banned_apis_and_undocumented_allows() {
+    let bad_src = r#"
+use std::collections::HashMap;
+use std::time::{Instant, SystemTime};
+
+#[allow(clippy::too_many_arguments)]
+fn nondet() {
+    let _m: HashMap<u32, u32> = HashMap::new();
+    let _t = SystemTime::now();
+    let _i = Instant::now();
+    let _r = rand::thread_rng();
+    // HashMap in comment should be ignored
+    let _s = "HashSet in string should be ignored";
+}
+"#;
+    let mut violations = Vec::new();
+    scan_determinism_source("crates/slice-demo/src/sim.rs", bad_src, &mut violations);
+    let rules: Vec<&str> = violations.iter().map(|v| v.rule.as_str()).collect();
+    assert!(rules.contains(&"no_hashmap"), "got {rules:?}");
+    assert!(rules.contains(&"no_system_time"), "got {rules:?}");
+    assert!(rules.contains(&"no_instant"), "got {rules:?}");
+    assert!(rules.contains(&"no_thread_rng"), "got {rules:?}");
+    assert!(rules.contains(&"allow_requires_reason"), "got {rules:?}");
+    assert!(
+        !rules.contains(&"no_hashset"),
+        "string literal must be ignored"
+    );
+
+    // Adjacent `// allow-reason:` must pass cleanly.
+    let good_src = r#"
+// allow-reason: explicit test helper
+#[allow(dead_code)]
+fn ok() {}
+"#;
+    let mut clean = Vec::new();
+    scan_determinism_source("crates/slice-demo/src/sim.rs", good_src, &mut clean);
+    assert!(clean.is_empty(), "expected zero violations, got {clean:?}");
+}
+
+#[test]
+fn ui_hygiene_scanner_flags_raw_colors_emojis_and_bloated_labels() {
+    let long_label = "x".repeat(165);
+    let bad_ui = format!(
+        r#"
+fn draw() {{
+    let _c = Color32::from_rgb(10, 20, 30);
+    let _e = "Hot coffee ☕";
+    let _l = "{long_label}";
+}}
+"#
+    );
+    let mut violations = Vec::new();
+    scan_ui_source(
+        "crates/core-shell/src/egui_hud/cards.rs",
+        &bad_ui,
+        &mut violations,
+    );
+    let rules: Vec<&str> = violations.iter().map(|v| v.rule.as_str()).collect();
+    assert!(rules.contains(&"no_raw_color32"), "got {rules:?}");
+    assert!(rules.contains(&"no_unicode_emoji"), "got {rules:?}");
+    assert!(rules.contains(&"no_bloated_ui_label"), "got {rules:?}");
+
+    // theme.rs is allowed to define Color32::from_rgb tokens.
+    let mut theme_violations = Vec::new();
+    scan_ui_source(
+        "crates/core-shell/src/egui_hud/theme.rs",
+        "const C: Color32 = Color32::from_rgb(1, 2, 3);",
+        &mut theme_violations,
+    );
+    assert!(theme_violations.is_empty(), "got {theme_violations:?}");
+}
+
+#[test]
+fn workspace_check_all_passes_cleanly() {
+    let ws_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+
+    let assets = check_assets(ws_root).expect("check_assets");
+    assert!(
+        assets.passed,
+        "check_assets failed: {:#?}",
+        assets.violations
+    );
+
+    let det = check_determinism(ws_root).expect("check_determinism");
+    assert!(
+        det.passed,
+        "check_determinism failed: {:#?}",
+        det.violations
+    );
+
+    let ui = check_ui_hygiene(ws_root).expect("check_ui_hygiene");
+    assert!(ui.passed, "check_ui_hygiene failed: {:#?}", ui.violations);
+
+    let all = run_check_all(ws_root).expect("run_check_all");
+    assert!(all.passed, "run_check_all failed: {all:#?}");
+}
+
+#[test]
+fn check_assets_catches_ai_provenance_mismatch_unlisted_glb_and_sha_tampering() {
+    let dir = temp_test_dir("check_assets_neg");
+    let slice_assets = dir.join("crates").join("slice-test").join("assets");
+    fs::create_dir_all(&slice_assets).unwrap();
+
+    // Import an AI-tagged GLB ("Meshy AI Exporter 1.0") and tamper with provenance & add an unlisted file.
+    let src_glb = dir.join("ai_prop.glb");
+    let glb = build_cube_glb([0.0, 0.0, 0.0], &[], [0.5, 0.6, 0.7, 1.0], true);
+    fs::write(&src_glb, &glb).unwrap();
+
+    let imported = import_asset(&ImportAssetOptions {
+        source_glb: src_glb,
+        slice_id: "slice-test".to_string(),
+        name: Some("ai_prop".to_string()),
+        assets_root: Some(dir.join("crates")),
+        skip_checks: false,
+        check_config: CheckConfig::default(),
+        provenance: Some("human".to_string()),
+        license: Some("CC0-1.0".to_string()),
+    })
+    .unwrap();
+    assert!(imported.dest_glb.exists());
+
+    // Add an unlisted GLB on disk.
+    fs::write(slice_assets.join("rogue.glb"), &glb).unwrap();
+
+    let report = check_assets(&dir).expect("check_assets runs");
+    assert!(!report.passed);
+    let rules: Vec<&str> = report.violations.iter().map(|v| v.rule.as_str()).collect();
+    assert!(rules.contains(&"provenance_mismatch"), "got {rules:?}");
+    assert!(rules.contains(&"unlisted_glb"), "got {rules:?}");
+
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -275,9 +275,12 @@ impl WgpuBackend {
             // Warm up egui layout once per independent target so auto-sized popovers/panels
             // settle cleanly even on single-frame headless `--screenshot` captures, while
             // uploading initial font-atlas `textures_delta` to THIS target's renderer.
+            let hud_opts = egui_hud::HudRenderOptions {
+                pseudo_l10n: self.pseudo_l10n,
+            };
             if !egui_target.warmed_up {
                 let warmup_output = egui_target.ctx.run(raw_input.clone(), |ctx| {
-                    let _ = egui_hud::draw_ui_tree(ctx, ui_tree);
+                    let _ = egui_hud::draw_ui_tree_with_options(ctx, ui_tree, hud_opts);
                 });
                 for (id, image_delta) in &warmup_output.textures_delta.set {
                     egui_target.renderer.update_texture(
@@ -295,7 +298,7 @@ impl WgpuBackend {
 
             let mut frame_actions = Vec::new();
             let full_output = egui_target.ctx.run(raw_input, |ctx| {
-                frame_actions = egui_hud::draw_ui_tree(ctx, ui_tree);
+                frame_actions = egui_hud::draw_ui_tree_with_options(ctx, ui_tree, hud_opts);
             });
             self.last_ui_actions = frame_actions;
 

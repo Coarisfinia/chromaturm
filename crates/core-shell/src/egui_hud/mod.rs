@@ -7,26 +7,14 @@
 //!   Central Event Bus.
 
 mod cards;
+pub mod theme;
 mod widgets;
 
 use chromaturm_core::CoreCommand;
-use egui::{Align, Color32, Frame, Layout, Margin, RichText, Stroke};
+use egui::{Align, Frame, Layout, RichText, Stroke, TextWrapMode};
 use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UiAction, UiDock, UiPanel, UiTree};
 
-pub(crate) const BG_GLASS: Color32 = Color32::from_rgba_premultiplied(8, 12, 22, 228);
-pub(crate) const BG_CARD: Color32 = Color32::from_rgba_premultiplied(15, 21, 36, 236);
-pub(crate) const BG_ACCORDION: Color32 = Color32::from_rgba_premultiplied(11, 16, 28, 240);
-pub(crate) const BG_BAR_TRACK: Color32 = Color32::from_rgb(24, 33, 52);
-pub(crate) const BORDER_SUBTLE: Color32 = Color32::from_rgba_premultiplied(36, 120, 155, 165);
-
-pub(crate) const NEON_CYAN: Color32 = Color32::from_rgb(24, 230, 255);
-pub(crate) const NEON_MAGENTA: Color32 = Color32::from_rgb(255, 52, 168);
-pub(crate) const NEON_AMBER: Color32 = Color32::from_rgb(255, 182, 42);
-pub(crate) const NEON_GREEN: Color32 = Color32::from_rgb(56, 236, 154);
-pub(crate) const NEON_DANGER: Color32 = Color32::from_rgb(255, 86, 104);
-
-pub(crate) const TEXT_PRIMARY: Color32 = Color32::from_rgb(236, 243, 255);
-pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(148, 168, 198);
+pub use theme::{HudRenderOptions, apply_cyberpunk_theme, pseudo_localize};
 
 /// Translates a [`UiAction`] emitted by clicking a widget into a typed Tier 4 [`CoreCommand`]
 /// for dispatch onto the Central Event Bus.
@@ -42,130 +30,118 @@ pub fn ui_action_to_core_command(action: &UiAction) -> Option<CoreCommand> {
     }
 }
 
-/// Applies Chromaturm's dark cyberpunk glass visuals to an [`egui::Context`].
-pub fn apply_cyberpunk_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.window_fill = BG_GLASS;
-    visuals.panel_fill = BG_GLASS;
-    visuals.faint_bg_color = BG_CARD;
-    visuals.extreme_bg_color = BG_BAR_TRACK;
-    visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.noninteractive.bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(22, 32, 52);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(30, 52, 82);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, NEON_CYAN);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(42, 24, 64);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.2_f32, NEON_MAGENTA);
-    ctx.set_visuals(visuals);
+/// Runs a headless `egui` layout/paint pass for `tree` at `viewport` and returns the emitted
+/// clipped shape count (used by headless unit/E2E tests without coupling callers to `egui`).
+pub fn render_ui_tree_headless_shape_count(
+    tree: &UiTree,
+    viewport: (u32, u32),
+    opts: HudRenderOptions,
+) -> usize {
+    let ctx = egui::Context::default();
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(viewport.0 as f32, viewport.1 as f32),
+        )),
+        ..egui::RawInput::default()
+    };
+    let out = ctx.run(raw_input, |c| {
+        let _ = draw_ui_tree_with_options(c, tree, opts);
+    });
+    out.shapes.len()
 }
 
-/// Statelessly draws `tree` into `ctx` and returns any [`UiAction`]s triggered by user clicks.
+/// Statelessly draws `tree` into `ctx` using default options and returns any [`UiAction`]s.
 pub fn draw_ui_tree(ctx: &egui::Context, tree: &UiTree) -> Vec<UiAction> {
+    draw_ui_tree_with_options(ctx, tree, HudRenderOptions::default())
+}
+
+/// Statelessly draws `tree` into `ctx` with explicit [`HudRenderOptions`] (e.g. `--pseudo-l10n`).
+pub fn draw_ui_tree_with_options(
+    ctx: &egui::Context,
+    tree: &UiTree,
+    opts: HudRenderOptions,
+) -> Vec<UiAction> {
     apply_cyberpunk_theme(ctx);
     let mut actions = Vec::new();
 
     // 1. Top enclave HUD bar.
     let top_frame = Frame::new()
-        .fill(BG_GLASS)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .inner_margin(Margin::symmetric(14, 6));
+        .fill(theme::BG_GLASS)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+        .inner_margin(theme::MARGIN_TOP_BAR);
     egui::TopBottomPanel::top("chromaturm_top_bar")
         .frame(top_frame)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("//")
-                        .color(NEON_CYAN)
-                        .size(13.0)
+                        .color(theme::NEON_CYAN)
+                        .size(theme::FONT_TOP_BAR)
                         .strong()
                         .monospace(),
                 );
-                let title = if tree.top_bar_title.is_empty() {
+                let raw_title = if tree.top_bar_title.is_empty() {
                     "CHROMATURM // ENCLAVE HUD"
                 } else {
                     &tree.top_bar_title
                 };
                 ui.label(
-                    RichText::new(title)
-                        .color(TEXT_PRIMARY)
-                        .size(13.0)
+                    RichText::new(opts.display_text(raw_title).as_ref())
+                        .color(theme::TEXT_PRIMARY)
+                        .size(theme::FONT_TOP_BAR)
                         .strong()
                         .monospace(),
                 );
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(pawn) = tree.selected_pawn {
+                        let focus_raw = format!("FOCUS // PAWN #{}", pawn.index);
                         widgets::draw_pill_badge(
                             ui,
-                            &format!("FOCUS // PAWN #{}", pawn.index),
-                            NEON_CYAN,
+                            opts.display_text(&focus_raw).as_ref(),
+                            theme::NEON_CYAN,
                         );
                     }
                 });
             });
         });
 
-    // 2. Right docked panels (e.g., `slice-pawn-stats` Pawn Stats Panel).
+    // 2. Right & Left docked panels share one width-clamped, wrap-enforcing primitive.
     let right_panels: Vec<&UiPanel> = tree
         .panels
         .iter()
         .filter(|p| p.dock == UiDock::Right)
         .collect();
-    if !right_panels.is_empty() {
-        let right_frame = Frame::new()
-            .fill(BG_GLASS)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .inner_margin(Margin::symmetric(12, 10));
-        egui::SidePanel::right("chromaturm_right_dock")
-            .resizable(false)
-            .exact_width(332.0)
-            .frame(right_frame)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (idx, panel) in right_panels.iter().enumerate() {
-                            if idx > 0 {
-                                ui.add_space(10.0);
-                            }
-                            widgets::draw_panel(ui, panel, &tree.expanded_ids, &mut actions);
-                        }
-                    });
-            });
-    }
+    draw_side_dock(
+        ctx,
+        "chromaturm_right_dock",
+        egui::panel::Side::Right,
+        theme::RIGHT_DOCK_WIDTH,
+        &right_panels,
+        &tree.expanded_ids,
+        opts,
+        &mut actions,
+    );
 
-    // 3. Left docked panels (if any slice docks Left).
     let left_panels: Vec<&UiPanel> = tree
         .panels
         .iter()
         .filter(|p| p.dock == UiDock::Left)
         .collect();
-    if !left_panels.is_empty() {
-        let left_frame = Frame::new()
-            .fill(BG_GLASS)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .inner_margin(Margin::symmetric(12, 10));
-        egui::SidePanel::left("chromaturm_left_dock")
-            .resizable(false)
-            .exact_width(292.0)
-            .frame(left_frame)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (idx, panel) in left_panels.iter().enumerate() {
-                            if idx > 0 {
-                                ui.add_space(10.0);
-                            }
-                            widgets::draw_panel(ui, panel, &tree.expanded_ids, &mut actions);
-                        }
-                    });
-            });
-    }
+    draw_side_dock(
+        ctx,
+        "chromaturm_left_dock",
+        egui::panel::Side::Left,
+        theme::LEFT_DOCK_WIDTH,
+        &left_panels,
+        &tree.expanded_ids,
+        opts,
+        &mut actions,
+    );
 
-    // 4. Bottom docked panels (if any slice docks Bottom).
+    // 3. Bottom docked panels (if any slice docks Bottom).
     let bottom_panels: Vec<&UiPanel> = tree
         .panels
         .iter()
@@ -173,21 +149,74 @@ pub fn draw_ui_tree(ctx: &egui::Context, tree: &UiTree) -> Vec<UiAction> {
         .collect();
     if !bottom_panels.is_empty() {
         let bottom_frame = Frame::new()
-            .fill(BG_GLASS)
-            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-            .inner_margin(Margin::symmetric(12, 6));
+            .fill(theme::BG_GLASS)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+            .inner_margin(theme::MARGIN_BOTTOM_DOCK);
         egui::TopBottomPanel::bottom("chromaturm_bottom_dock")
             .frame(bottom_frame)
             .show(ctx, |ui| {
+                ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+                let max_w = ui.available_width();
+                ui.set_max_width(max_w);
                 ui.horizontal_wrapped(|ui| {
                     for panel in &bottom_panels {
-                        widgets::draw_panel(ui, panel, &tree.expanded_ids, &mut actions);
+                        widgets::draw_panel(ui, panel, &tree.expanded_ids, opts, &mut actions);
                     }
                 });
             });
     }
 
     actions
+}
+
+/// Shared width-clamped, vertically scrollable dock primitive used for Left and Right docks.
+///
+/// Enforces `TextWrapMode::Wrap` and locks the inner column width to the dock's visible
+/// viewport so no child card, badge, or chip can widen the scroll area and clip sibling panels.
+// allow-reason: shared dock primitive passes explicit layout/state inputs without allocating a wrapper
+#[allow(clippy::too_many_arguments)]
+fn draw_side_dock(
+    ctx: &egui::Context,
+    id: &'static str,
+    side: egui::panel::Side,
+    width: f32,
+    panels: &[&UiPanel],
+    expanded_ids: &std::collections::BTreeSet<String>,
+    opts: HudRenderOptions,
+    actions: &mut Vec<UiAction>,
+) {
+    if panels.is_empty() {
+        return;
+    }
+    let dock_frame = Frame::new()
+        .fill(theme::BG_GLASS)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+        .inner_margin(theme::MARGIN_DOCK);
+    egui::SidePanel::new(side, id)
+        .resizable(false)
+        .exact_width(width)
+        .frame(dock_frame)
+        .show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+            let inner_width = ui.available_width().max(120.0);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+                    ui.set_width(inner_width);
+                    ui.set_max_width(inner_width);
+                    for (idx, panel) in panels.iter().enumerate() {
+                        if idx > 0 {
+                            ui.add_space(theme::SPACE_PANEL_GAP);
+                        }
+                        ui.scope(|ui| {
+                            ui.set_width(inner_width);
+                            ui.set_max_width(inner_width);
+                            widgets::draw_panel(ui, panel, expanded_ids, opts, actions);
+                        });
+                    }
+                });
+        });
 }
 
 #[cfg(test)]

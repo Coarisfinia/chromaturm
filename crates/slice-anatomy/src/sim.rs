@@ -289,6 +289,7 @@ impl AnatomySlice {
         out
     }
 
+    // allow-reason: vertical UI projection passes disjoint borrowed state slices without cloning
     #[allow(clippy::too_many_arguments)]
     fn sync_vertical_ui(
         &mut self,

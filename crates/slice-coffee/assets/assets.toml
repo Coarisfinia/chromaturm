@@ -11,3 +11,5 @@ depth = 0.22464
 min_y = 0.0
 footprint_radius = 0.112320006
 clips = []
+provenance = "human"
+license = "CC0-1.0"

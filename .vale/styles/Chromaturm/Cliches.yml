@@ -1,0 +1,15 @@
+extends: existence
+message: "Avoid LLM prose cliché '%s' — use concrete engineering language instead."
+level: error
+ignorecase: true
+tokens:
+  - 'delve into'
+  - 'tapestry of'
+  - 'embark on an unforgettable'
+  - "it's not just [^.,;\n]{1,60} it's"
+  - 'in the realm of'
+  - 'a testament to'
+  - 'game-changer'
+  - 'unlock the power of'
+  - 'symphony of'
+  - 'beacon of'

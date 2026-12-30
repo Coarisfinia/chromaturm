@@ -413,6 +413,7 @@ impl WgpuBackend {
             egui_offscreen,
             egui_surface: None,
             last_ui_actions: Vec::new(),
+            pseudo_l10n: false,
         }
     }
 }

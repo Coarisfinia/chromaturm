@@ -38,6 +38,8 @@ pub struct ShellWindowConfig {
     pub auto_close_frames: Option<u32>,
     /// Optional PNG export path triggered after rendering the scene.
     pub screenshot_path: Option<PathBuf>,
+    /// When `true`, deterministically expands HUD strings by ~40% to surface layout clipping.
+    pub pseudo_l10n: bool,
 }
 
 impl Default for ShellWindowConfig {
@@ -49,6 +51,7 @@ impl Default for ShellWindowConfig {
             optical_zoom_threshold: 18.0,
             auto_close_frames: Some(1),
             screenshot_path: None,
+            pseudo_l10n: false,
         }
     }
 }
@@ -231,6 +234,7 @@ impl<'a> WindowedApp<'a> {
         );
         backend.set_cutaway_y(self.scene.cutaway_y);
         backend.set_front_cutaway_z(self.scene.front_cutaway_z);
+        backend.set_pseudo_l10n(self.config.pseudo_l10n);
         backend.sync_dirty_chunks(self.scene.chunks, self.scene.dirty_chunks);
         self.adapter_summary = backend.adapter_summary();
 

@@ -1,16 +1,12 @@
 //! Unified `CONDITIONS & AUGMENTS` source cards and inline click-to-unfold accordion details.
 
-use egui::{
-    Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Vec2,
-};
+use egui::{Color32, FontId, Frame, Rect, RichText, Sense, Stroke, TextWrapMode, Vec2};
 use lib_ui_contract::{UiAccordionDetail, UiAction, UiChip, UiSourceCardKind, UiTone};
 
-use super::widgets::{draw_neon_divider, draw_pill_badge, format_compact_num, tone_color};
-use super::{
-    BG_ACCORDION, BG_BAR_TRACK, BG_CARD, BORDER_SUBTLE, NEON_AMBER, NEON_CYAN, NEON_DANGER,
-    NEON_GREEN, NEON_MAGENTA, TEXT_MUTED, TEXT_PRIMARY,
-};
+use super::theme::{self, HudRenderOptions};
+use super::widgets::{draw_neon_divider, draw_pill_badge, format_compact_num};
 
+// allow-reason: stateless card renderer takes borrowed UiNode::SourceCard fields directly
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_source_card(
     ui: &mut egui::Ui,
@@ -22,68 +18,86 @@ pub(crate) fn draw_source_card(
     chips: &[UiChip],
     detail: Option<&UiAccordionDetail>,
     is_expanded: bool,
+    opts: HudRenderOptions,
     actions: &mut Vec<UiAction>,
 ) {
-    let accent = tone_color(accent_tag);
+    let accent = theme::tone_color(accent_tag);
     let can_expand = detail.is_some();
     let border_alpha = if is_expanded { 235 } else { 155 };
-    let border_color =
-        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), border_alpha);
+    let border_color = theme::with_alpha(accent, border_alpha);
+    let card_width = ui.available_width();
 
     let response = Frame::new()
-        .fill(BG_CARD)
+        .fill(theme::BG_CARD)
         .stroke(Stroke::new(
             if is_expanded { 1.4_f32 } else { 1.0_f32 },
             border_color,
         ))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(Margin::symmetric(7, 4))
+        .corner_radius(theme::CORNER_MD)
+        .inner_margin(theme::MARGIN_CARD)
         .show(ui, |ui| {
-            let header_resp = ui
-                .horizontal(|ui| {
-                    ui.label(RichText::new(title).color(TEXT_PRIMARY).size(11.5).strong());
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+            let inner_w = (card_width
+                - f32::from(theme::MARGIN_CARD.left + theme::MARGIN_CARD.right))
+            .max(80.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if can_expand {
-                            let chevron = if is_expanded { "▾" } else { "▸" };
+            let header_resp = ui
+                .horizontal_wrapped(|ui| {
+                    ui.set_max_width(inner_w);
+                    ui.label(
+                        RichText::new(opts.display_text(title).as_ref())
+                            .color(theme::TEXT_PRIMARY)
+                            .size(theme::FONT_BODY)
+                            .strong(),
+                    );
+
+                    match kind {
+                        UiSourceCardKind::TimedCondition {
+                            remaining_ticks, ..
+                        } => {
+                            let ticks_str = format!("{remaining_ticks}t");
                             ui.label(
-                                RichText::new(chevron)
-                                    .color(if is_expanded { accent } else { TEXT_MUTED })
-                                    .size(12.0)
+                                RichText::new(opts.display_text(&ticks_str).as_ref())
+                                    .color(theme::NEON_AMBER)
+                                    .size(theme::FONT_BADGE)
+                                    .strong()
                                     .monospace(),
                             );
                         }
-
-                        match kind {
-                            UiSourceCardKind::TimedCondition {
-                                remaining_ticks, ..
-                            } => {
+                        UiSourceCardKind::PassiveAugment { badge, damaged_hp } => {
+                            if let Some((hp, max_hp)) = damaged_hp {
+                                let hp_str = format!(
+                                    "{} / {}",
+                                    format_compact_num(*hp),
+                                    format_compact_num(*max_hp)
+                                );
                                 ui.label(
-                                    RichText::new(format!("{remaining_ticks}t"))
-                                        .color(NEON_AMBER)
-                                        .size(10.5)
+                                    RichText::new(opts.display_text(&hp_str).as_ref())
+                                        .color(theme::NEON_AMBER)
+                                        .size(theme::FONT_BADGE)
                                         .strong()
                                         .monospace(),
                                 );
                             }
-                            UiSourceCardKind::PassiveAugment { badge, damaged_hp } => {
-                                draw_pill_badge(ui, badge, accent);
-                                if let Some((hp, max_hp)) = damaged_hp {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} / {}",
-                                            format_compact_num(*hp),
-                                            format_compact_num(*max_hp)
-                                        ))
-                                        .color(NEON_AMBER)
-                                        .size(10.5)
-                                        .strong()
-                                        .monospace(),
-                                    );
-                                }
-                            }
+                            draw_pill_badge(ui, opts.display_text(badge).as_ref(), accent);
                         }
-                    });
+                    }
+
+                    if can_expand {
+                        let chevron = if is_expanded { "▾" } else { "▸" };
+                        ui.label(
+                            RichText::new(chevron)
+                                .color(if is_expanded {
+                                    accent
+                                } else {
+                                    theme::TEXT_MUTED
+                                })
+                                .size(theme::FONT_CHEVRON)
+                                .monospace(),
+                        );
+                    }
                 })
                 .response;
 
@@ -93,18 +107,18 @@ pub(crate) fn draw_source_card(
                     remaining_ticks,
                     max_ticks,
                 } => {
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_SECTION);
                     let denom = (*max_ticks).max(1) as f32;
                     let frac = (*remaining_ticks as f32 / denom).clamp(0.0, 1.0);
-                    draw_thin_bar(ui, frac, NEON_AMBER);
+                    draw_thin_bar(ui, frac, theme::NEON_AMBER);
                 }
                 UiSourceCardKind::PassiveAugment {
                     damaged_hp: Some((hp, max_hp)),
                     ..
                 } => {
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_SECTION);
                     let frac = (*hp / (*max_hp).max(f32::EPSILON)).clamp(0.0, 1.0);
-                    draw_thin_bar(ui, frac, NEON_AMBER);
+                    draw_thin_bar(ui, frac, theme::NEON_AMBER);
                 }
                 UiSourceCardKind::PassiveAugment {
                     damaged_hp: None, ..
@@ -112,20 +126,15 @@ pub(crate) fn draw_source_card(
             }
 
             if !chips.is_empty() {
-                ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
-                    for chip in chips {
-                        draw_tradeoff_chip(ui, chip);
-                    }
-                });
+                ui.add_space(theme::SPACE_ITEM);
+                draw_chips_wrapped(ui, chips, inner_w, opts);
             }
 
             let clicked_header = header_resp.interact(Sense::click()).clicked();
 
             if is_expanded && let Some(acc) = detail {
                 ui.add_space(6.0);
-                draw_accordion_detail(ui, acc, accent);
+                draw_accordion_detail(ui, acc, accent, opts);
             }
 
             clicked_header
@@ -140,68 +149,76 @@ pub(crate) fn draw_accordion_detail(
     ui: &mut egui::Ui,
     detail: &UiAccordionDetail,
     accent: Color32,
+    opts: HudRenderOptions,
 ) {
     draw_neon_divider(ui, accent);
-    ui.add_space(3.0);
+    ui.add_space(theme::SPACE_ITEM);
+    let avail_w = ui.available_width();
 
     Frame::new()
-        .fill(BG_ACCORDION)
-        .stroke(Stroke::new(0.6_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 4))
+        .fill(theme::BG_ACCORDION)
+        .stroke(Stroke::new(0.6_f32, theme::BORDER_SUBTLE))
+        .corner_radius(theme::CORNER_SM)
+        .inner_margin(theme::MARGIN_ACCORDION)
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+            let inner_w = (avail_w
+                - f32::from(theme::MARGIN_ACCORDION.left + theme::MARGIN_ACCORDION.right))
+            .max(60.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
 
             if !detail.summary.is_empty() {
                 ui.label(
-                    RichText::new(&detail.summary)
-                        .color(TEXT_PRIMARY)
-                        .size(10.0),
+                    RichText::new(opts.display_text(&detail.summary).as_ref())
+                        .color(theme::TEXT_PRIMARY)
+                        .size(theme::FONT_SMALL),
                 );
-                ui.add_space(3.0);
+                ui.add_space(theme::SPACE_ITEM);
             }
 
             if !detail.math_line.is_empty() {
                 ui.label(
-                    RichText::new(&detail.math_line)
-                        .color(TEXT_PRIMARY)
-                        .size(10.0)
+                    RichText::new(opts.display_text(&detail.math_line).as_ref())
+                        .color(theme::TEXT_PRIMARY)
+                        .size(theme::FONT_SMALL)
                         .strong()
                         .monospace(),
                 );
             }
             if !detail.ceiling_line.is_empty() {
                 let ceiling_color = if detail.ceiling_line.contains("30+") {
-                    NEON_MAGENTA
+                    theme::NEON_MAGENTA
                 } else {
-                    NEON_CYAN
+                    theme::NEON_CYAN
                 };
                 ui.label(
-                    RichText::new(&detail.ceiling_line)
+                    RichText::new(opts.display_text(&detail.ceiling_line).as_ref())
                         .color(ceiling_color)
-                        .size(9.5)
+                        .size(theme::FONT_MICRO)
                         .monospace(),
                 );
             }
 
             if !detail.modifiers.is_empty() {
-                ui.add_space(3.0);
+                ui.add_space(theme::SPACE_ITEM);
                 ui.label(
-                    RichText::new("ACTIVE SOURCES")
-                        .color(NEON_AMBER)
-                        .size(9.0)
+                    RichText::new(opts.display_text("ACTIVE SOURCES").as_ref())
+                        .color(theme::NEON_AMBER)
+                        .size(theme::FONT_LABEL_TAG)
                         .strong()
                         .monospace(),
                 );
                 ui.add_space(1.0);
                 for m in &detail.modifiers {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(inner_w);
                         let color = if m.flat_delta > 0.0 {
-                            NEON_GREEN
+                            theme::NEON_GREEN
                         } else if m.flat_delta < 0.0 {
-                            NEON_DANGER
+                            theme::NEON_DANGER
                         } else {
-                            NEON_MAGENTA
+                            theme::NEON_MAGENTA
                         };
                         let delta_str = if m.max_delta.abs() > f32::EPSILON {
                             format!("{:+.0} (max {:+.0})", m.flat_delta, m.max_delta)
@@ -211,7 +228,7 @@ pub(crate) fn draw_accordion_detail(
                         ui.label(
                             RichText::new(delta_str)
                                 .color(color)
-                                .size(10.0)
+                                .size(theme::FONT_SMALL)
                                 .strong()
                                 .monospace(),
                         );
@@ -219,48 +236,47 @@ pub(crate) fn draw_accordion_detail(
                             .remaining_ticks
                             .map(|t| format!(" [{t}t]"))
                             .unwrap_or_default();
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(&m.source_slice)
-                                    .color(TEXT_MUTED)
-                                    .size(9.0)
-                                    .monospace(),
-                            );
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!("{}{ttl_note}", m.label))
-                                            .color(TEXT_PRIMARY)
-                                            .size(10.0),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                        });
+                        let label_raw = format!("{}{ttl_note}", m.label);
+                        ui.label(
+                            RichText::new(opts.display_text(&label_raw).as_ref())
+                                .color(theme::TEXT_PRIMARY)
+                                .size(theme::FONT_SMALL),
+                        );
+                        ui.label(
+                            RichText::new(&m.source_slice)
+                                .color(theme::TEXT_MUTED)
+                                .size(theme::FONT_LABEL_TAG)
+                                .monospace(),
+                        );
                     });
                 }
             }
 
             if !detail.influences.is_empty() {
-                ui.add_space(3.0);
+                ui.add_space(theme::SPACE_ITEM);
                 ui.label(
-                    RichText::new("INFLUENCES")
-                        .color(NEON_AMBER)
-                        .size(9.0)
+                    RichText::new(opts.display_text("INFLUENCES").as_ref())
+                        .color(theme::NEON_AMBER)
+                        .size(theme::FONT_LABEL_TAG)
                         .strong()
                         .monospace(),
                 );
                 ui.add_space(1.0);
                 for line in &detail.influences {
                     ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(inner_w);
                         ui.label(
                             RichText::new(">")
-                                .color(NEON_CYAN)
-                                .size(9.5)
+                                .color(theme::NEON_CYAN)
+                                .size(theme::FONT_MICRO)
                                 .strong()
                                 .monospace(),
                         );
-                        ui.label(RichText::new(line).color(TEXT_MUTED).size(9.5));
+                        ui.label(
+                            RichText::new(opts.display_text(line).as_ref())
+                                .color(theme::TEXT_MUTED)
+                                .size(theme::FONT_MICRO),
+                        );
                     });
                 }
             }
@@ -271,30 +287,87 @@ fn draw_thin_bar(ui: &mut egui::Ui, frac: f32, color: Color32) {
     let desired = Vec2::new(ui.available_width(), 4.5);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(2), BG_BAR_TRACK);
+    painter.rect_filled(rect, theme::CORNER_BAR, theme::BG_BAR_TRACK);
     let fill_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-    painter.rect_filled(fill_rect, CornerRadius::same(2), color);
+    painter.rect_filled(fill_rect, theme::CORNER_BAR, color);
 }
 
-fn draw_tradeoff_chip(ui: &mut egui::Ui, chip: &UiChip) {
-    let color = tone_color(chip.tone);
-    let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 26);
-    let stroke = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 120);
+fn draw_chips_wrapped(ui: &mut egui::Ui, chips: &[UiChip], max_w: f32, opts: HudRenderOptions) {
+    const CHIP_GAP_X: f32 = 4.0;
+    const CHIP_GAP_Y: f32 = 3.0;
+    let pad_x = f32::from(theme::MARGIN_CHIP.left + theme::MARGIN_CHIP.right) + 4.0;
+    let font = FontId::monospace(theme::FONT_MICRO);
+
+    let measured: Vec<(&UiChip, String, f32)> = chips
+        .iter()
+        .map(|chip| {
+            let text = opts.display_text(&chip.text).into_owned();
+            let galley = ui
+                .painter()
+                .layout_no_wrap(text.clone(), font.clone(), Color32::WHITE);
+            let w = galley.size().x + pad_x;
+            (chip, text, w)
+        })
+        .collect();
+
+    let mut row_start = 0;
+    while row_start < measured.len() {
+        let mut row_end = row_start + 1;
+        let mut row_w = measured[row_start].2;
+        while row_end < measured.len() {
+            let next_w = measured[row_end].2;
+            if row_w + CHIP_GAP_X + next_w <= max_w {
+                row_w += CHIP_GAP_X + next_w;
+                row_end += 1;
+            } else {
+                break;
+            }
+        }
+
+        if row_start > 0 {
+            ui.add_space(CHIP_GAP_Y);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(CHIP_GAP_X, CHIP_GAP_Y);
+            for (chip, text, nat_w) in &measured[row_start..row_end] {
+                let wrap = *nat_w > max_w;
+                draw_tradeoff_chip(ui, chip, text, wrap, max_w);
+            }
+        });
+        row_start = row_end;
+    }
+}
+
+fn draw_tradeoff_chip(ui: &mut egui::Ui, chip: &UiChip, text: &str, should_wrap: bool, max_w: f32) {
+    let color = theme::tone_color(chip.tone);
+    let bg = theme::with_alpha(color, 26);
+    let stroke = theme::with_alpha(color, 120);
+    let mode = if should_wrap {
+        TextWrapMode::Wrap
+    } else {
+        TextWrapMode::Extend
+    };
     Frame::new()
         .fill(bg)
         .stroke(Stroke::new(0.8_f32, stroke))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(5, 1))
+        .corner_radius(theme::CORNER_SM)
+        .inner_margin(theme::MARGIN_CHIP)
         .show(ui, |ui| {
+            if should_wrap {
+                ui.set_max_width(
+                    (max_w - f32::from(theme::MARGIN_CHIP.left + theme::MARGIN_CHIP.right))
+                        .max(40.0),
+                );
+            }
             ui.add(
                 egui::Label::new(
-                    RichText::new(&chip.text)
+                    RichText::new(text)
                         .color(color)
-                        .size(9.5)
+                        .size(theme::FONT_MICRO)
                         .strong()
                         .monospace(),
                 )
-                .extend(),
+                .wrap_mode(mode),
             );
         });
 }

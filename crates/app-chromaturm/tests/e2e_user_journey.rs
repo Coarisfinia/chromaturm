@@ -2117,4 +2117,23 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     let restored_jobs = job_restored.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
     assert_eq!(restored_jobs.registered_hooks, 1);
     assert!(restored_jobs.total_completed >= 1);
+
+    // -------------------------------------------------------------------------
+    // 11. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // -------------------------------------------------------------------------
+    let hud_tree = session
+        .simulation()
+        .store()
+        .get(UI_TREE_KEY)
+        .unwrap()
+        .expect("live session publishes UiTree");
+    let pseudo_shapes = chromaturm_shell::egui_hud::render_ui_tree_headless_shape_count(
+        &hud_tree,
+        (1280, 720),
+        chromaturm_shell::egui_hud::HudRenderOptions { pseudo_l10n: true },
+    );
+    assert!(
+        pseudo_shapes > 0,
+        "pseudo-l10n HUD pass must emit egui shapes cleanly"
+    );
 }
