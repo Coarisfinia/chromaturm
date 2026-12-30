@@ -135,10 +135,11 @@ impl<'a> ByteReader<'a> {
 }
 
 pub fn write_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = u32::try_from(bytes.len().min(MAX_TEXT_LEN)).unwrap_or(0);
+    let end = s.floor_char_boundary(MAX_TEXT_LEN);
+    let bytes = &s.as_bytes()[..end];
+    let len = u32::try_from(bytes.len()).unwrap_or(0);
     out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&bytes[..len as usize]);
+    out.extend_from_slice(bytes);
 }
 
 pub fn write_opt_str(out: &mut Vec<u8>, s: Option<&str>) {

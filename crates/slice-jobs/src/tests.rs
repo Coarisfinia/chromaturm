@@ -302,3 +302,72 @@ fn pre_task_hook_prepends_sub_job_and_resumes_parent_then_save_load() {
     let snap_final = restored.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
     assert!(snap_final.total_cancelled >= 1);
 }
+
+#[test]
+fn cancelling_prepended_sub_job_resumes_blocked_parent_job() {
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(PawnTagSlice)).unwrap();
+    sim.mount_slice(Box::new(JobsSlice::new())).unwrap();
+
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "test:pawn".into(),
+        transform: Transform::from_xyz(1.0, 1.0, 1.0),
+        mesh: None,
+    }));
+    sim.sim_tick();
+
+    sim.dispatch_contract_command(&EnqueueJobCmd {
+        spec: JobSpec {
+            job_id: JobId::new(80),
+            kind: JobKind::Haul,
+            title: "Parent Haul".into(),
+            target_entity: None,
+            target_voxel: None,
+            required_work_ticks: 4,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: None,
+        },
+    });
+    sim.sim_tick();
+
+    sim.dispatch_contract_command(&PrependSubJobCmd {
+        parent_job_id: JobId::new(80),
+        sub_job: JobSpec {
+            job_id: JobId::new(81),
+            kind: JobKind::Custom(3401),
+            title: "Cancelable Sub-Job".into(),
+            target_entity: None,
+            target_voxel: None,
+            required_work_ticks: 4,
+            priority: JobPriority::URGENT,
+            pre_task_hook_tag: None,
+        },
+    });
+    sim.sim_tick();
+    let snap_blocked = sim.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(
+        snap_blocked
+            .jobs
+            .iter()
+            .find(|j| j.job_id == JobId::new(80))
+            .unwrap()
+            .status,
+        JobStatus::Blocked
+    );
+
+    // Cancelling the sub-job must resume the blocked parent job instead of deadlocking it.
+    sim.dispatch_contract_command(&CancelJobCmd {
+        job_id: JobId::new(81),
+    });
+    sim.sim_tick();
+    let snap_resumed = sim.store().get(JOBS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(
+        snap_resumed
+            .jobs
+            .iter()
+            .find(|j| j.job_id == JobId::new(80))
+            .unwrap()
+            .status,
+        JobStatus::InProgress
+    );
+}

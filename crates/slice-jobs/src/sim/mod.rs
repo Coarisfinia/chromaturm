@@ -250,7 +250,7 @@ impl Slice for JobsSlice {
             .into_iter()
             .flatten()
         {
-            self.cancel_job(cmd.job_id, &mut out);
+            self.cancel_job(cmd.job_id, query, &mut out);
         }
         for cmd in decode_contract_commands::<CompleteJobStepCmd>(events)
             .into_iter()

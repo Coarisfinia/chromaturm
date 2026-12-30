@@ -2,7 +2,6 @@
 //! - Visibility (fog-of-war) and safety (active hazard) gating
 //! - Opportunistic pocket-fill before heavy hauls within `radius N`
 //! - Automatic Shrink Ray prep queuing ahead of bulky furniture hauls
-//! - Slice-extensible custom opportunity rule evaluation
 
 use std::collections::BTreeSet;
 
@@ -10,9 +9,7 @@ use chromaturm_slice_sdk::{
     CoreCommand, EntityId, RawTypedStore, TAG_POWERED_ELECTRONIC, TickOutput, TryReserveCmd,
     TypedStore, Vec3, VoxelPos, WorldQuery,
 };
-use lib_common_sense_contract::{
-    JOB_KIND_POCKET_FILL, JOB_KIND_SHRINK_PREP, OpportunityRuleTriggeredEvent,
-};
+use lib_common_sense_contract::{JOB_KIND_POCKET_FILL, JOB_KIND_SHRINK_PREP};
 use lib_inventory_contract::{
     ContainerKind, PawnInventorySnapshot, WORLD_ITEMS_SNAPSHOT_KEY, WorldItemsSnapshot,
     entity_inventory_snapshot_key,
@@ -21,10 +18,10 @@ use lib_jobs_contract::{JobKind, JobPriority, JobSpec, PreTaskOpportunityEvent, 
 use lib_worldgen_contract::{FogVisibilitySnapshot, WORLDGEN_FOG_VISIBILITY_KEY};
 
 use crate::content::SHRINK_RAY_ITEM_NAME;
-use crate::state::{CommonSenseSlice, PendingCustomRule, PendingPocketFill, PendingShrinkPrep};
+use crate::state::{CommonSenseSlice, PendingPocketFill, PendingShrinkPrep};
 
 const CAPACITY_EPSILON: f32 = 1e-4;
-const POCKET_RESERVATION_TTL_TICKS: u32 = 40;
+pub(super) const POCKET_RESERVATION_TTL_TICKS: u32 = 40;
 
 #[derive(Debug, Clone, Copy)]
 struct ContainerBudget {
@@ -96,7 +93,7 @@ impl CommonSenseSlice {
         self.evaluate_custom_rules(ev, search_center, fog_snap.as_ref(), query, out);
     }
 
-    fn is_tile_visible(
+    pub(super) fn is_tile_visible(
         &self,
         pos: VoxelPos,
         fog_snap: Option<&FogVisibilitySnapshot>,
@@ -111,11 +108,24 @@ impl CommonSenseSlice {
         }
     }
 
-    fn is_tile_safe(&self, pos: VoxelPos, require_safe: bool) -> bool {
+    pub(super) fn is_tile_safe(
+        &self,
+        pos: VoxelPos,
+        require_safe: bool,
+        query: &dyn WorldQuery,
+    ) -> bool {
         if !require_safe {
             return true;
         }
-        !self.hazard_tiles.contains_key(&pos) && !self.hazard_entities.values().any(|&hp| hp == pos)
+        if self.hazard_tiles.contains_key(&pos) {
+            return false;
+        }
+        !self.hazard_entities.iter().any(|(&ent, &cached_pos)| {
+            let live_pos = query
+                .entity_transform(ent)
+                .map_or(cached_pos, |tf| pos_to_voxel(tf.position));
+            live_pos == pos
+        })
     }
 
     fn is_haul_target_bulky(
@@ -179,6 +189,11 @@ impl CommonSenseSlice {
         let Some(target_tf) = query.entity_transform(target_entity) else {
             return;
         };
+        // Only queue shrink prep for items tracked in `slice-inventory` so `ApplyShrinkCmd`
+        // actually compresses effective weight/volume rather than no-oping.
+        let Some(entry) = world_items.items.iter().find(|i| i.entity == target_entity) else {
+            return;
+        };
 
         // Guard against double-shrinking via local ledger, in-flight preps, and live scale.
         if self.shrunk_entities.contains(&target_entity)
@@ -186,11 +201,7 @@ impl CommonSenseSlice {
                 .pending_shrinks
                 .values()
                 .any(|p| p.target_entity == target_entity)
-        {
-            return;
-        }
-        if let Some(entry) = world_items.items.iter().find(|i| i.entity == target_entity)
-            && entry.shrink_scale <= target_scale + 0.01
+            || entry.shrink_scale <= target_scale + 0.01
         {
             return;
         }
@@ -202,7 +213,7 @@ impl CommonSenseSlice {
             self.fog_blocked_candidates = self.fog_blocked_candidates.saturating_add(1);
             return;
         }
-        if !self.is_tile_safe(target_voxel, self.config.require_safe_tiles) {
+        if !self.is_tile_safe(target_voxel, self.config.require_safe_tiles, query) {
             self.hazard_blocked_candidates = self.hazard_blocked_candidates.saturating_add(1);
             return;
         }
@@ -265,11 +276,21 @@ impl CommonSenseSlice {
                         | ContainerKind::ChromeImplant
                 )
             })
-            .map(|c| ContainerBudget {
-                container_entity: c.container_entity,
-                kind_rank: c.kind.as_u8(),
-                remaining_weight_kg: (c.max_weight_kg - c.used_weight_kg).max(0.0),
-                remaining_volume_l: (c.max_volume_l - c.used_volume_l).max(0.0),
+            .map(|c| {
+                // Subtract in-flight pending pocket-fills already committed to this container.
+                let (pending_w, pending_v) = self
+                    .pending_pocket_fills
+                    .values()
+                    .filter(|p| p.container == c.container_entity)
+                    .fold((0.0_f32, 0.0_f32), |(w, v), p| {
+                        (w + p.weight_kg, v + p.volume_l)
+                    });
+                ContainerBudget {
+                    container_entity: c.container_entity,
+                    kind_rank: c.kind.as_u8(),
+                    remaining_weight_kg: (c.max_weight_kg - c.used_weight_kg - pending_w).max(0.0),
+                    remaining_volume_l: (c.max_volume_l - c.used_volume_l - pending_v).max(0.0),
+                }
             })
             .collect();
         budgets.sort_by_key(|b| (b.kind_rank, b.container_entity.to_u64()));
@@ -312,7 +333,7 @@ impl CommonSenseSlice {
                 self.fog_blocked_candidates = self.fog_blocked_candidates.saturating_add(1);
                 continue;
             }
-            if !self.is_tile_safe(item_voxel, self.config.require_safe_tiles) {
+            if !self.is_tile_safe(item_voxel, self.config.require_safe_tiles, query) {
                 self.hazard_blocked_candidates = self.hazard_blocked_candidates.saturating_add(1);
                 continue;
             }
@@ -385,113 +406,13 @@ impl CommonSenseSlice {
             });
         }
     }
-
-    fn evaluate_custom_rules(
-        &mut self,
-        ev: &PreTaskOpportunityEvent,
-        search_center: Vec3,
-        fog_snap: Option<&FogVisibilitySnapshot>,
-        query: &dyn WorldQuery,
-        out: &mut TickOutput,
-    ) {
-        let matching_rules: Vec<_> = self
-            .rules
-            .values()
-            .filter(|r| r.match_job_kind == ev.kind)
-            .cloned()
-            .collect();
-
-        for rule in matching_rules {
-            let (chosen_entity, chosen_voxel) = if let Some(ref tag) = rule.required_target_tag {
-                let mut nearby: Vec<(u32, EntityId, VoxelPos)> = Vec::new();
-                for ent in query.entities_in_radius(search_center, rule.search_radius) {
-                    if ent == ev.pawn || Some(ent) == ev.target_entity {
-                        continue;
-                    }
-                    if !query.entity_has_tag(ent, tag) || query.is_reserved(ent).is_some() {
-                        continue;
-                    }
-                    let Some(tf) = query.entity_transform(ent) else {
-                        continue;
-                    };
-                    let vox = pos_to_voxel(tf.position);
-                    if !self.is_tile_visible(vox, fog_snap, rule.require_visible) {
-                        self.fog_blocked_candidates = self.fog_blocked_candidates.saturating_add(1);
-                        continue;
-                    }
-                    if !self.is_tile_safe(vox, rule.require_safe) {
-                        self.hazard_blocked_candidates =
-                            self.hazard_blocked_candidates.saturating_add(1);
-                        continue;
-                    }
-                    let dist_mm = (search_center.distance(tf.position).max(0.0) * 1000.0) as u32;
-                    nearby.push((dist_mm, ent, vox));
-                }
-                nearby.sort_by_key(|&(d, e, _)| (d, e.to_u64()));
-                match nearby.first() {
-                    Some(&(_, ent, vox)) => (Some(ent), Some(vox)),
-                    None => continue,
-                }
-            } else {
-                let vox = ev
-                    .target_voxel
-                    .unwrap_or_else(|| pos_to_voxel(search_center));
-                if !self.is_tile_visible(vox, fog_snap, rule.require_visible) {
-                    self.fog_blocked_candidates = self.fog_blocked_candidates.saturating_add(1);
-                    continue;
-                }
-                if !self.is_tile_safe(vox, rule.require_safe) {
-                    self.hazard_blocked_candidates =
-                        self.hazard_blocked_candidates.saturating_add(1);
-                    continue;
-                }
-                (None, Some(vox))
-            };
-
-            let sub_job_id = self.allocate_sub_job_id();
-            self.pending_custom_rules.insert(
-                sub_job_id,
-                PendingCustomRule {
-                    sub_job_id,
-                    parent_job_id: ev.job_id,
-                    pawn: ev.pawn,
-                    rule_id: rule.rule_id.clone(),
-                    target_entity: chosen_entity,
-                    target_voxel: chosen_voxel,
-                },
-            );
-            self.custom_rules_triggered = self.custom_rules_triggered.saturating_add(1);
-
-            out.push_contract_command(&PrependSubJobCmd {
-                parent_job_id: ev.job_id,
-                sub_job: JobSpec {
-                    job_id: sub_job_id,
-                    kind: rule.sub_job_kind,
-                    title: rule.sub_job_title.clone(),
-                    target_entity: chosen_entity,
-                    target_voxel: chosen_voxel,
-                    required_work_ticks: rule.work_ticks.max(1),
-                    priority: JobPriority::URGENT,
-                    pre_task_hook_tag: None,
-                },
-            });
-            out.push_contract_event(&OpportunityRuleTriggeredEvent {
-                rule_id: rule.rule_id,
-                pawn: ev.pawn,
-                parent_job_id: ev.job_id,
-                sub_job_id,
-                target_entity: chosen_entity,
-                target_voxel: chosen_voxel,
-            });
-        }
-    }
 }
 
-fn voxel_center(pos: VoxelPos) -> Vec3 {
+pub(super) fn voxel_center(pos: VoxelPos) -> Vec3 {
     Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5)
 }
 
-fn pos_to_voxel(pos: Vec3) -> VoxelPos {
+pub(super) fn pos_to_voxel(pos: Vec3) -> VoxelPos {
     VoxelPos::new(
         pos.x.floor() as i32,
         pos.y.floor() as i32,

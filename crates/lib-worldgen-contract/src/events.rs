@@ -245,6 +245,8 @@ impl SchemaTyped for FogVisibilitySnapshot {
             revealed_cells.push((cx, cy));
         }
         r.finish()?;
+        revealed_cells.sort_unstable();
+        revealed_cells.dedup();
         Ok(Self { revealed_cells })
     }
 }

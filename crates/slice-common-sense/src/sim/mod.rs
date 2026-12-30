@@ -1,6 +1,7 @@
 //! Simulation tick loop & `Slice` implementation for `slice-common-sense`.
 
 mod opportunistic;
+mod rules;
 
 use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, EntityId, EventTopic, RawTypedStore, Slice, SliceContractCommand,
@@ -12,7 +13,9 @@ use lib_common_sense_contract::{
     OpportunityRuleTriggeredEvent, RegisterOpportunityRuleCmd, RegisterPrepToolCmd,
     SetHazardTileCmd, ToolPrepExecutedEvent, UnregisterOpportunityRuleCmd,
 };
-use lib_inventory_contract::{ApplyShrinkCmd, StoreInContainerCmd};
+use lib_inventory_contract::{
+    ApplyShrinkCmd, StoreInContainerCmd, WORLD_ITEMS_SNAPSHOT_KEY, entity_inventory_snapshot_key,
+};
 use lib_jobs_contract::{
     CancelJobCmd, JobCancelledEvent, JobCompletedEvent, JobId, PreTaskOpportunityEvent,
 };
@@ -21,6 +24,8 @@ use crate::SLICE_ID;
 use crate::content::{ELEMENT_ACID_PUDDLE, ELEMENT_SHRINK_RAY, emit_hook_registration};
 use crate::state::CommonSenseSlice;
 use crate::ui::project_common_sense_panel;
+
+const CAPACITY_EPSILON: f32 = 1e-4;
 
 impl Slice for CommonSenseSlice {
     fn id(&self) -> &'static str {
@@ -31,6 +36,7 @@ impl Slice for CommonSenseSlice {
         &[
             EventTopic::TickStarted,
             EventTopic::EntityLifecycle,
+            EventTopic::Reservation,
             EventTopic::SliceLifecycle,
         ]
     }
@@ -106,6 +112,9 @@ impl Slice for CommonSenseSlice {
                 CoreEvent::EntityDespawned(dead) => {
                     self.handle_entity_despawned(*dead, &mut out);
                 }
+                CoreEvent::ReservationDenied(ev) => {
+                    self.handle_reservation_denied(ev.target, ev.claimant, &mut out);
+                }
                 _ => {}
             }
         }
@@ -131,6 +140,35 @@ impl Slice for CommonSenseSlice {
 }
 
 impl CommonSenseSlice {
+    fn handle_reservation_denied(
+        &mut self,
+        target: EntityId,
+        claimant: EntityId,
+        out: &mut TickOutput,
+    ) {
+        let denied_pockets: Vec<JobId> = self
+            .pending_pocket_fills
+            .iter()
+            .filter(|(_, p)| p.item == target && p.pawn == claimant)
+            .map(|(&id, _)| id)
+            .collect();
+        for job_id in denied_pockets {
+            self.pending_pocket_fills.remove(&job_id);
+            out.push_contract_command(&CancelJobCmd { job_id });
+        }
+
+        let denied_rules: Vec<JobId> = self
+            .pending_custom_rules
+            .iter()
+            .filter(|(_, p)| p.target_entity == Some(target) && p.pawn == claimant)
+            .map(|(&id, _)| id)
+            .collect();
+        for job_id in denied_rules {
+            self.pending_custom_rules.remove(&job_id);
+            out.push_contract_command(&CancelJobCmd { job_id });
+        }
+    }
+
     fn handle_entity_despawned(&mut self, dead: EntityId, out: &mut TickOutput) {
         self.hazard_entities.remove(&dead);
         self.prep_tools.remove(&dead);
@@ -229,46 +267,12 @@ impl CommonSenseSlice {
             .flatten()
         {
             if let Some(pending) = self.pending_pocket_fills.remove(&ev.job_id) {
-                if query.entity_transform(pending.item).is_some()
-                    && query.entity_transform(pending.pawn).is_some()
-                {
-                    out.push_contract_command(&StoreInContainerCmd {
-                        actor: pending.pawn,
-                        item: pending.item,
-                        container: pending.container,
-                    });
-                    self.pocket_fills_completed = self.pocket_fills_completed.saturating_add(1);
-                    out.push_contract_event(&OpportunisticPocketFillEvent {
-                        pawn: pending.pawn,
-                        parent_job_id: pending.parent_job_id,
-                        sub_job_id: pending.sub_job_id,
-                        item: pending.item,
-                        container: pending.container,
-                        weight_kg: pending.weight_kg,
-                        volume_l: pending.volume_l,
-                    });
-                }
+                self.complete_pocket_fill(pending, query, store, out);
             } else if let Some(pending) = self.pending_shrinks.remove(&ev.job_id) {
-                if query.entity_transform(pending.target_entity).is_some()
-                    && query.entity_transform(pending.pawn).is_some()
-                    && self.shrunk_entities.insert(pending.target_entity)
-                {
-                    out.push_contract_command(&ApplyShrinkCmd {
-                        item: pending.target_entity,
-                        shrink_scale: pending.target_shrink_scale,
-                    });
-                    self.shrink_preps_completed = self.shrink_preps_completed.saturating_add(1);
-                    out.push_contract_event(&ToolPrepExecutedEvent {
-                        pawn: pending.pawn,
-                        parent_job_id: pending.parent_job_id,
-                        sub_job_id: pending.sub_job_id,
-                        target_entity: pending.target_entity,
-                        tool_entity: pending.tool_entity,
-                        applied_shrink_scale: pending.target_shrink_scale,
-                    });
-                }
-            } else {
-                self.pending_custom_rules.remove(&ev.job_id);
+                self.complete_shrink_prep(pending, query, store, out);
+            } else if self.pending_custom_rules.remove(&ev.job_id).is_none() {
+                // If a parent job itself completed, drop any orphaned pending entries referencing it.
+                self.prune_pending_for_parent(ev.job_id);
             }
         }
 
@@ -279,6 +283,137 @@ impl CommonSenseSlice {
             self.pending_pocket_fills.remove(&ev.job_id);
             self.pending_shrinks.remove(&ev.job_id);
             self.pending_custom_rules.remove(&ev.job_id);
+            self.prune_pending_for_parent(ev.job_id);
+        }
+    }
+
+    fn prune_pending_for_parent(&mut self, parent_job_id: JobId) {
+        self.pending_pocket_fills
+            .retain(|_, p| p.parent_job_id != parent_job_id);
+        self.pending_shrinks
+            .retain(|_, p| p.parent_job_id != parent_job_id);
+        self.pending_custom_rules
+            .retain(|_, p| p.parent_job_id != parent_job_id);
+    }
+
+    fn complete_pocket_fill(
+        &mut self,
+        pending: crate::state::PendingPocketFill,
+        query: &dyn WorldQuery,
+        store: &dyn RawTypedStore,
+        out: &mut TickOutput,
+    ) {
+        if query.entity_transform(pending.item).is_none()
+            || query.entity_transform(pending.pawn).is_none()
+        {
+            return;
+        }
+        // Re-verify item is still Placed in the world (not picked up/stolen mid-flight)
+        // and target container still exists with sufficient remaining weight & volume.
+        let Some(world_items) = store.get(WORLD_ITEMS_SNAPSHOT_KEY).ok().flatten() else {
+            return;
+        };
+        let Some(live_item) = world_items.items.iter().find(|i| i.entity == pending.item) else {
+            return;
+        };
+        let Some(pawn_inv) = store
+            .get(entity_inventory_snapshot_key(pending.pawn))
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        let Some(cont) = pawn_inv
+            .containers
+            .iter()
+            .find(|c| c.container_entity == pending.container)
+        else {
+            return;
+        };
+        if cont.used_weight_kg + live_item.effective_weight_kg
+            > cont.max_weight_kg + CAPACITY_EPSILON
+            || cont.used_volume_l + live_item.effective_volume_l
+                > cont.max_volume_l + CAPACITY_EPSILON
+        {
+            self.capacity_blocked_candidates = self.capacity_blocked_candidates.saturating_add(1);
+            return;
+        }
+
+        out.push_contract_command(&StoreInContainerCmd {
+            actor: pending.pawn,
+            item: pending.item,
+            container: pending.container,
+        });
+        self.pocket_fills_completed = self.pocket_fills_completed.saturating_add(1);
+        out.push_contract_event(&OpportunisticPocketFillEvent {
+            pawn: pending.pawn,
+            parent_job_id: pending.parent_job_id,
+            sub_job_id: pending.sub_job_id,
+            item: pending.item,
+            container: pending.container,
+            weight_kg: live_item.effective_weight_kg,
+            volume_l: live_item.effective_volume_l,
+        });
+    }
+
+    fn complete_shrink_prep(
+        &mut self,
+        pending: crate::state::PendingShrinkPrep,
+        query: &dyn WorldQuery,
+        store: &dyn RawTypedStore,
+        out: &mut TickOutput,
+    ) {
+        if query.entity_transform(pending.target_entity).is_none()
+            || query.entity_transform(pending.pawn).is_none()
+        {
+            return;
+        }
+        // Re-verify pawn still possesses the shrink tool and target is still a live placed
+        // inventory item that has not already been shrunk.
+        let Some(pawn_inv) = store
+            .get(entity_inventory_snapshot_key(pending.pawn))
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        let still_has_tool = pawn_inv
+            .equipped
+            .iter()
+            .chain(pawn_inv.carried_in_hands.iter())
+            .chain(pawn_inv.contained_items.iter())
+            .any(|i| i.entity == pending.tool_entity);
+        if !still_has_tool {
+            return;
+        }
+        let Some(world_items) = store.get(WORLD_ITEMS_SNAPSHOT_KEY).ok().flatten() else {
+            return;
+        };
+        let Some(live_target) = world_items
+            .items
+            .iter()
+            .find(|i| i.entity == pending.target_entity)
+        else {
+            return;
+        };
+        if live_target.shrink_scale <= pending.target_shrink_scale + 0.01 {
+            return;
+        }
+
+        if self.shrunk_entities.insert(pending.target_entity) {
+            out.push_contract_command(&ApplyShrinkCmd {
+                item: pending.target_entity,
+                shrink_scale: pending.target_shrink_scale,
+            });
+            self.shrink_preps_completed = self.shrink_preps_completed.saturating_add(1);
+            out.push_contract_event(&ToolPrepExecutedEvent {
+                pawn: pending.pawn,
+                parent_job_id: pending.parent_job_id,
+                sub_job_id: pending.sub_job_id,
+                target_entity: pending.target_entity,
+                tool_entity: pending.tool_entity,
+                applied_shrink_scale: pending.target_shrink_scale,
+            });
         }
     }
 

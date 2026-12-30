@@ -145,3 +145,13 @@ fn invalid_shrink_scale_is_rejected() {
     bytes[8..12].copy_from_slice(&0.001_f32.to_le_bytes());
     assert!(RegisterPrepToolCmd::decode_contract(&bytes).is_err());
 }
+
+#[test]
+fn multibyte_utf8_string_truncates_on_char_boundary() {
+    let long_utf8 = "é".repeat(100); // 200 UTF-8 bytes > MAX_TEXT_LEN (128)
+    let cmd = UnregisterOpportunityRuleCmd { rule_id: long_utf8 };
+    let decoded = UnregisterOpportunityRuleCmd::decode_contract(&cmd.encode_contract())
+        .expect("must truncate cleanly on UTF-8 char boundary");
+    assert!(decoded.rule_id.len() <= crate::codec::MAX_TEXT_LEN);
+    assert!(decoded.rule_id.chars().all(|c| c == 'é'));
+}
