@@ -259,6 +259,21 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
         } else {
             discard;
         }
+    } else if (pattern_id == 9u) {
+        // Holographic 2.5D Fog-of-War shroud: dark scanline veil with subtle perimeter trim.
+        let is_border = edge_dist < 0.028;
+        let scan_y = fract(world_pos.y * 5.0);
+        let scan_x = fract(world_pos.x * 2.5);
+        if (is_border) {
+            albedo = vec3<f32>(0.04, 0.09, 0.16);
+            emissive = emissive_color * (emissive_strength * 0.72);
+        } else if (scan_y < 0.74 || scan_x < 0.22) {
+            let band_mod = 0.85 + 0.15 * sin(world_pos.y * 14.0 + world_pos.x * 3.0);
+            albedo = base_albedo * band_mod;
+            emissive = emissive_color * (emissive_strength * 0.09);
+        } else {
+            discard;
+        }
     } else {
         albedo = albedo * (0.8 + 0.2 * bevel);
         if (emissive_strength > 0.0) {

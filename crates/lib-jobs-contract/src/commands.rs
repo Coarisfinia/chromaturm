@@ -32,6 +32,34 @@ impl SliceContractCommand for EnqueueJobCmd {
     }
 }
 
+/// Tier 4 command directly assigning a new job to a specific player-selected pawn in `slice-jobs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignPawnJobCmd {
+    pub pawn: EntityId,
+    pub spec: JobSpec,
+}
+
+impl SliceContractCommand for AssignPawnJobCmd {
+    const INTERFACE_ID: &'static str = "chromaturm:jobs/assign-pawn@0.1.0";
+    const SCHEMA_HASH: u64 =
+        fnv1a_64_str("chromaturm:jobs/assign-pawn@0.1.0|AssignPawnJobCmd(pawn:u64,spec)");
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(72);
+        out.extend_from_slice(&self.pawn.to_u64().to_le_bytes());
+        self.spec.encode_into(&mut out);
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut cursor = 0usize;
+        let pawn = EntityId::from_u64(read_u64(bytes, &mut cursor)?);
+        let spec = JobSpec::decode_from(bytes, &mut cursor)?;
+        ensure_eof(bytes, cursor)?;
+        Ok(Self { pawn, spec })
+    }
+}
+
 /// Tier 4 command cancelling an active or queued job and releasing any held reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CancelJobCmd {

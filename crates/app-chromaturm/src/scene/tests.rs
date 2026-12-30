@@ -193,9 +193,9 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 }
 
 #[test]
-fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_three_slices() {
+fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_four_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 23);
+    assert_eq!(scene.sim.active_slice_ids().len(), 24);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
     let transport_net = scene
         .sim
@@ -220,7 +220,31 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_three_sli
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 9);
+    assert_eq!(ui_tree.panels.len(), 10);
+    assert!(
+        ui_tree
+            .panels
+            .iter()
+            .any(|p| p.panel_id == "doors" && p.owner_slice == "slice-doors")
+    );
+    let doors_snap = scene
+        .sim
+        .store()
+        .get(lib_door_contract::DOORS_SUMMARY_KEY)
+        .unwrap()
+        .expect("slice-doors must publish DoorsSummarySnapshot");
+    let exit_door = scene.exit_door.expect("starter tower must have exit door");
+    assert!(doors_snap.is_door_closed(exit_door));
+    let fog_snap = scene
+        .sim
+        .store()
+        .get(lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY)
+        .unwrap()
+        .expect("slice-worldgen must publish FogVisibilitySnapshot");
+    assert!(
+        !fog_snap.is_voxel_revealed(chromaturm_core::VoxelPos::new(26, 5, 2)),
+        "cluttered cyberpunk street outside closed exit door must start fogged"
+    );
     assert!(
         ui_tree
             .panels

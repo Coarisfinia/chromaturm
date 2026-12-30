@@ -9,9 +9,9 @@ mod commands;
 mod types;
 
 pub use commands::{
-    CancelJobCmd, CompleteJobStepCmd, EnqueueJobCmd, JobAssignedEvent, JobCancelledEvent,
-    JobCompletedEvent, PreTaskOpportunityEvent, PrependSubJobCmd, RegisterPreTaskHookCmd,
-    SetPawnWorkPriorityCmd,
+    AssignPawnJobCmd, CancelJobCmd, CompleteJobStepCmd, EnqueueJobCmd, JobAssignedEvent,
+    JobCancelledEvent, JobCompletedEvent, PreTaskOpportunityEvent, PrependSubJobCmd,
+    RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
 };
 pub use types::{
     JOBS_NAMESPACE, JOBS_SUMMARY_KEY, JobId, JobKind, JobPriority, JobSpec, JobStatus,

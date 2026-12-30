@@ -4,20 +4,21 @@
 //! - Hybrid strata noise + macro-grid modular [`RoomPrefabDesc`] stamping
 //! - 2.5D fog-of-war exploration & lazy modified-chunk tracking
 
+mod fog;
+
+pub use fog::{flush_store_snapshots, reveal_fog, reveal_zone};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use chromaturm_slice_sdk::{
-    ChunkCoord, CoreCommand, RawTypedStore, SetVoxelCmd, TickOutput, TypedStore, VoxelMaterialId,
-    VoxelPos,
+    ChunkCoord, CoreCommand, SetVoxelCmd, TickOutput, VoxelMaterialId, VoxelPos,
 };
 use lib_worldgen_contract::{
-    BiomeId, BiomeSpec, CHUNK_SIZE, ChunkGeneratedEvent, ChunkWorldgenSnapshot, FOG_CELL_SIZE,
-    FogRevealedEvent, FogVisibilitySnapshot, GenerateRegionCmd, RevealFogCmd, RoomPrefabDesc,
-    StratumLayer, WORLDGEN_FOG_VISIBILITY_KEY, WORLDGEN_STATUS_KEY, WorldSeed,
-    WorldgenSummarySnapshot, chunk_coord_for_voxel, chunk_metadata_key,
+    BiomeId, BiomeSpec, CHUNK_SIZE, ChunkGeneratedEvent, GenerateRegionCmd, RoomPrefabDesc,
+    StratumLayer, WorldSeed, chunk_coord_for_voxel,
 };
 
-use crate::state::{FogCellCoord, GeneratedChunkRecord, WorldgenState};
+use crate::state::{GeneratedChunkRecord, WorldgenState};
 
 /// Hard per-request voxel safety cap preventing runaway memory usage on huge regions.
 const MAX_REGION_VOXELS: usize = 32_768;
@@ -368,94 +369,5 @@ pub fn generate_region(state: &mut WorldgenState, cmd: GenerateRegionCmd, out: &
             voxels_written,
             prefabs_stamped,
         });
-    }
-}
-
-/// Reveals 2.5D fog-of-war macro cells within `cmd.radius` voxels of `cmd.center`.
-pub fn reveal_fog(state: &mut WorldgenState, cmd: RevealFogCmd, out: &mut TickOutput) {
-    let radius = i32::from(cmd.radius).min(64);
-    let cell_radius = (radius + FOG_CELL_SIZE - 1) / FOG_CELL_SIZE;
-    let center_cell = FogCellCoord::from_voxel(cmd.center);
-
-    let mut newly_by_chunk: BTreeMap<ChunkCoord, u32> = BTreeMap::new();
-    let center_chunk_z = cmd.center.z.div_euclid(32);
-
-    for dy in -cell_radius..=cell_radius {
-        for dx in -cell_radius..=cell_radius {
-            if dx * dx + dy * dy > cell_radius * cell_radius {
-                continue;
-            }
-            let cell = FogCellCoord {
-                cell_x: center_cell.cell_x + dx,
-                cell_y: center_cell.cell_y + dy,
-            };
-            if state.revealed_fog_cells.insert(cell) {
-                let (cx, cy) = cell.chunk_xy();
-                let chunk = ChunkCoord::new(cx, cy, center_chunk_z);
-                *newly_by_chunk.entry(chunk).or_insert(0) += 1;
-            }
-        }
-    }
-
-    if newly_by_chunk.is_empty() {
-        return;
-    }
-
-    let total_revealed = state.revealed_fog_cells.len() as u32;
-    let biome_id =
-        select_biome(state, cmd.center.x, cmd.center.y).map_or(BiomeId(0), |b| b.biome_id);
-
-    state.dirty_summary = true;
-    for (chunk, newly_revealed_cells) in newly_by_chunk {
-        state.dirty_chunks.insert(chunk);
-        out.push_contract_event(&FogRevealedEvent {
-            chunk,
-            center: cmd.center,
-            newly_revealed_cells,
-            total_revealed_cells: total_revealed,
-            biome_id,
-        });
-    }
-}
-
-/// Publishes dirty Tier 3 `TypedStore` summary and chunk metadata snapshots.
-pub fn flush_store_snapshots(state: &mut WorldgenState, store: &mut dyn RawTypedStore) {
-    if state.dirty_summary {
-        let summary = WorldgenSummarySnapshot {
-            seed: state.seed,
-            registered_biomes: state.biomes.len() as u32,
-            registered_prefabs: state.prefabs.len() as u32,
-            generated_chunks: state.generated_chunks.len() as u32,
-            modified_chunks: state.modified_chunks.len() as u32,
-            revealed_cells: state.revealed_fog_cells.len() as u32,
-        };
-        let _ = store.set(WORLDGEN_STATUS_KEY, &summary);
-        let fog_snap = FogVisibilitySnapshot {
-            revealed_cells: state
-                .revealed_fog_cells
-                .iter()
-                .map(|c| (c.cell_x, c.cell_y))
-                .collect(),
-        };
-        let _ = store.set(WORLDGEN_FOG_VISIBILITY_KEY, &fog_snap);
-        state.dirty_summary = false;
-    }
-
-    if !state.dirty_chunks.is_empty() {
-        let chunks: Vec<ChunkCoord> = state.dirty_chunks.iter().copied().collect();
-        state.dirty_chunks.clear();
-        for chunk in chunks {
-            if let Some(rec) = state.generated_chunks.get(&chunk) {
-                let snap = ChunkWorldgenSnapshot {
-                    chunk,
-                    primary_biome_id: rec.primary_biome_id,
-                    stratum: rec.stratum,
-                    modified: state.modified_chunks.contains(&chunk),
-                    revealed_cells: state.revealed_cells_in_chunk(chunk),
-                    prefabs_stamped: rec.prefabs_stamped,
-                };
-                let _ = store.set(chunk_metadata_key(chunk), &snap);
-            }
-        }
     }
 }

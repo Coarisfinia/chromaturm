@@ -12,7 +12,10 @@ pub mod prefab;
 pub mod rig;
 pub mod weather;
 
-pub use material::{EffectMaterials, MaterialDef, MaterialId, MaterialPalette, SurfacePattern};
+pub use material::{
+    DEFAULT_MAT_FOG_SHROUD, DEFAULT_MAT_SELECTION_RING, EffectMaterials, MaterialDef, MaterialId,
+    MaterialPalette, SurfacePattern,
+};
 pub use prefab::{
     BoxMaterial, ExpressionVisorTable, ExpressionVisual, LightColorSource, PrefabLightSpec,
     VisorStyle, VoxelBoxSpec, VoxelPrefab, VoxelPrefabRegistry,

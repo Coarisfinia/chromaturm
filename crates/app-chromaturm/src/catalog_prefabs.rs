@@ -8,6 +8,7 @@ use lib_render_desc::{
     VoxelPrefabRegistry,
 };
 use slice_acid_rain::{ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, MAT_ACID_GREEN};
+use slice_doors::{ELEMENT_EXTERIOR_DOOR, MAT_DOOR_BULKHEAD};
 use slice_transport::{
     ELEMENT_FREIGHT_LIFT_CAGE, ELEMENT_MAG_RAIL_SPINE, ELEMENT_PNEUMATIC_TUBE, MAT_ACRYLIC_GLASS,
     MAT_FREIGHT_HAZARD, MAT_MAG_RAIL_GLOW,
@@ -63,6 +64,10 @@ pub fn build_prefab_registry() -> VoxelPrefabRegistry {
     let lift = freight_lift_cage_prefab();
     registry.register_element(ELEMENT_FREIGHT_LIFT_CAGE, lift.clone());
     registry.register_tag("freight_lift", lift);
+
+    let door = exterior_door_prefab();
+    registry.register_element(ELEMENT_EXTERIOR_DOOR, door.clone());
+    registry.register_tag("door", door);
 
     let terminal = rooftop_terminal_prefab();
     registry.register_tag(TAG_POWERED_ELECTRONIC, terminal.clone());
@@ -318,6 +323,14 @@ fn freight_lift_cage_prefab() -> VoxelPrefab {
         }],
         visor_table: None,
     }
+}
+
+fn exterior_door_prefab() -> VoxelPrefab {
+    VoxelPrefab::new(vec![
+        // Compact architectural jamb posts flanking the doorway (dynamic overlay renders live state).
+        VoxelBoxSpec::fixed([-0.48, 0.0, -0.52], [0.48, 3.05, -0.36], MAT_DOOR_BULKHEAD),
+        VoxelBoxSpec::fixed([-0.48, 0.0, 0.36], [0.48, 3.05, 0.52], MAT_DOOR_BULKHEAD),
+    ])
 }
 
 fn rooftop_terminal_prefab() -> VoxelPrefab {

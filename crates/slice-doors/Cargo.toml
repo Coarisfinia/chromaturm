@@ -1,0 +1,20 @@
+[package]
+name = "slice-doors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice implementing Interactive Doors & Fog-of-War Reveal (GitHub Issue #56)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-door-contract.workspace = true
+lib-jobs-contract.workspace = true
+lib-render-desc.workspace = true
+lib-ui-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

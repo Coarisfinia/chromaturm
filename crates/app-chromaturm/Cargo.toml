@@ -20,6 +20,7 @@ slice-faulty-vending.workspace = true
 slice-acid-rain.workspace = true
 lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
+lib-door-contract.workspace = true
 lib-firmware-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
@@ -47,6 +48,7 @@ slice-common-sense.workspace = true
 slice-provenance.workspace = true
 slice-vending.workspace = true
 slice-firmware.workspace = true
+slice-doors.workspace = true
 
 [lints]
 workspace = true

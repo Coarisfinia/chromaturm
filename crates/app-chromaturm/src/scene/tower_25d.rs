@@ -1,12 +1,10 @@
-use std::ops::Add;
-
 use chromaturm_core::{
     CoreCommand, DispenseItemCmd, Simulation, SimulationConfig, SpawnEntityCmd, Transform,
     TypedStore, Vec3, VoxelPos,
 };
 use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
-use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
+use chromaturm_shell::renderer::{Camera, CameraPreset};
 use lib_render_desc::WeatherVisualState;
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
@@ -21,6 +19,7 @@ use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_common_sense::CommonSenseSlice;
 use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
+use slice_doors::{DoorsSlice, ELEMENT_EXTERIOR_DOOR};
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_firmware::FirmwareSlice;
 use slice_inventory::InventorySlice;
@@ -43,6 +42,10 @@ use slice_voxel_build::VoxelBuildSlice;
 use slice_worldgen::WorldgenSlice;
 
 use super::RooftopDemoScene;
+use super::tower_25d_street::{
+    STREET_REVEAL_MAX, STREET_REVEAL_MIN, build_tower_25d_accent_lights,
+    configure_exit_door_and_initial_fog, dispatch_cyberpunk_street_voxels,
+};
 use super::tower_25d_voxels::{
     dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
     seed_tower_showcase_provenance, seed_tower_showcase_vending,
@@ -56,9 +59,9 @@ use crate::catalog::{build_material_palette, build_prefab_registry};
 pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
     match preset {
         CameraPreset::SideMacro | CameraPreset::Tactical => Camera {
-            // 10.05 deg downward tilt: atan2(15.0 - 8.8, 37.0 - 2.0) = 10.05 deg
-            position: Vec3f::new(11.0, 15.0, 37.0),
-            target: Vec3f::new(11.0, 8.8, 2.0),
+            // 9.99 deg downward tilt framing the 4-story tower, exit door & fogged cyberpunk street
+            position: Vec3f::new(16.5, 16.2, 44.0),
+            target: Vec3f::new(16.5, 8.8, 2.0),
             up: Vec3f::Y,
             fov_y_degrees: 36.0,
             near: 0.3,
@@ -164,8 +167,11 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-vending");
     sim.mount_slice(Box::new(FirmwareSlice::new()))
         .expect("mount slice-firmware");
+    sim.mount_slice(Box::new(DoorsSlice::new()))
+        .expect("mount slice-doors");
 
     dispatch_tower_25d_voxels(&mut sim);
+    dispatch_cyberpunk_street_voxels(&mut sim);
 
     // Register the three visible background `-Z` Transport Layer shafts spanning Floors 0..=3.
     for (shaft_id, kind, x) in [
@@ -267,6 +273,12 @@ pub fn build_tower_25d_scene(
         transform: Transform::from_xyz(16.5, 1.0, -0.65),
         mesh: None,
     }));
+    // 14: Ground-floor Exterior Exit Door leading onto the cluttered cyberpunk street.
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: ELEMENT_EXTERIOR_DOOR.into(),
+        transform: Transform::from_xyz(21.5, 5.0, 2.5),
+        mesh: None,
+    }));
 
     if acid_rain {
         // Acid puddles on the exposed rooftop terrace.
@@ -291,9 +303,9 @@ pub fn build_tower_25d_scene(
     // Floor 0 (`y = -5..=-1`, `z = 0..=5`) and reveal its 2.5D fog-of-war pocket.
     sim.dispatch_contract_command(&GenerateRegionCmd::new(
         VoxelPos::new(0, -5, 0),
-        VoxelPos::new(21, -1, 5),
+        VoxelPos::new(19, -1, 5),
     ));
-    sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(10, -3, 2), 10));
+    sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(8, -3, 2), 6));
 
     let ids = sim.entity_ids();
     let vender = ids[0];
@@ -305,6 +317,8 @@ pub fn build_tower_25d_scene(
     let runner_ramen = ids[7];
     let runner_flat_left = ids[8];
     let runner_flat_right = ids[9];
+    let exit_door = ids[14];
+    configure_exit_door_and_initial_fog(&mut sim, exit_door);
 
     // Walk runners gently along their respective floors via MovementSlice.
     sim.dispatch_contract_command(&SetMoveTarget {
@@ -414,65 +428,7 @@ pub fn build_tower_25d_scene(
         None
     };
 
-    // Curated per-floor cyberpunk lighting so each story reads with distinct mood & depth.
-    let mut accent_lights = vec![
-        // Floor 0 Basement: deep cool cyan server-vault glow.
-        PointLight {
-            position: Vec3f::new(6.0, 2.6, 1.5),
-            color: Vec3f::new(0.05, 0.90, 1.0),
-            intensity: 1.55,
-            radius: 10.0,
-        },
-        PointLight {
-            position: Vec3f::new(16.0, 2.6, 1.5),
-            color: Vec3f::new(0.05, 0.90, 1.0),
-            intensity: 1.55,
-            radius: 10.0,
-        },
-        // Floor 1 Street Level: warm amber ramen bar + vibrant magenta vending lounge.
-        PointLight {
-            position: Vec3f::new(6.0, 7.2, 3.2),
-            color: Vec3f::new(1.0, 0.56, 0.12),
-            intensity: 1.75,
-            radius: 10.5,
-        },
-        PointLight {
-            position: Vec3f::new(14.5, 7.2, 3.2),
-            color: Vec3f::new(1.0, 0.16, 0.66),
-            intensity: 1.65,
-            radius: 10.5,
-        },
-        // Floor 2 Capsule Flats: cozy magenta/cyan apartment glow.
-        PointLight {
-            position: Vec3f::new(6.0, 12.2, 3.0),
-            color: Vec3f::new(1.0, 0.18, 0.70),
-            intensity: 1.45,
-            radius: 9.5,
-        },
-        PointLight {
-            position: Vec3f::new(16.0, 12.2, 3.0),
-            color: Vec3f::new(0.08, 0.88, 1.0),
-            intensity: 1.45,
-            radius: 9.5,
-        },
-        // Floor 3 Rooftop: neon skyline sign + acid storm glow.
-        PointLight {
-            position: Vec3f::new(11.0, 16.8, 3.0),
-            color: if acid_rain {
-                Vec3f::new(0.16, 0.98, 0.44)
-            } else {
-                Vec3f::new(0.08, 0.90, 1.0)
-            },
-            intensity: 1.55,
-            radius: 12.0,
-        },
-    ];
-    for &delta_light in consumer.active_lights() {
-        let mut light = PointLight::from(delta_light);
-        light.position = light.position.add(Vec3f::new(0.0, 1.25, 0.85));
-        light.radius = light.radius.max(6.5);
-        accent_lights.push(light);
-    }
+    let accent_lights = build_tower_25d_accent_lights(acid_rain, consumer.active_lights());
 
     RooftopDemoScene {
         sim,
@@ -485,6 +441,9 @@ pub fn build_tower_25d_scene(
         runner_rooftop,
         neon_bed,
         rooftop_kiosk,
+        exit_door: Some(exit_door),
+        selected_pawn: Some(runner_ramen),
+        fog_bounds: Some((STREET_REVEAL_MIN, STREET_REVEAL_MAX)),
         weather,
         camera,
         camera_preset,

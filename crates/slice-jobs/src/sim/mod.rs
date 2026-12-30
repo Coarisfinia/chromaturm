@@ -1,13 +1,13 @@
 mod assign;
 
 use chromaturm_slice_sdk::{
-    ContractTopic, CoreEvent, EventTopic, RawTypedStore, Slice, SliceError, Snapshot, TickOutput,
-    TypedStore, WorldQuery, decode_contract_commands,
+    ContractTopic, CoreCommand, CoreEvent, EventTopic, RawTypedStore, Slice, SliceError, Snapshot,
+    TickOutput, TryReserveCmd, TypedStore, WorldQuery, decode_contract_commands,
 };
 use lib_jobs_contract::{
-    CancelJobCmd, CompleteJobStepCmd, EnqueueJobCmd, JOBS_SUMMARY_KEY, JobAssignedEvent,
-    JobCancelledEvent, JobCompletedEvent, JobId, JobStatus, PreTaskOpportunityEvent,
-    PrependSubJobCmd, RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
+    AssignPawnJobCmd, CancelJobCmd, CompleteJobStepCmd, EnqueueJobCmd, JOBS_SUMMARY_KEY,
+    JobAssignedEvent, JobCancelledEvent, JobCompletedEvent, JobId, JobStatus,
+    PreTaskOpportunityEvent, PrependSubJobCmd, RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
 };
 use lib_transport_contract::SetMoveTarget;
 
@@ -55,6 +55,7 @@ impl Slice for JobsSlice {
     fn handled_contract_commands(&self) -> &[ContractTopic] {
         const COMMANDS: &[ContractTopic] = &[
             ContractTopic::of_command::<EnqueueJobCmd>(),
+            ContractTopic::of_command::<AssignPawnJobCmd>(),
             ContractTopic::of_command::<CancelJobCmd>(),
             ContractTopic::of_command::<SetPawnWorkPriorityCmd>(),
             ContractTopic::of_command::<CompleteJobStepCmd>(),
@@ -180,6 +181,53 @@ impl Slice for JobsSlice {
                 .entry(spec.job_id)
                 .or_insert_with(|| JobRecord::new_queued(spec));
             enqueued_any = true;
+        }
+
+        // 3b. Handle explicit player-ordered pawn-specific job assignments.
+        for cmd in decode_contract_commands::<AssignPawnJobCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            if query.entity_transform(cmd.pawn).is_none() {
+                continue;
+            }
+            let mut spec = cmd.spec;
+            spec.required_work_ticks = spec.required_work_ticks.max(1);
+            let job_id = spec.job_id;
+            if self.jobs.contains_key(&job_id) {
+                continue;
+            }
+            // Cancel any prior active/reserved job held by this pawn so direct orders respond immediately.
+            let prior_jobs: Vec<JobId> = self
+                .jobs
+                .iter()
+                .filter(|(_, j)| {
+                    j.assigned_pawn == Some(cmd.pawn)
+                        && matches!(
+                            j.status,
+                            JobStatus::Reserved | JobStatus::InProgress | JobStatus::Blocked
+                        )
+                })
+                .map(|(&id, _)| id)
+                .collect();
+            for old_id in prior_jobs {
+                self.cancel_job(old_id, query, &mut out);
+            }
+            let target_entity = spec.target_entity;
+            let mut record = JobRecord::new_queued(spec);
+            if let Some(target) = target_entity {
+                record.status = JobStatus::Reserved;
+                record.assigned_pawn = Some(cmd.pawn);
+                self.jobs.insert(job_id, record);
+                out.push_command(CoreCommand::TryReserve(TryReserveCmd {
+                    target,
+                    claimant: cmd.pawn,
+                    ttl_ticks: assign::DEFAULT_RESERVATION_TTL_TICKS,
+                }));
+            } else {
+                self.jobs.insert(job_id, record);
+                self.activate_assigned_job(job_id, cmd.pawn, query, &mut out);
+            }
         }
 
         // 4. Prepend opportunistic sub-jobs ahead of an assigned parent job (supporting chained

@@ -14,8 +14,8 @@ use chromaturm_slice_sdk::{
 };
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, GenerateRegionCmd, MarkChunkModifiedCmd, PrefabId, RegisterBiomeCmd,
-    RegisterPrefabCmd, RevealFogCmd, RoomPrefabDesc, SetWorldSeedCmd, UnregisterBiomeCmd,
-    UnregisterPrefabCmd, WorldSeed, chunk_coord_for_voxel,
+    RegisterPrefabCmd, RevealFogCmd, RevealZoneCmd, RoomPrefabDesc, SetWorldSeedCmd,
+    UnregisterBiomeCmd, UnregisterPrefabCmd, WorldSeed, chunk_coord_for_voxel,
 };
 
 mod sim;
@@ -108,6 +108,7 @@ impl Slice for WorldgenSlice {
             ContractTopic::of_command::<UnregisterPrefabCmd>(),
             ContractTopic::of_command::<GenerateRegionCmd>(),
             ContractTopic::of_command::<RevealFogCmd>(),
+            ContractTopic::of_command::<RevealZoneCmd>(),
             ContractTopic::of_command::<MarkChunkModifiedCmd>(),
         ];
         COMMANDS
@@ -280,6 +281,13 @@ impl Slice for WorldgenSlice {
             .flatten()
         {
             sim::reveal_fog(&mut self.state, cmd, &mut out);
+        }
+
+        for cmd in decode_contract_commands::<RevealZoneCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            sim::reveal_zone(&mut self.state, cmd, &mut out);
         }
 
         // 4. Publish dirty Tier 3 snapshots only when state changed.

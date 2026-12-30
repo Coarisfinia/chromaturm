@@ -3388,7 +3388,207 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert!((post_oc_tempo - pre_oc_tempo).abs() < 1e-3);
 
     // -------------------------------------------------------------------------
-    // 16. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 16. Interactive Doors, Click-to-Select Pawn Ordering & Fog-of-War Reveal
+    //     onto Starter Cyberpunk Street (GitHub Issue #56)
+    // -------------------------------------------------------------------------
+    {
+        use app_chromaturm::scene::{
+            STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS, build_tower_25d_scene,
+        };
+        use chromaturm_shell::renderer::CameraPreset;
+        use chromaturm_shell::renderer::picking::{
+            PickTargetKind, ViewportMouseButton, ViewportPick, translate_viewport_click,
+        };
+        use lib_door_contract::{DOORS_SUMMARY_KEY, DoorState, OrderDoorToggleCmd};
+        use lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY;
+        use slice_doors::{DoorsSlice, MAT_DOOR_BULKHEAD};
+
+        let mut door_scene = build_tower_25d_scene(24, CameraPreset::SideMacro, true);
+        let exit_door = door_scene
+            .exit_door
+            .expect("starter tower must spawn exterior exit door");
+        let pawn = door_scene.runner_vending;
+
+        // 16a. Starter scene starts with exit door Closed, solid blocking voxels, and street fogged.
+        let init_doors = door_scene
+            .sim
+            .store()
+            .get(DOORS_SUMMARY_KEY)
+            .unwrap()
+            .expect("DoorsSummarySnapshot published");
+        assert!(init_doors.is_door_closed(exit_door));
+        for dy in 0..3 {
+            assert_eq!(
+                door_scene.sim.voxels().get(VoxelPos::new(
+                    TOWER_EXIT_DOOR_POS.x,
+                    TOWER_EXIT_DOOR_POS.y + dy,
+                    TOWER_EXIT_DOOR_POS.z,
+                )),
+                MAT_DOOR_BULKHEAD
+            );
+        }
+        let init_fog = door_scene
+            .sim
+            .store()
+            .get(WORLDGEN_FOG_VISIBILITY_KEY)
+            .unwrap()
+            .expect("FogVisibilitySnapshot published");
+        assert!(
+            !init_fog.is_voxel_revealed(VoxelPos::new(26, 5, 2)),
+            "street outside closed exit door must start shrouded in fog of war"
+        );
+        assert!(
+            !init_fog.is_voxel_revealed(STREET_REVEAL_MIN),
+            "street threshold must start shrouded in fog of war"
+        );
+
+        // 16b. Thin Shell click translation: left-click pawn -> SelectPawnCmd, right-click door -> OrderDoorToggleCmd.
+        let select_cmd = translate_viewport_click(
+            ViewportMouseButton::Left,
+            Some(ViewportPick {
+                entity_id: pawn,
+                kind: PickTargetKind::Pawn,
+                distance: 15.0,
+            }),
+            None,
+        )
+        .expect("left-click on pawn must yield SelectPawnCmd");
+        door_scene.sim.enqueue_command(select_cmd);
+
+        let open_order_cmd = translate_viewport_click(
+            ViewportMouseButton::Right,
+            Some(ViewportPick {
+                entity_id: exit_door,
+                kind: PickTargetKind::Door,
+                distance: 18.0,
+            }),
+            Some(pawn),
+        )
+        .expect("right-click on door with selected pawn must yield OrderDoorToggleCmd");
+        door_scene.sim.enqueue_command(open_order_cmd);
+
+        // Step simulation until pawn walks to exit door and opens it.
+        for _ in 0..45 {
+            let delta = door_scene.sim.sim_tick();
+            door_scene.consumer.consume(delta);
+            if door_scene
+                .sim
+                .store()
+                .get(DOORS_SUMMARY_KEY)
+                .unwrap()
+                .is_some_and(|s| s.is_door_open(exit_door))
+            {
+                break;
+            }
+        }
+
+        let open_doors = door_scene
+            .sim
+            .store()
+            .get(DOORS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap();
+        assert!(
+            open_doors.is_door_open(exit_door),
+            "pawn must walk to exit door and open it via slice-jobs"
+        );
+        for dy in 0..3 {
+            assert_eq!(
+                door_scene.sim.voxels().get(VoxelPos::new(
+                    TOWER_EXIT_DOOR_POS.x,
+                    TOWER_EXIT_DOOR_POS.y + dy,
+                    TOWER_EXIT_DOOR_POS.z,
+                )),
+                0,
+                "opened door must clear blocking voxels"
+            );
+        }
+        let revealed_fog = door_scene
+            .sim
+            .store()
+            .get(WORLDGEN_FOG_VISIBILITY_KEY)
+            .unwrap()
+            .unwrap();
+        assert!(
+            revealed_fog.is_voxel_revealed(STREET_REVEAL_MIN),
+            "opening exit door must immediately reveal street threshold"
+        );
+        assert!(
+            revealed_fog.is_voxel_revealed(VoxelPos::new(26, 5, 2)),
+            "opening exit door must immediately reveal cluttered cyberpunk street"
+        );
+        assert!(
+            revealed_fog.is_voxel_revealed(STREET_REVEAL_MAX),
+            "opening exit door must reveal full linked street zone"
+        );
+
+        // 16c. Order the pawn to close the exit door again -> transitions cleanly back to Closed.
+        door_scene
+            .sim
+            .dispatch_contract_command(&OrderDoorToggleCmd::close(pawn, exit_door));
+        for _ in 0..12 {
+            let delta = door_scene.sim.sim_tick();
+            door_scene.consumer.consume(delta);
+            if door_scene
+                .sim
+                .store()
+                .get(DOORS_SUMMARY_KEY)
+                .unwrap()
+                .is_some_and(|s| s.is_door_closed(exit_door))
+            {
+                break;
+            }
+        }
+        let closed_again = door_scene
+            .sim
+            .store()
+            .get(DOORS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap();
+        assert!(closed_again.is_door_closed(exit_door));
+        assert_eq!(
+            closed_again.get(exit_door).unwrap().state,
+            DoorState::Closed
+        );
+        assert_eq!(
+            door_scene.sim.voxels().get(TOWER_EXIT_DOOR_POS),
+            MAT_DOOR_BULKHEAD
+        );
+
+        // 16d. Despawned pawn / invalid door guards and lossless binary save/load roundtrip.
+        let bogus = chromaturm_core::EntityId::from_u64(0xBAD_D002);
+        door_scene
+            .sim
+            .dispatch_contract_command(&OrderDoorToggleCmd::open(bogus, exit_door));
+        door_scene
+            .sim
+            .dispatch_contract_command(&OrderDoorToggleCmd::open(pawn, bogus));
+        door_scene.sim.sim_tick();
+        let guarded = door_scene
+            .sim
+            .store()
+            .get(DOORS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap();
+        assert_eq!(guarded.pending_orders, 0);
+
+        let door_save = door_scene.sim.capture_save_snapshot();
+        let door_blob = door_save
+            .slice_snapshots
+            .get("slice-doors")
+            .expect("SaveGameSnapshot must include slice-doors binary state")
+            .clone();
+        let mut restored_doors = DoorsSlice::new();
+        chromaturm_core::Slice::load(&mut restored_doors, door_blob.clone())
+            .expect("slice-doors snapshot must reload cleanly");
+        assert_eq!(
+            chromaturm_core::Slice::save(&restored_doors).expect("re-save"),
+            door_blob
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 17. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()
