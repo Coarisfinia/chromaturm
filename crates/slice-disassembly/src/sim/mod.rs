@@ -12,7 +12,7 @@ use lib_disassembly_contract::{
     RegisterAssemblyRecipeCmd, RegisterDisassemblyRecipeCmd, WRIST_TORCH_HP,
     derive_assembly_skill_from_stats,
 };
-use lib_jobs_contract::{JobCancelledEvent, JobCompletedEvent};
+use lib_jobs_contract::{CancelJobCmd, JobCancelledEvent, JobCompletedEvent};
 use lib_stat_contract::{
     RemoveRigAttachmentCmd, SetRigAttachmentCmd, SetStatCmd, StatTableSnapshot,
     entity_stat_snapshot_key,
@@ -82,11 +82,15 @@ impl Slice for DisassemblySlice {
                 CoreEvent::SliceMounted(mounted)
                     if mounted == SLICE_ID
                         || mounted == "slice-pawn-stats"
+                        || mounted == "slice-anatomy"
                         || mounted == "slice-ui-base" =>
                 {
                     if mounted == SLICE_ID || mounted == "slice-pawn-stats" {
                         self.registered_stats = false;
                         self.last_synced_skill.clear();
+                    }
+                    if mounted == SLICE_ID || mounted == "slice-anatomy" {
+                        self.wrist_torch_equipped.clear();
                     }
                     self.last_emitted_ui_hash = None;
                     ui_dirty = true;
@@ -108,6 +112,26 @@ impl Slice for DisassemblySlice {
                     self.wrist_torch_equipped.remove(dead);
                     self.dirty_skill_pawns.remove(dead);
                     self.last_synced_skill.remove(dead);
+                    let dead_disasm: Vec<_> = self
+                        .pending_disassemblies
+                        .iter()
+                        .filter(|(_, p)| p.target_entity == *dead)
+                        .map(|(&id, _)| id)
+                        .collect();
+                    for job_id in dead_disasm {
+                        self.pending_disassemblies.remove(&job_id);
+                        out.push_contract_command(&CancelJobCmd { job_id });
+                    }
+                    let dead_asm: Vec<_> = self
+                        .pending_assemblies
+                        .iter()
+                        .filter(|(_, p)| p.material_entities.contains(dead))
+                        .map(|(&id, _)| id)
+                        .collect();
+                    for job_id in dead_asm {
+                        self.pending_assemblies.remove(&job_id);
+                        out.push_contract_command(&CancelJobCmd { job_id });
+                    }
                     if self.last_focused_pawn == Some(*dead) {
                         ui_dirty = true;
                     }
@@ -125,7 +149,7 @@ impl Slice for DisassemblySlice {
         }
 
         self.process_contract_commands(events, query, store, &mut out);
-        self.process_job_events(events, store, &mut out);
+        self.process_job_events(events, query, store, &mut out);
 
         if saw_tick_started {
             self.sync_pawn_skills_and_implants(tick, query, store, &mut out);

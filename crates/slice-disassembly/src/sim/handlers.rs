@@ -1,5 +1,7 @@
 //! Contract command & event handlers for dynamic field disassembly & assembly.
 
+use std::collections::BTreeSet;
+
 use chromaturm_slice_sdk::{
     CoreCommand, CoreEvent, EntityId, EntitySpawnedEvent, RawTypedStore, SpawnEntityCmd,
     TAG_ACTOR_PAWN, TickOutput, Transform, TypedStore, VoxelPos, WorldQuery,
@@ -135,6 +137,18 @@ impl DisassemblySlice {
         let Some(recipe) = self.assembly_recipes.get(&cmd.recipe_id).cloned() else {
             return;
         };
+        if !recipe.ingredients.is_empty() && cmd.material_entities.is_empty() {
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        for &mat in &cmd.material_entities {
+            if !seen.insert(mat)
+                || query.entity_transform(mat).is_none()
+                || self.is_entity_claimed_by_pending_job(mat)
+            {
+                return;
+            }
+        }
         let est_skill = best_available_pawn_skill(query, store);
         let preview = compute_assembly_preview(
             recipe.base_work_ticks,
@@ -170,6 +184,7 @@ impl DisassemblySlice {
     pub(super) fn process_job_events(
         &mut self,
         events: &[CoreEvent],
+        query: &dyn WorldQuery,
         store: &dyn RawTypedStore,
         out: &mut TickOutput,
     ) {
@@ -186,9 +201,9 @@ impl DisassemblySlice {
             .flatten()
         {
             if let Some(pending) = self.pending_disassemblies.remove(&ev.job_id) {
-                self.complete_disassembly(pending, ev.pawn, store, out);
+                self.complete_disassembly(pending, ev.pawn, query, store, out);
             } else if let Some(pending) = self.pending_assemblies.remove(&ev.job_id) {
-                self.complete_assembly(pending, ev.pawn, store, out);
+                self.complete_assembly(pending, ev.pawn, query, store, out);
             }
         }
     }
@@ -197,9 +212,13 @@ impl DisassemblySlice {
         &mut self,
         pending: PendingDisassembly,
         worker: EntityId,
+        query: &dyn WorldQuery,
         store: &dyn RawTypedStore,
         out: &mut TickOutput,
     ) {
+        if query.entity_transform(pending.target_entity).is_none() {
+            return;
+        }
         let stats = read_pawn_stats(worker, store);
         let skill = derive_assembly_skill_from_stats(&stats);
         let preview = compute_disassembly_preview(
@@ -211,6 +230,7 @@ impl DisassemblySlice {
 
         out.push_command(CoreCommand::DespawnEntity(pending.target_entity));
         out.push_contract_command(&ModifyStatCmd::new(worker, ASSEMBLY_XP, preview.xp_reward));
+        self.dirty_skill_pawns.insert(worker);
 
         let mut expected = Vec::new();
         for (idx, entry) in preview.yields.iter().enumerate() {
@@ -264,12 +284,20 @@ impl DisassemblySlice {
         &mut self,
         pending: PendingAssembly,
         worker: EntityId,
+        query: &dyn WorldQuery,
         store: &dyn RawTypedStore,
         out: &mut TickOutput,
     ) {
         let Some(recipe) = self.assembly_recipes.get(&pending.recipe_id).cloned() else {
             return;
         };
+        if !pending
+            .material_entities
+            .iter()
+            .all(|&e| query.entity_transform(e).is_some())
+        {
+            return;
+        }
         let stats = read_pawn_stats(worker, store);
         let skill = derive_assembly_skill_from_stats(&stats);
         let preview = compute_assembly_preview(
@@ -282,6 +310,7 @@ impl DisassemblySlice {
             out.push_command(CoreCommand::DespawnEntity(mat_entity));
         }
         out.push_contract_command(&ModifyStatCmd::new(worker, ASSEMBLY_XP, preview.xp_reward));
+        self.dirty_skill_pawns.insert(worker);
         out.push_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
             element_id: recipe.output_element_id.clone(),
             transform: Transform::from_xyz(
@@ -381,6 +410,16 @@ impl DisassemblySlice {
                 xp_gained: asm.xp_gained,
             });
         }
+    }
+
+    fn is_entity_claimed_by_pending_job(&self, entity: EntityId) -> bool {
+        self.pending_disassemblies
+            .values()
+            .any(|p| p.target_entity == entity)
+            || self
+                .pending_assemblies
+                .values()
+                .any(|p| p.material_entities.contains(&entity))
     }
 
     fn resolve_disassembly_target(
