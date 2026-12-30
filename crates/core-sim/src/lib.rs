@@ -10,6 +10,7 @@ pub mod hot_reload;
 pub mod perf;
 pub mod permissions;
 pub mod render_delta;
+pub mod save;
 pub mod simulation;
 pub mod slice_loader;
 pub mod typed_store;
@@ -53,6 +54,12 @@ pub use permissions::{
 };
 pub use render_delta::{
     DirtyChunkSnapshot, ExpressionDelta, LightDelta, RenderDelta, RenderableSpawn, TransformDelta,
+};
+pub use save::{
+    AsyncAutosaveWorker, AutosaveError, AutosaveOutcome, AutosaveReceipt, DormantTombstone,
+    EntityRegistrySnapshot, SAVE_FORMAT_VERSION, SAVE_HEADER_BYTES, SAVE_MAGIC, SaveError,
+    SaveGameSnapshot, TypedStoreEntry, decode_save_bytes, encode_save_bytes, save_sha256_bytes,
+    save_sha256_hex,
 };
 pub use simulation::{MAX_REACTIVE_SUBPASS_DEPTH, ReservationLease, Simulation, SimulationConfig};
 pub use slice_loader::{

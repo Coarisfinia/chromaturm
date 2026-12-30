@@ -304,6 +304,16 @@ impl Encoder {
                 self.u64(env.schema_hash);
                 self.bytes(&env.payload);
             }
+            CoreCommand::PurgeDormantTombstones { slice_id } => {
+                self.u8(10);
+                match slice_id {
+                    Some(id) => {
+                        self.bool(true);
+                        self.str(id);
+                    }
+                    None => self.bool(false),
+                }
+            }
         }
     }
 

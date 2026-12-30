@@ -89,6 +89,16 @@ impl VoxelChunk {
     pub fn raw_slice(&self) -> &[VoxelMaterialId] {
         &self.voxels
     }
+
+    /// Reconstructs a chunk from a full `CHUNK_VOLUME` voxel slice, counting non-empty cells.
+    pub fn from_raw_voxels(voxels: Box<[VoxelMaterialId]>) -> Self {
+        debug_assert_eq!(voxels.len(), CHUNK_VOLUME);
+        let non_empty_count = voxels.iter().filter(|&&m| m != 0).count();
+        Self {
+            voxels,
+            non_empty_count,
+        }
+    }
 }
 
 /// Sparse world voxel grid partitioned into copy-on-write `32x32x32` chunks.
@@ -270,6 +280,48 @@ impl VoxelGrid {
 
     pub fn solid_voxel_count(&self) -> usize {
         self.chunks.values().map(|c| c.non_empty_count()).sum()
+    }
+
+    /// Returns a fast copy-on-write snapshot of all populated chunks (`Arc` refcount clones only).
+    pub fn chunks_cow_snapshot(&self) -> BTreeMap<ChunkCoord, Arc<VoxelChunk>> {
+        self.chunks.clone()
+    }
+
+    /// Replaces the grid contents from a saved chunk map, recomputing column tops
+    /// and marking all affected chunk coordinates dirty for downstream renderers.
+    pub fn restore_from_chunks(&mut self, chunks: &BTreeMap<ChunkCoord, Arc<VoxelChunk>>) {
+        let mut affected: BTreeSet<ChunkCoord> = self.chunks.keys().copied().collect();
+        self.chunks.clear();
+        self.column_tops.clear();
+
+        let size = CHUNK_SIZE as i32;
+        for (&coord, chunk) in chunks {
+            if chunk.is_empty() {
+                continue;
+            }
+            affected.insert(coord);
+            self.chunks.insert(coord, Arc::clone(chunk));
+            let base_x = coord.x * size;
+            let base_y = coord.y * size;
+            let base_z = coord.z * size;
+            for lz in 0..CHUNK_SIZE {
+                let wz = base_z + lz as i32;
+                for lx in 0..CHUNK_SIZE {
+                    let wx = base_x + lx as i32;
+                    for ly in (0..CHUNK_SIZE).rev() {
+                        if chunk.get(lx, ly, lz) != 0 {
+                            let wy = base_y + ly as i32;
+                            self.column_tops
+                                .entry((wx, wz))
+                                .and_modify(|top| *top = (*top).max(wy))
+                                .or_insert(wy);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.dirty_chunks.extend(affected);
     }
 }
 

@@ -192,6 +192,17 @@ impl EventBus {
         &self.current_tick_events
     }
 
+    /// Returns queued events scheduled for the upcoming tick.
+    pub(crate) fn next_tick_events(&self) -> &[CoreEvent] {
+        &self.next_tick_events
+    }
+
+    /// Replaces queued next-tick events and clears current-tick state when restoring a save.
+    pub(crate) fn replace_next_tick_events(&mut self, events: Vec<CoreEvent>) {
+        self.current_tick_events.clear();
+        self.next_tick_events = events;
+    }
+
     /// Filters current tick Tier 1 events matching `topics`.
     ///
     /// Tier 4 [`CoreEvent::Contract`] and [`CoreEvent::ContractCommand`] envelopes are

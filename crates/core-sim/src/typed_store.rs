@@ -93,6 +93,32 @@ impl InMemoryTypedStore {
         ScopedTypedStore::new(self, slice_id)
     }
 
+    /// Exports all committed entries in deterministic `(namespace, id)` order for snapshotting.
+    pub(crate) fn export_committed(&self) -> BTreeMap<(String, u64), (u64, Vec<u8>)> {
+        self.committed
+            .iter()
+            .map(|(k, v)| (k.clone(), (v.schema_hash, v.payload.clone())))
+            .collect()
+    }
+
+    /// Replaces all committed entries and clears staged writes when restoring a save snapshot.
+    pub(crate) fn replace_committed(&mut self, entries: BTreeMap<(String, u64), (u64, Vec<u8>)>) {
+        self.staged.clear();
+        self.in_tick = false;
+        self.committed = entries
+            .into_iter()
+            .map(|(k, (schema_hash, payload))| {
+                (
+                    k,
+                    StoredEntry {
+                        schema_hash,
+                        payload,
+                    },
+                )
+            })
+            .collect();
+    }
+
     /// Returns the effective current schema hash for write-side validation
     /// (checking staged ops first when inside a tick, then committed state).
     fn effective_entry_for_write(&self, lookup: &(String, u64)) -> Option<&StoredEntry> {
