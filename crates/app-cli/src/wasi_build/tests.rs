@@ -1,8 +1,11 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{WasiBuildOptions, discover_slices, execute_build, parse_args};
+use super::{
+    WasiBuildOptions, discover_slices, execute_build, parse_args, resolve_cargo_target_dir_from,
+};
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -132,14 +135,110 @@ fn discover_slices_rejects_invalid_id_and_unsafe_wasm_path() {
     let err = discover_slices(&root).unwrap_err();
     assert!(err.contains("invalid id"), "unexpected error: {err}");
 
-    // Unsafe wasm path
+    // Unsafe wasm path: traversal, backslash, and manifest.toml collision
+    for bad_wasm in ["../escape.wasm", "sub\\slice.wasm", "manifest.toml"] {
+        fs::write(
+            slice_bad.join("manifest.toml"),
+            format!("id = \"good_id\"\nwasm = '{bad_wasm}'\n"),
+        )
+        .unwrap();
+        let err = discover_slices(&root).unwrap_err();
+        assert!(
+            err.contains("unsafe wasm path"),
+            "expected unsafe wasm path for '{bad_wasm}', got: {err}"
+        );
+    }
+
+    // Duplicate slice id across two crates
+    let slice_dup = root.join("crates/slice-dup");
+    fs::create_dir_all(&slice_dup).unwrap();
+    fs::write(slice_dup.join("Cargo.toml"), "").unwrap();
+    fs::write(slice_bad.join("manifest.toml"), "id = \"dup_id\"\n").unwrap();
+    fs::write(slice_dup.join("manifest.toml"), "id = \"dup_id\"\n").unwrap();
+    let err = discover_slices(&root).unwrap_err();
+    assert!(
+        err.contains("duplicate slice id"),
+        "unexpected error: {err}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_cargo_target_dir_honors_env_override() {
+    let ws = Path::new("/workspace");
+    assert_eq!(
+        resolve_cargo_target_dir_from(ws, None),
+        PathBuf::from("/workspace/target")
+    );
+    assert_eq!(
+        resolve_cargo_target_dir_from(ws, Some(OsStr::new(""))),
+        PathBuf::from("/workspace/target")
+    );
+    assert_eq!(
+        resolve_cargo_target_dir_from(ws, Some(OsStr::new("/shared/target"))),
+        PathBuf::from("/shared/target")
+    );
+    assert_eq!(
+        resolve_cargo_target_dir_from(ws, Some(OsStr::new("rel/target"))),
+        PathBuf::from("rel/target")
+    );
+}
+
+#[test]
+fn live_staging_data_only_slice_copies_nested_assets_without_rustup() {
+    let root = temp_dir("data_only_live");
+    let slice = root.join("crates/slice-assets");
+    fs::create_dir_all(slice.join("assets/nested")).unwrap();
     fs::write(
-        slice_bad.join("manifest.toml"),
-        "id = \"good_id\"\nwasm = \"../escape.wasm\"\n",
+        slice.join("Cargo.toml"),
+        "[package]\nname = \"slice-assets\"\n",
     )
     .unwrap();
+    fs::write(slice.join("manifest.toml"), "id = \"assets_only\"\n").unwrap();
+    fs::write(slice.join("assets/nested/info.txt"), "hello").unwrap();
+
+    let out_dir = root.join("dist-out");
+    let opts = WasiBuildOptions {
+        workspace_root: root.clone(),
+        out_dir: Some(out_dir.clone()),
+        release: true,
+        offline: false,
+        dry_run: false,
+    };
+
+    let lines = execute_build(&opts).expect("data-only live staging succeeds");
+    assert!(lines.iter().any(|l| l.contains("(data-only)")));
+    assert!(out_dir.join("slices/assets_only/manifest.toml").is_file());
+    assert_eq!(
+        fs::read_to_string(out_dir.join("slices/assets_only/assets/nested/info.txt")).unwrap(),
+        "hello"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn discover_and_stage_reject_symlinked_assets() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_dir("symlink_assets");
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "nope").unwrap();
+
+    let slice = root.join("crates/slice-sym");
+    fs::create_dir_all(&slice).unwrap();
+    fs::write(slice.join("Cargo.toml"), "").unwrap();
+    fs::write(slice.join("manifest.toml"), "id = \"sym_slice\"\n").unwrap();
+    symlink(&outside, slice.join("assets")).unwrap();
+
     let err = discover_slices(&root).unwrap_err();
-    assert!(err.contains("unsafe wasm path"), "unexpected error: {err}");
+    assert!(
+        err.contains("symlinked assets directory"),
+        "unexpected error: {err}"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

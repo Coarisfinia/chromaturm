@@ -82,6 +82,18 @@ pub fn validate_relative_path(rel_path: &str) -> Option<Violation> {
     }
 
     let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    if file_name.starts_with('.') {
+        return Some(Violation {
+            file: rel_path.to_string(),
+            line: 0,
+            rule: "disallowed_extensionless_file".to_string(),
+            message: format!(
+                "dotfile '{file_name}' is banned by the strict allowlist (allowed exact paths: {})",
+                ALLOWED_EXACT_PATHS.join(", ")
+            ),
+        });
+    }
+
     let ext = Path::new(file_name)
         .extension()
         .and_then(|e| e.to_str())
@@ -145,7 +157,7 @@ fn walk_workspace(
             .map_err(|e| format!("failed to inspect '{}': {e}", entry.path().display()))?;
 
         if ft.is_dir() {
-            if name_str.is_some_and(|n| SKIPPED_DIRS.contains(&n)) {
+            if is_root && name_str.is_some_and(|n| SKIPPED_DIRS.contains(&n)) {
                 continue;
             }
             walk_workspace(root, &entry.path(), files, symlinks)?;
