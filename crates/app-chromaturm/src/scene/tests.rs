@@ -193,10 +193,17 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 }
 
 #[test]
-fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_thirteen_slices() {
+fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_fourteen_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 13);
+    assert_eq!(scene.sim.active_slice_ids().len(), 14);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
+    let transport_net = scene
+        .sim
+        .store()
+        .get(lib_transport_contract::TRANSPORT_NETWORK_KEY)
+        .unwrap()
+        .expect("slice-transport must publish background transport shafts");
+    assert_eq!(transport_net.shafts.len(), 3);
 
     let ui_tree = scene
         .ui_tree

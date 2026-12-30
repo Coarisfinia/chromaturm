@@ -596,11 +596,12 @@ fn list_slices_discovers_workspace_slices() {
     assert!(ids.contains(&"slice-nanomesh"), "got {ids:?}");
     assert!(ids.contains(&"slice-coffee"), "got {ids:?}");
     assert!(ids.contains(&"slice-anatomy"), "got {ids:?}");
+    assert!(ids.contains(&"slice-transport"), "got {ids:?}");
     assert!(ids.contains(&"slice-ui-base"), "got {ids:?}");
     assert_eq!(
         slices.len(),
-        13,
-        "expected 13 workspace slices, got {ids:?}"
+        14,
+        "expected 14 workspace slices, got {ids:?}"
     );
     let coffee = slices.iter().find(|s| s.id == "slice-coffee").unwrap();
     assert_eq!(

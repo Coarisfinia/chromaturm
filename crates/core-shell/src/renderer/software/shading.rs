@@ -149,6 +149,22 @@ pub(super) fn shade_fragment(
             albedo = base_albedo;
             emissive = emissive_color.scale(def.emissive_strength * tip_glow);
         }
+        SurfacePattern::AcrylicGlass => {
+            let is_frame = edge_dist < 0.075;
+            let diag_glint = (uv[0] - uv[1]).abs() < 0.032 || (uv[0] - uv[1] + 0.34).abs() < 0.022;
+            if is_frame {
+                albedo = Vec3f::new(0.16, 0.24, 0.32);
+                emissive = emissive_color.scale(def.emissive_strength * 0.45);
+            } else if diag_glint {
+                albedo = base_albedo.lerp(Vec3f::ONE, 0.45);
+                emissive = emissive_color.scale(def.emissive_strength * 0.85);
+            } else {
+                albedo = base_albedo.scale(0.35);
+                emissive = emissive_color.scale(def.emissive_strength * 0.18);
+            }
+            spec_strength = 0.96;
+            shininess = 112.0;
+        }
         SurfacePattern::Plain => {
             albedo = albedo.scale(0.8 + 0.2 * bevel);
             if def.is_emissive() {

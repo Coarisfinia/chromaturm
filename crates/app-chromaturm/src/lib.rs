@@ -6,4 +6,5 @@
 //! dev wiring).
 
 pub mod catalog;
+mod catalog_prefabs;
 pub mod scene;

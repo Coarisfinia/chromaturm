@@ -33,7 +33,11 @@ use chromaturm_shell::window::VisualScale;
 use lib_render_desc::{ExpressionVisual, SocketId, WeatherVisualPhase};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{BANDWIDTH, TEMPO};
-use lib_stat_contract::{BodyPartId, SetStatCmd, entity_stat_snapshot_key};
+use lib_stat_contract::{ApplyStatModifierCmd, BodyPartId, SetStatCmd, entity_stat_snapshot_key};
+use lib_transport_contract::{
+    CargoClass, RegisterTransportShaftCmd, SetPawnCargoCmd, SetShaftPowerCmd,
+    TRANSPORT_NETWORK_KEY, TransportShaftKind, VerticalTravelMode, entity_movement_status_key,
+};
 use lib_ui_contract::{SelectPawnCmd, UI_TREE_KEY, UiNode, UiSourceCardKind};
 use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
 use slice_faulty_vending::VENDING_MALFUNCTIONS_KEY;
@@ -739,6 +743,306 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     }
 
     // -------------------------------------------------------------------------
+    // 6d. Background Transport Layer & Anatomy-Driven Vertical Movement (Issue #25):
+    //     - Early-game default climbing scales with limbs & Tempo (missing LeftHand
+    //       on Runner A climbs slower than intact Runner B; boosting Tempo speeds up;
+    //       missing both arms blocks climbing cleanly).
+    //     - Mag-Rail: fast powered up/down; unpowered allows emergency slide-down ONLY.
+    //     - Pneumatic Tube: ultra-fast transit for citizens & Light cargo; refuses/jams
+    //       HeavyFreight when no Freight Lift is available.
+    //     - Freight Lift: supports HeavyFreight & multi-pawn rides cleanly.
+    // -------------------------------------------------------------------------
+    // Both pawns climb vertically with zero transport shafts installed (no ladders/stairs!).
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_a,
+                target: Vec3::new(1.0, 10.0, 1.0),
+            },
+        )))
+        .expect("queue vertical climb for Runner A (missing LeftHand)");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_b,
+                target: Vec3::new(3.0, 10.0, 1.0),
+            },
+        )))
+        .expect("queue vertical climb for intact Runner B");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames of anatomy-driven vertical climbing");
+    let climb_a = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_a))
+        .unwrap()
+        .expect("Runner A movement status published");
+    let climb_b = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .expect("Runner B movement status published");
+    assert_eq!(climb_a.mode, VerticalTravelMode::Climbing);
+    assert_eq!(climb_b.mode, VerticalTravelMode::Climbing);
+    assert!(
+        climb_a.last_vertical_speed < climb_b.last_vertical_speed,
+        "missing LeftHand must slow climbing (a={}, b={})",
+        climb_a.last_vertical_speed,
+        climb_b.last_vertical_speed
+    );
+
+    // Boost Runner B Tempo -> climb speed increases smoothly.
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &ApplyStatModifierCmd::new(
+                actors.runner_b,
+                TEMPO,
+                "climb_overclock",
+                12.0,
+                None,
+                "slice-stat-baseline",
+            )
+            .with_max_delta(6.0),
+        )))
+        .expect("boost Runner B Tempo");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames after Tempo boost");
+    let climb_b_fast = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert!(
+        climb_b_fast.last_vertical_speed > climb_b.last_vertical_speed * 1.4,
+        "higher Tempo must boost vertical climbing speed"
+    );
+
+    // Register powered Mag-Rail shaft at (3, -1) -> Runner B zips UP fast via MagRailUp!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterTransportShaftCmd {
+                shaft_id: 1,
+                kind: TransportShaftKind::MagRail,
+                x: 3,
+                z: -1,
+                min_y: 1,
+                max_y: 15,
+                powered: true,
+            },
+        )))
+        .expect("register powered Mag-Rail shaft");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames on powered Mag-Rail");
+    let mag_up = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(mag_up.mode, VerticalTravelMode::MagRailUp);
+    assert_eq!(mag_up.active_shaft_id, Some(1));
+    assert!(mag_up.last_vertical_speed > climb_b_fast.last_vertical_speed);
+
+    // Cut power to Mag-Rail -> going DOWN uses emergency slide-down; going UP falls back to Climbing.
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetShaftPowerCmd {
+                shaft_id: 1,
+                powered: false,
+            },
+        )))
+        .expect("cut power to Mag-Rail");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_b,
+                target: Vec3::new(3.0, 1.0, 1.0),
+            },
+        )))
+        .expect("send Runner B down unpowered Mag-Rail");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames on unpowered Mag-Rail emergency slide");
+    let mag_slide = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(mag_slide.mode, VerticalTravelMode::MagRailEmergencySlide);
+
+    // Register powered Pneumatic Tube -> Light cargo automatically switches to PneumaticTube (3.20/tick)!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterTransportShaftCmd {
+                shaft_id: 2,
+                kind: TransportShaftKind::PneumaticTube,
+                x: 4,
+                z: -1,
+                min_y: 1,
+                max_y: 15,
+                powered: true,
+            },
+        )))
+        .expect("register powered Pneumatic Tube");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetPawnCargoCmd {
+                entity: actors.runner_b,
+                cargo: CargoClass::Light,
+            },
+        )))
+        .expect("give Runner B Light cargo");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_b,
+                target: Vec3::new(3.0, 14.0, 1.0),
+            },
+        )))
+        .expect("send Runner B up via Pneumatic Tube");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames on Pneumatic Tube");
+    let tube_status = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(tube_status.mode, VerticalTravelMode::PneumaticTube);
+    assert_eq!(tube_status.active_shaft_id, Some(2));
+    assert!(tube_status.last_vertical_speed >= 3.0);
+
+    // Switch Runner B to HeavyFreight with no FreightLift yet -> Pneumatic Tube rejects/blocks!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetPawnCargoCmd {
+                entity: actors.runner_b,
+                cargo: CargoClass::HeavyFreight,
+            },
+        )))
+        .expect("load HeavyFreight on Runner B");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames verifying Pneumatic Tube rejects HeavyFreight");
+    let heavy_blocked = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        heavy_blocked.mode,
+        VerticalTravelMode::BlockedHeavyCargoNoLift
+    );
+
+    // Register powered Open Industrial Freight Lift -> HeavyFreight routes onto FreightLift cleanly!
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &RegisterTransportShaftCmd {
+                shaft_id: 3,
+                kind: TransportShaftKind::FreightLift,
+                x: 5,
+                z: -1,
+                min_y: 1,
+                max_y: 15,
+                powered: true,
+            },
+        )))
+        .expect("register powered Freight Lift");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames hauling HeavyFreight on Freight Lift");
+    let lift_status = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(lift_status.mode, VerticalTravelMode::FreightLift);
+    assert_eq!(lift_status.active_shaft_id, Some(3));
+
+    // Verify missing both arms completely blocks climbing capability on Runner A.
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetStatCmd::new(actors.runner_a, anatomy_tags::LEFT_ARM, 0.0),
+        )))
+        .expect("sever Runner A LeftArm");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetStatCmd::new(actors.runner_a, anatomy_tags::RIGHT_ARM, 0.0),
+        )))
+        .expect("sever Runner A RightArm");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetMoveTarget {
+                entity: actors.runner_a,
+                target: Vec3::new(1.0, 20.0, 1.0),
+            },
+        )))
+        .expect("direct armless Runner A above shafts to verify climbing is blocked");
+    session
+        .click(UiClick::StepFrames {
+            frames: 2,
+            dt_seconds: 0.05,
+        })
+        .expect("step 2 frames verifying armless climbing block");
+    let blocked_limbs = session
+        .simulation()
+        .store()
+        .get(entity_movement_status_key(actors.runner_a))
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked_limbs.mode, VerticalTravelMode::BlockedMissingLimbs);
+    assert!(!blocked_limbs.climb_capable);
+    assert_eq!(blocked_limbs.last_vertical_speed, 0.0);
+
+    // Re-power Mag-Rail so all 3 shafts are live for the save/load round-trip check below.
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetShaftPowerCmd {
+                shaft_id: 1,
+                powered: true,
+            },
+        )))
+        .expect("re-power Mag-Rail");
+    session
+        .click(UiClick::DispatchCommand(CoreCommand::dispatch_contract(
+            &SetPawnCargoCmd {
+                entity: actors.runner_b,
+                cargo: CargoClass::None,
+            },
+        )))
+        .expect("unload HeavyFreight before stress phase");
+
+    // -------------------------------------------------------------------------
     // 7. Perf Analyzer HUD + 200+ Pawn Multi-Block Stress Phase (Milestone 4a)
     //    - Toggle Perf Analyzer HUD open via UiClick::TogglePerfAnalyzer
     //    - Expand enclave across 2 voxel chunks & spawn 204 active runner pawns
@@ -985,6 +1289,25 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         reloaded_runner_a_stats.effective_body_part(BodyPartId::HoloFaceplate),
         Some(14.0)
     );
+    let reloaded_transport = reloaded_sim
+        .store()
+        .get(TRANSPORT_NETWORK_KEY)
+        .unwrap()
+        .expect("background transport shafts must survive save/load round-trip");
+    assert_eq!(reloaded_transport.shafts.len(), 3);
+    assert_eq!(
+        reloaded_transport.shafts[0].kind,
+        TransportShaftKind::MagRail
+    );
+    assert_eq!(
+        reloaded_transport.shafts[1].kind,
+        TransportShaftKind::PneumaticTube
+    );
+    assert_eq!(
+        reloaded_transport.shafts[2].kind,
+        TransportShaftKind::FreightLift
+    );
+    assert_eq!(reloaded_transport.shafts[2].capacity, 4);
     assert!(
         reloaded_sim
             .store()
@@ -1197,9 +1520,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
     assert_eq!(exit_report.final_visual_scale, VisualScale::OpticalPbr);
-    assert_eq!(exit_report.total_frames, 34);
-    assert_eq!(exit_report.total_ticks, 35);
-    assert_eq!(exit_report.total_deltas_consumed, 35);
+    assert_eq!(exit_report.total_frames, 50);
+    assert_eq!(exit_report.total_ticks, 51);
+    assert_eq!(exit_report.total_deltas_consumed, 51);
 
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");

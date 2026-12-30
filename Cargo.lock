@@ -101,6 +101,7 @@ dependencies = [
  "chromaturm-shell",
  "lib-render-desc",
  "lib-stat-contract",
+ "lib-transport-contract",
  "lib-ui-contract",
  "slice-acid-rain",
  "slice-anatomy",
@@ -113,6 +114,7 @@ dependencies = [
  "slice-stat-baseline",
  "slice-stat-mood",
  "slice-stat-thirst",
+ "slice-transport",
  "slice-ui-base",
  "slice-voxel-build",
 ]
@@ -1637,6 +1639,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-transport-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+]
+
+[[package]]
 name = "lib-ui-contract"
 version = "0.1.0"
 dependencies = [
@@ -2828,7 +2837,10 @@ dependencies = [
 name = "slice-movement"
 version = "0.1.0"
 dependencies = [
+ "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-stat-contract",
+ "lib-transport-contract",
 ]
 
 [[package]]
@@ -2884,6 +2896,16 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-transport"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-render-desc",
+ "lib-transport-contract",
 ]
 
 [[package]]
