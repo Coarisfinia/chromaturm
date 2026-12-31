@@ -58,6 +58,9 @@ pub struct WorldgenState {
     pub modified_chunks: BTreeSet<ChunkCoord>,
     /// Explored 2.5D fog-of-war macro cells.
     pub revealed_fog_cells: BTreeSet<FogCellCoord>,
+    /// Pre-generated 1-room halo cells surrounding the explored frontier (fogged visually,
+    /// active at full-fidelity simulation so neighboring-room NPCs can patrol & open doors).
+    pub halo_fog_cells: BTreeSet<FogCellCoord>,
     /// Voxel positions written by `slice-worldgen` itself so self-emitted `VoxelChanged` events
     /// do not falsely mark fresh generated chunks as player-modified.
     pub suppress_self_voxel_events: BTreeSet<VoxelPos>,
@@ -75,6 +78,7 @@ impl WorldgenState {
             generated_chunks: BTreeMap::new(),
             modified_chunks: BTreeSet::new(),
             revealed_fog_cells: BTreeSet::new(),
+            halo_fog_cells: BTreeSet::new(),
             suppress_self_voxel_events: BTreeSet::new(),
             last_suppress_tick: None,
             dirty_summary: true,
@@ -219,8 +223,35 @@ fn decode_payload(bytes: &[u8]) -> Result<WorldgenState, SliceError> {
             .revealed_fog_cells
             .insert(FogCellCoord { cell_x, cell_y });
     }
+    state.rebuild_halo_from_revealed();
 
     r.finish().map_err(map_err)?;
     state.dirty_summary = true;
     Ok(state)
+}
+
+/// Horizontal 1-room halo radius in fog macro cells (`2 * 4 = 8` voxels = 1 room width).
+pub const HALO_RADIUS_CELLS_X: i32 = 2;
+
+/// Vertical 1-story halo radius in fog macro cells (`1 * 4 = 4` voxels = 1 story height).
+pub const HALO_RADIUS_CELLS_Y: i32 = 1;
+
+impl WorldgenState {
+    /// Recomputes the 1-room pre-generated fogged halo buffer from all revealed cells.
+    pub fn rebuild_halo_from_revealed(&mut self) {
+        self.halo_fog_cells.clear();
+        for &cell in &self.revealed_fog_cells {
+            for dy in -HALO_RADIUS_CELLS_Y..=HALO_RADIUS_CELLS_Y {
+                for dx in -HALO_RADIUS_CELLS_X..=HALO_RADIUS_CELLS_X {
+                    let neighbor = FogCellCoord {
+                        cell_x: cell.cell_x.saturating_add(dx),
+                        cell_y: cell.cell_y.saturating_add(dy),
+                    };
+                    if !self.revealed_fog_cells.contains(&neighbor) {
+                        self.halo_fog_cells.insert(neighbor);
+                    }
+                }
+            }
+        }
+    }
 }

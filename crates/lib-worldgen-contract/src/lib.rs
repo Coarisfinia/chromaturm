@@ -49,7 +49,7 @@ pub use commands::{
 };
 pub use events::{
     ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent, FogVisibilitySnapshot,
-    WorldgenSummarySnapshot,
+    HaloBufferSnapshot, HaloBufferUpdatedEvent, WorldgenSummarySnapshot,
 };
 pub use prefab::{
     PrefabId, PrefabKey, PrefabMarker, PrefabMarkerKind, PrefabTag, PrefabVoxel, RoomPrefabDesc,
@@ -66,6 +66,10 @@ pub const WORLDGEN_STATUS_KEY: TypedKey<WorldgenSummarySnapshot> =
 /// Tier 3 fog-of-war visibility snapshot key publishing explored 2.5D fog cells.
 pub const WORLDGEN_FOG_VISIBILITY_KEY: TypedKey<FogVisibilitySnapshot> =
     TypedKey::new(WORLDGEN_NAMESPACE, 2);
+
+/// Tier 3 1-room pre-generated halo buffer key publishing fogged-but-simulated frontier cells.
+pub const WORLDGEN_HALO_BUFFER_KEY: TypedKey<HaloBufferSnapshot> =
+    TypedKey::new(WORLDGEN_NAMESPACE, 3);
 
 /// Returns the Tier 3 [`TypedKey`] publishing metadata for a generated chunk.
 pub const fn chunk_metadata_key(chunk: ChunkCoord) -> TypedKey<ChunkWorldgenSnapshot> {

@@ -21,9 +21,10 @@ pub use prefab::{
     VisorStyle, VoxelBoxSpec, VoxelPrefab, VoxelPrefabRegistry,
 };
 pub use rig::{
-    AttachmentDesc, FaceplateMood, HoloFaceplateState, PAWN_RIG_KEY_SALT, PAWN_RIG_NAMESPACE,
-    PartCoverage, PawnRigSnapshot, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketAnchors,
-    SocketId, SocketLayout, SocketZone, default_socket_layout,
+    ATTACHMENT_ELBOW_BLADE, AttachmentDesc, FaceplateMood, HoloFaceplateState, PAWN_RIG_KEY_SALT,
+    PAWN_RIG_NAMESPACE, PartCoverage, PawnRigSnapshot, PrimitiveDesc, PrimitiveShape,
+    SocketAnchorTier, SocketAnchors, SocketId, SocketLayout, SocketZone, default_socket_layout,
+    elbow_blade_attachment,
 };
 pub use weather::{
     WEATHER_VISUAL_KEY_ID, WEATHER_VISUAL_KEY_NAMESPACE, WeatherVisualPhase, WeatherVisualState,

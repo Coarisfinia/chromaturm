@@ -6,6 +6,10 @@ use chromaturm_core::{EntityId, LightDelta, Simulation, VoxelPos};
 use chromaturm_shell::renderer::PointLight;
 use chromaturm_shell::renderer::math::Vec3f;
 use lib_door_contract::{DoorState, RegisterDoorCmd, RevealZoneBounds};
+use lib_factions_contract::{
+    AdjustFactionOpinionCmd, BaseHydrationState, BasePerimeterBounds, BreakoutCutFreeCmd,
+    FactionBaseId, FactionId, FactionKind, RegisterFactionBaseCmd, RegisterFactionCmd,
+};
 use lib_worldgen_contract::RevealZoneCmd;
 use slice_doors::MAT_DOOR_BULKHEAD;
 use slice_transport::MAT_FREIGHT_HAZARD;
@@ -111,6 +115,73 @@ pub(super) fn configure_exit_door_and_initial_fog(sim: &mut Simulation, exit_doo
         VoxelPos::new(0, -5, -2),
         VoxelPos::new(19, 17, 5),
     ));
+}
+
+/// Seeds the derelict outskirts tower breakout & emergent faction showcase (`slice-factions`)
+/// so the `--tower-25d` diorama displays the `FACTIONS` HUD panel and Elbow Blade implant.
+pub(super) fn seed_tower_showcase_factions(sim: &mut Simulation, blade_holder: EntityId) {
+    let gang_id = FactionId::new(1);
+    let gang_base_id = FactionBaseId::new(101);
+    let corp_id = FactionId::new(2);
+    let corp_base_id = FactionBaseId::new(102);
+
+    sim.dispatch_contract_command(&RegisterFactionCmd {
+        faction_id: gang_id,
+        name: "Rust Vipers".into(),
+        kind: FactionKind::Gang,
+        initial_opinion: 0,
+        base_id: Some(gang_base_id),
+    });
+    sim.dispatch_contract_command(&RegisterFactionBaseCmd {
+        base_id: gang_base_id,
+        faction_id: gang_id,
+        bounds: BasePerimeterBounds::new(
+            VoxelPos::new(36, 4, 0),
+            VoxelPos::new(48, 11, 5),
+            VoxelPos::new(36, 5, 2),
+        ),
+        initial_hydration: BaseHydrationState::AbstractDormant,
+        garrison_ids: vec![
+            EntityId::from_u64(0xFA01),
+            EntityId::from_u64(0xFA02),
+            EntityId::from_u64(0xFA03),
+        ],
+        supplies: 75,
+        morale: 80,
+        raid_readiness: 45,
+    });
+    sim.dispatch_contract_command(&RegisterFactionCmd {
+        faction_id: corp_id,
+        name: "Kurogane Sec".into(),
+        kind: FactionKind::Megacorp,
+        initial_opinion: 10,
+        base_id: Some(corp_base_id),
+    });
+    sim.dispatch_contract_command(&RegisterFactionBaseCmd {
+        base_id: corp_base_id,
+        faction_id: corp_id,
+        bounds: BasePerimeterBounds::new(
+            VoxelPos::new(60, 12, 0),
+            VoxelPos::new(76, 20, 5),
+            VoxelPos::new(60, 14, 2),
+        ),
+        initial_hydration: BaseHydrationState::AbstractDormant,
+        garrison_ids: vec![EntityId::from_u64(0xFB01), EntityId::from_u64(0xFB02)],
+        supplies: 140,
+        morale: 90,
+        raid_readiness: 20,
+    });
+
+    // Cut the 3 starter pawns free using 1/2 durability on the Elbow Blade, and stir mild Tier 1 hostility.
+    sim.dispatch_contract_command(&BreakoutCutFreeCmd {
+        actor_id: blade_holder,
+    });
+    sim.dispatch_contract_command(&AdjustFactionOpinionCmd {
+        faction_id: gang_id,
+        delta: -20,
+        actor_id: Some(blade_holder),
+        reason: "Escaped derelict outskirts lockup past sleeping gang thugs".into(),
+    });
 }
 
 /// Curated per-floor cyberpunk lighting for the 4-story tower & exterior street.

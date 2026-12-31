@@ -1,0 +1,20 @@
+id = "slice-factions"
+version = "0.1.0"
+description = "Breakout Starter Scenario, Emergent Faction Reputation, Tiered Raid Doctrine, Persistent Async Faction Bases & Bidirectional NPC Boundary Crossing"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_factions:gang_thug"
+tags = ["actor_pawn", "faction_npc", "gang_thug"]
+fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_factions:rogue_bot"
+tags = ["actor_pawn", "faction_npc", "rogue_bot"]
+fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_factions:cyberfauna"
+tags = ["actor_pawn", "faction_npc", "cyberfauna"]
+fallbacks = ["tag:actor_pawn", "core:actor_pawn"]

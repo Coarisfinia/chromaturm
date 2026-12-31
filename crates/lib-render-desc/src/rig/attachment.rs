@@ -205,3 +205,31 @@ impl AttachmentDesc {
         self
     }
 }
+
+/// Canonical attachment ID for the starter low-tier `ElbowBlade` implant mounted on the elbow socket.
+pub const ATTACHMENT_ELBOW_BLADE: &str = "lib_render_desc:elbow_blade";
+
+/// Builds the procedural [`AttachmentDesc`] for a low-tier `ElbowBlade` cyberware implant
+/// visibly mounted on `RightArm` (`SocketZone::ElbowOuter`, `OuterSkinPoint`).
+pub fn elbow_blade_attachment(
+    mount_material: MaterialId,
+    blade_material: MaterialId,
+) -> AttachmentDesc {
+    AttachmentDesc::new(
+        ATTACHMENT_ELBOW_BLADE,
+        SocketId::RightArm,
+        SocketAnchorTier::OuterSkinPoint,
+    )
+    .with_zone(SocketZone::ElbowOuter)
+    .with_stack_layer(8, 0.018)
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::Box, [0.042, 0.090, 0.052], mount_material)
+            .with_offset([0.016, 0.010, -0.010]),
+    )
+    .with_primitive(
+        PrimitiveDesc::new(PrimitiveShape::Wedge, [0.020, 0.195, 0.046], blade_material)
+            .with_offset([0.044, -0.065, -0.036])
+            .with_rotation([0.22, 0.0, -0.18])
+            .with_emissive([1.0, 0.56, 0.14]),
+    )
+}

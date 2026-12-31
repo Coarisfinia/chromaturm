@@ -102,6 +102,7 @@ dependencies = [
  "lib-common-sense-contract",
  "lib-disassembly-contract",
  "lib-door-contract",
+ "lib-factions-contract",
  "lib-firmware-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
@@ -119,6 +120,7 @@ dependencies = [
  "slice-common-sense",
  "slice-disassembly",
  "slice-doors",
+ "slice-factions",
  "slice-faulty-vending",
  "slice-firmware",
  "slice-inventory",
@@ -1673,6 +1675,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-factions-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+]
+
+[[package]]
 name = "lib-firmware-contract"
 version = "0.1.0"
 dependencies = [
@@ -2968,6 +2977,20 @@ dependencies = [
  "lib-door-contract",
  "lib-jobs-contract",
  "lib-render-desc",
+ "lib-ui-contract",
+ "lib-worldgen-contract",
+]
+
+[[package]]
+name = "slice-factions"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-factions-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
  "lib-ui-contract",
  "lib-worldgen-contract",
 ]
