@@ -6,11 +6,12 @@ use chromaturm_slice_sdk::{ChunkCoord, RawTypedStore, TickOutput, TypedStore, Vo
 use lib_door_contract::RevealZoneBounds;
 use lib_worldgen_contract::{
     BiomeId, CHUNK_SIZE, ChunkWorldgenSnapshot, FOG_CELL_SIZE, FogRevealedEvent,
-    FogVisibilitySnapshot, RevealFogCmd, RevealZoneCmd, WORLDGEN_FOG_VISIBILITY_KEY,
-    WORLDGEN_STATUS_KEY, WorldgenSummarySnapshot, chunk_metadata_key,
+    FogVisibilitySnapshot, HaloBufferSnapshot, HaloBufferUpdatedEvent, RevealFogCmd, RevealZoneCmd,
+    WORLDGEN_FOG_VISIBILITY_KEY, WORLDGEN_HALO_BUFFER_KEY, WORLDGEN_STATUS_KEY,
+    WorldgenSummarySnapshot, chunk_metadata_key,
 };
 
-use crate::state::{FogCellCoord, WorldgenState};
+use crate::state::{FogCellCoord, HALO_RADIUS_CELLS_X, HALO_RADIUS_CELLS_Y, WorldgenState};
 
 use super::select_biome;
 
@@ -57,6 +58,7 @@ pub fn reveal_fog_with_occluders(
                 continue;
             }
             if state.revealed_fog_cells.insert(cell) {
+                state.halo_fog_cells.remove(&cell);
                 let (cx, cy) = cell.chunk_xy();
                 let chunk = ChunkCoord::new(cx, cy, center_chunk_z);
                 *newly_by_chunk.entry(chunk).or_insert(0) += 1;
@@ -68,6 +70,7 @@ pub fn reveal_fog_with_occluders(
         return;
     }
 
+    let newly_halo = expand_halo_around_revealed(state);
     let total_revealed = state.revealed_fog_cells.len() as u32;
     let biome_id =
         select_biome(state, cmd.center.x, cmd.center.y).map_or(BiomeId(0), |b| b.biome_id);
@@ -81,6 +84,13 @@ pub fn reveal_fog_with_occluders(
             newly_revealed_cells,
             total_revealed_cells: total_revealed,
             biome_id,
+        });
+    }
+    if newly_halo > 0 {
+        out.push_contract_event(&HaloBufferUpdatedEvent {
+            frontier_center: cmd.center,
+            newly_pregenerated_cells: newly_halo,
+            total_halo_cells: state.halo_fog_cells.len() as u32,
         });
     }
 }
@@ -116,6 +126,7 @@ pub fn reveal_zone(state: &mut WorldgenState, cmd: RevealZoneCmd, out: &mut Tick
                 cell_y: cy,
             };
             if state.revealed_fog_cells.insert(cell) {
+                state.halo_fog_cells.remove(&cell);
                 let (chunk_x, chunk_y) = cell.chunk_xy();
                 let chunk = ChunkCoord::new(chunk_x, chunk_y, center_chunk_z);
                 *newly_by_chunk.entry(chunk).or_insert(0) += 1;
@@ -127,6 +138,7 @@ pub fn reveal_zone(state: &mut WorldgenState, cmd: RevealZoneCmd, out: &mut Tick
         return;
     }
 
+    let newly_halo = expand_halo_around_revealed(state);
     let total_revealed = state.revealed_fog_cells.len() as u32;
     let biome_id = select_biome(state, center.x, center.y).map_or(BiomeId(0), |b| b.biome_id);
 
@@ -141,6 +153,36 @@ pub fn reveal_zone(state: &mut WorldgenState, cmd: RevealZoneCmd, out: &mut Tick
             biome_id,
         });
     }
+    if newly_halo > 0 {
+        out.push_contract_event(&HaloBufferUpdatedEvent {
+            frontier_center: center,
+            newly_pregenerated_cells: newly_halo,
+            total_halo_cells: state.halo_fog_cells.len() as u32,
+        });
+    }
+}
+
+/// Expands the 1-room pre-generated fogged halo buffer around all revealed frontier cells.
+/// Returns the number of newly pre-generated halo cells added.
+fn expand_halo_around_revealed(state: &mut WorldgenState) -> u32 {
+    let mut newly_added = 0u32;
+    let revealed_copy: Vec<FogCellCoord> = state.revealed_fog_cells.iter().copied().collect();
+    for cell in revealed_copy {
+        for dy in -HALO_RADIUS_CELLS_Y..=HALO_RADIUS_CELLS_Y {
+            for dx in -HALO_RADIUS_CELLS_X..=HALO_RADIUS_CELLS_X {
+                let neighbor = FogCellCoord {
+                    cell_x: cell.cell_x.saturating_add(dx),
+                    cell_y: cell.cell_y.saturating_add(dy),
+                };
+                if !state.revealed_fog_cells.contains(&neighbor)
+                    && state.halo_fog_cells.insert(neighbor)
+                {
+                    newly_added = newly_added.saturating_add(1);
+                }
+            }
+        }
+    }
+    newly_added
 }
 
 /// Publishes dirty Tier 3 `TypedStore` summary and chunk metadata snapshots.
@@ -163,6 +205,14 @@ pub fn flush_store_snapshots(state: &mut WorldgenState, store: &mut dyn RawTyped
                 .collect(),
         };
         let _ = store.set(WORLDGEN_FOG_VISIBILITY_KEY, &fog_snap);
+        let halo_snap = HaloBufferSnapshot {
+            halo_cells: state
+                .halo_fog_cells
+                .iter()
+                .map(|c| (c.cell_x, c.cell_y))
+                .collect(),
+        };
+        let _ = store.set(WORLDGEN_HALO_BUFFER_KEY, &halo_snap);
         state.dirty_summary = false;
     }
 

@@ -14,7 +14,7 @@ use lib_jobs_contract::{
     AssignPawnJobCmd, CancelJobCmd, JobCancelledEvent, JobCompletedEvent, JobId, JobKind,
     JobPriority, JobSpec,
 };
-use lib_worldgen_contract::RevealZoneCmd;
+use lib_worldgen_contract::{RevealZoneCmd, WORLDGEN_FOG_VISIBILITY_KEY, WORLDGEN_HALO_BUFFER_KEY};
 
 use crate::state::{DoorRecord, DoorsSlice, PendingDoorOrder};
 use crate::ui::project_doors_panel;
@@ -86,6 +86,7 @@ impl DoorsSlice {
         &mut self,
         cmd: OrderDoorToggleCmd,
         query: &dyn WorldQuery,
+        store: &dyn RawTypedStore,
         out: &mut TickOutput,
     ) {
         // Guard against invalid/despawned pawn or unregistered/despawned door.
@@ -97,6 +98,27 @@ impl DoorsSlice {
         };
         if query.entity_transform(cmd.door_id).is_none() {
             return;
+        }
+
+        // Accept door toggle orders from pawns in revealed cells OR inside the 1-room
+        // pre-generated fogged halo buffer (so neighboring-room NPCs can open doors from
+        // the unexplored side), while rejecting deep dormant off-map actors.
+        if let Ok(Some(fog)) = store.get(WORLDGEN_FOG_VISIBILITY_KEY)
+            && !fog.revealed_cells.is_empty()
+        {
+            let pawn_voxel = VoxelPos::new(
+                pawn_tf.position.x.floor() as i32,
+                pawn_tf.position.y.floor() as i32,
+                pawn_tf.position.z.floor() as i32,
+            );
+            let in_halo = store
+                .get(WORLDGEN_HALO_BUFFER_KEY)
+                .ok()
+                .flatten()
+                .is_some_and(|halo| halo.is_voxel_in_halo(pawn_voxel));
+            if !fog.is_voxel_revealed(pawn_voxel) && !in_halo {
+                return;
+            }
         }
 
         let desired_state = cmd.desired_state.unwrap_or_else(|| door.state.toggled());
@@ -321,7 +343,7 @@ impl Slice for DoorsSlice {
             .into_iter()
             .flatten()
         {
-            self.handle_order_toggle(cmd, query, &mut out);
+            self.handle_order_toggle(cmd, query, store, &mut out);
         }
 
         self.publish_state_and_hud(store, &mut out);

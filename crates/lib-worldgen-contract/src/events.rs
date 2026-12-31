@@ -250,3 +250,99 @@ impl SchemaTyped for FogVisibilitySnapshot {
         Ok(Self { revealed_cells })
     }
 }
+
+/// Published on the Central Event Bus whenever `slice-worldgen` expands the 1-room
+/// pre-generated fogged halo buffer around newly revealed frontier cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HaloBufferUpdatedEvent {
+    pub frontier_center: VoxelPos,
+    pub newly_pregenerated_cells: u32,
+    pub total_halo_cells: u32,
+}
+
+impl SliceContractEvent for HaloBufferUpdatedEvent {
+    const INTERFACE_ID: &'static str = "chromaturm:worldgen/halo-buffer-updated@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str(
+        "chromaturm:worldgen/halo-buffer-updated@0.1.0|HaloBufferUpdatedEvent(center:i32x3,new:u32,total:u32)",
+    );
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(20);
+        write_voxel_pos(&mut out, self.frontier_center);
+        write_u32(&mut out, self.newly_pregenerated_cells);
+        write_u32(&mut out, self.total_halo_cells);
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let frontier_center = r.read_voxel_pos()?;
+        let newly_pregenerated_cells = r.read_u32()?;
+        let total_halo_cells = r.read_u32()?;
+        r.finish()?;
+        Ok(Self {
+            frontier_center,
+            newly_pregenerated_cells,
+            total_halo_cells,
+        })
+    }
+}
+
+/// Tier 3 `TypedStore` snapshot publishing all 1-room pre-generated halo cells immediately
+/// surrounding the explored frontier (shrouded in fog visually, active at full-fidelity sim).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HaloBufferSnapshot {
+    pub halo_cells: Vec<(i32, i32)>,
+}
+
+impl HaloBufferSnapshot {
+    /// Returns `true` if `pos` falls inside the pre-generated (still fogged) 1-room halo.
+    pub fn is_voxel_in_halo(&self, pos: VoxelPos) -> bool {
+        let target = (
+            pos.x.div_euclid(FOG_CELL_SIZE),
+            pos.y.div_euclid(FOG_CELL_SIZE),
+        );
+        self.halo_cells.binary_search(&target).is_ok()
+    }
+
+    /// Returns `true` if `pos` is either visually revealed OR inside the 1-room halo buffer.
+    pub fn is_voxel_active_sim(&self, pos: VoxelPos, fog: &FogVisibilitySnapshot) -> bool {
+        fog.is_voxel_revealed(pos) || self.is_voxel_in_halo(pos)
+    }
+}
+
+impl SchemaTyped for HaloBufferSnapshot {
+    const SCHEMA_NAME: &'static str =
+        "chromaturm:worldgen/HaloBufferSnapshot@0.1.0(vec<(i32,i32)>)";
+
+    fn encode(&self) -> Vec<u8> {
+        let len = self.halo_cells.len().min(MAX_FOG_VISIBILITY_CELLS);
+        let mut out = Vec::with_capacity(4 + len * 8);
+        write_u32(&mut out, u32::try_from(len).unwrap_or(0));
+        for &(cx, cy) in self.halo_cells.iter().take(len) {
+            write_i32(&mut out, cx);
+            write_i32(&mut out, cy);
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let len = r.read_u32()? as usize;
+        if len > MAX_FOG_VISIBILITY_CELLS {
+            return Err(CodecError::InvalidValue(
+                "HaloBufferSnapshot cell count exceeds maximum",
+            ));
+        }
+        let mut halo_cells = Vec::with_capacity(len);
+        for _ in 0..len {
+            let cx = r.read_i32()?;
+            let cy = r.read_i32()?;
+            halo_cells.push((cx, cy));
+        }
+        r.finish()?;
+        halo_cells.sort_unstable();
+        halo_cells.dedup();
+        Ok(Self { halo_cells })
+    }
+}

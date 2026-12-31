@@ -6,7 +6,10 @@ pub mod faceplate;
 pub mod layout;
 pub mod socket;
 
-pub use attachment::{AttachmentDesc, PartCoverage, PrimitiveDesc, PrimitiveShape};
+pub use attachment::{
+    ATTACHMENT_ELBOW_BLADE, AttachmentDesc, PartCoverage, PrimitiveDesc, PrimitiveShape,
+    elbow_blade_attachment,
+};
 pub use faceplate::{FaceplateMood, HoloFaceplateState};
 pub use layout::{SocketLayout, default_socket_layout};
 pub use socket::{SocketAnchorTier, SocketAnchors, SocketId, SocketZone};

@@ -20,6 +20,7 @@ use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
 use slice_common_sense::CommonSenseSlice;
 use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
 use slice_doors::{DoorsSlice, ELEMENT_EXTERIOR_DOOR};
+use slice_factions::FactionsSlice;
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_firmware::FirmwareSlice;
 use slice_inventory::InventorySlice;
@@ -45,6 +46,7 @@ use super::RooftopDemoScene;
 use super::tower_25d_street::{
     STREET_REVEAL_MAX, STREET_REVEAL_MIN, build_tower_25d_accent_lights,
     configure_exit_door_and_initial_fog, dispatch_cyberpunk_street_voxels,
+    seed_tower_showcase_factions,
 };
 use super::tower_25d_voxels::{
     dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
@@ -169,6 +171,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-firmware");
     sim.mount_slice(Box::new(DoorsSlice::new()))
         .expect("mount slice-doors");
+    sim.mount_slice(Box::new(FactionsSlice::new()))
+        .expect("mount slice-factions");
 
     dispatch_tower_25d_voxels(&mut sim);
     dispatch_cyberpunk_street_voxels(&mut sim);
@@ -371,6 +375,7 @@ pub fn build_tower_25d_scene(
     equip_tower_showcase_gear(&mut sim, runner_ramen);
     seed_tower_showcase_provenance(&mut sim, runner_ramen);
     seed_tower_showcase_vending(&mut sim, vender, rooftop_kiosk);
+    seed_tower_showcase_factions(&mut sim, runner_ramen);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

@@ -21,6 +21,7 @@ slice-acid-rain.workspace = true
 lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
 lib-door-contract.workspace = true
+lib-factions-contract.workspace = true
 lib-firmware-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
@@ -49,6 +50,7 @@ slice-provenance.workspace = true
 slice-vending.workspace = true
 slice-firmware.workspace = true
 slice-doors.workspace = true
+slice-factions.workspace = true
 
 [lints]
 workspace = true

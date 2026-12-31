@@ -73,6 +73,10 @@ impl WorldgenSlice {
         self.state.revealed_fog_cells.len()
     }
 
+    pub fn halo_fog_cell_count(&self) -> usize {
+        self.state.halo_fog_cells.len()
+    }
+
     pub fn get_biome(&self, id: BiomeId) -> Option<&BiomeSpec> {
         self.state.biomes.get(&id)
     }

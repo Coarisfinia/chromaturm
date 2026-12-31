@@ -3588,7 +3588,465 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     }
 
     // -------------------------------------------------------------------------
-    // 17. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 17. Breakout Starter, Emergent Factions, Tiered Raids, Persistent Async
+    //     Faction Bases, Bidirectional NPC Crossing & 1-Room Fogged Halo Buffer (#57)
+    // -------------------------------------------------------------------------
+    {
+        use lib_door_contract::{
+            DOORS_SUMMARY_KEY, DoorState, OrderDoorToggleCmd, RegisterDoorCmd, RevealZoneBounds,
+        };
+        use lib_factions_contract::{
+            AdjustFactionOpinionCmd, BaseHydrationState, BasePerimeterBounds, BreakoutCutFreeCmd,
+            BreakoutState, DemoteNpcToAbstractSimCmd, FACTIONS_SUMMARY_KEY, FactionBaseId,
+            FactionId, FactionKind, NpcSimTier, PromoteNpcToFullSimCmd, RaidDoctrine,
+            RegisterFactionBaseCmd, RegisterFactionCmd, RequestBaseHydrationCmd,
+            TriggerRaidCheckCmd,
+        };
+        use lib_render_desc::ATTACHMENT_ELBOW_BLADE;
+        use lib_worldgen_contract::{
+            RevealZoneCmd, WORLDGEN_FOG_VISIBILITY_KEY, WORLDGEN_HALO_BUFFER_KEY,
+        };
+        use slice_doors::{DoorsSlice, ELEMENT_EXTERIOR_DOOR, MAT_DOOR_BULKHEAD};
+        use slice_factions::{AsyncFactionPool, ELEMENT_GANG_THUG, FactionsSlice};
+
+        let mut fsim = Simulation::new(SimulationConfig::default());
+        fsim.mount_slice(Box::new(PawnStatsSlice::new())).unwrap();
+        fsim.mount_slice(Box::new(build_baseline_stats_slice()))
+            .unwrap();
+        fsim.mount_slice(Box::new(AnatomySlice::new())).unwrap();
+        fsim.mount_slice(Box::new(InventorySlice::new())).unwrap();
+        fsim.mount_slice(Box::new(ProvenanceSlice::new())).unwrap();
+        fsim.mount_slice(Box::new(MovementSlice::new(0.5))).unwrap();
+        fsim.mount_slice(Box::new(JobsSlice::new())).unwrap();
+        fsim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(0x5700_0001))))
+            .unwrap();
+        fsim.mount_slice(Box::new(UiBaseSlice::new())).unwrap();
+        fsim.mount_slice(Box::new(DoorsSlice::new())).unwrap();
+        fsim.mount_slice(Box::new(FactionsSlice::new())).unwrap();
+
+        // Spawn 3 captive starter pawns in the derelict outskirts tower (x = 4..8)
+        for x in [4.0_f32, 6.0, 8.0] {
+            fsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+                element_id: "slice_movement:runner_pawn".into(),
+                transform: Transform::from_xyz(x, 5.0, 2.0),
+                mesh: None,
+            }));
+        }
+        // Spawn a sleeping gang thug on the unexplored halo side of a closed door (x = 22)
+        fsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_GANG_THUG.into(),
+            transform: Transform::from_xyz(22.5, 5.0, 2.0),
+            mesh: None,
+        }));
+        // Spawn a persistent garrison thug entity (for anatomy/inventory/provenance preservation)
+        fsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_GANG_THUG.into(),
+            transform: Transform::from_xyz(42.0, 5.0, 2.0),
+            mesh: None,
+        }));
+        // Spawn an exterior bulkhead door at x = 21 separating explored tower from fogged halo room
+        fsim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: ELEMENT_EXTERIOR_DOOR.into(),
+            transform: Transform::from_xyz(21.5, 5.0, 2.0),
+            mesh: None,
+        }));
+        fsim.sim_tick();
+
+        let f_ids = fsim.entity_ids();
+        let starter_blade_pawn = f_ids[0];
+        let halo_thug = f_ids[3];
+        let persistent_raider = f_ids[4];
+        let halo_door = f_ids[5];
+
+        // 17a. Captive breakout with 2-durability Elbow Blade mounted on elbow socket.
+        let pre_breakout = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(pre_breakout.breakout_state, BreakoutState::Captive);
+        assert_eq!(pre_breakout.elbow_blade_durability, 2);
+        assert_eq!(pre_breakout.elbow_blade_max_durability, 2);
+
+        fsim.dispatch_contract_command(&BreakoutCutFreeCmd {
+            actor_id: starter_blade_pawn,
+        });
+        fsim.sim_tick();
+        fsim.sim_tick();
+
+        let post_breakout = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(post_breakout.breakout_state, BreakoutState::Free);
+        assert_eq!(post_breakout.elbow_blade_durability, 1);
+        assert_eq!(post_breakout.elbow_blade_holder, Some(starter_blade_pawn));
+
+        let rig_snap = fsim
+            .store()
+            .get(chromaturm_core::entity_pawn_rig_key(starter_blade_pawn))
+            .unwrap()
+            .expect("pawn rig published");
+        let elbow_att = rig_snap
+            .attachments
+            .iter()
+            .find(|a| a.attachment_id == ATTACHMENT_ELBOW_BLADE)
+            .expect("ElbowBlade attachment mounted on starter pawn");
+        assert_eq!(elbow_att.socket, SocketId::RightArm);
+        assert_eq!(elbow_att.zone, SocketZone::ElbowOuter);
+
+        let mut rig_mesh = DynamicVoxelMesh::default();
+        let prefabs = app_chromaturm::catalog::build_prefab_registry();
+        let palette = app_chromaturm::catalog::build_material_palette();
+        let emit = append_procedural_pawn_rig(
+            &mut rig_mesh,
+            Vec3f::ZERO,
+            &rig_snap,
+            ExpressionVisual::Neutral,
+            prefabs.resolve("slice_movement:runner_pawn", &[]),
+            palette.effects(),
+            false,
+        );
+        assert!(
+            emit.attachments_emitted >= 1,
+            "ElbowBlade must emit rig geometry"
+        );
+
+        // 17b. Peaceful fallback ecology (RogueBots / WildCyberfauna) when zero factions are hostile.
+        fsim.dispatch_contract_command(&TriggerRaidCheckCmd {
+            target_pos: VoxelPos::new(8, 5, 2),
+            force_dispatch: true,
+        });
+        fsim.sim_tick();
+        let eco_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(eco_snap.hostile_faction_count(), 0);
+        assert_eq!(eco_snap.fallback_ecology_raids, 1);
+
+        // 17c. Register persistent gang faction + dormant base, wrong sleeping thugs ->
+        //      Tier 1 non-lethal raid departing physically from base (garrison depleted).
+        let gang_id = FactionId::new(5701);
+        let gang_base_id = FactionBaseId::new(5710);
+        let garrison_b = EntityId::from_u64(0x57B2);
+        let garrison_c = EntityId::from_u64(0x57B3);
+        fsim.dispatch_contract_command(&RegisterFactionCmd {
+            faction_id: gang_id,
+            name: "Outskirts Jackals".into(),
+            kind: FactionKind::Gang,
+            initial_opinion: 0,
+            base_id: Some(gang_base_id),
+        });
+        fsim.dispatch_contract_command(&RegisterFactionBaseCmd {
+            base_id: gang_base_id,
+            faction_id: gang_id,
+            bounds: BasePerimeterBounds::new(
+                VoxelPos::new(40, 4, 0),
+                VoxelPos::new(52, 10, 5),
+                VoxelPos::new(40, 5, 2),
+            ),
+            initial_hydration: BaseHydrationState::AbstractDormant,
+            garrison_ids: vec![persistent_raider, garrison_b, garrison_c],
+            supplies: 60,
+            morale: 75,
+            raid_readiness: 65,
+        });
+        // Seed anatomy, inventory, and provenance on `persistent_raider` before crossing boundaries.
+        fsim.dispatch_contract_command(&SetStatCmd::new(
+            persistent_raider,
+            anatomy_tags::LEFT_ARM,
+            19.0,
+        ));
+        fsim.dispatch_contract_command(&AssignEntityNameCmd::new(
+            persistent_raider,
+            "Vex the Bruiser",
+            EntityArchetype::Pawn,
+        ));
+        fsim.dispatch_contract_command(&RecordProvenanceCmd::new(
+            persistent_raider,
+            ProvenanceEventKind::Custom,
+            "Recruited into Outskirts Jackals",
+        ));
+        let stun_baton = EntityId::from_u64(0x57BA);
+        fsim.dispatch_contract_command(&RegisterItemCmd {
+            entity: stun_baton,
+            name: "Shock Baton".into(),
+            weight_kg: 1.5,
+            volume_l: 1.5,
+            composition: MaterialComposition::pure(MAT_STEEL),
+            equipment: None,
+            initial_location: EntityLocation::Placed(VoxelPos::new(42, 5, 2)),
+        });
+        fsim.dispatch_contract_command(&PickUpEntityCmd {
+            carrier: persistent_raider,
+            item: stun_baton,
+        });
+        fsim.sim_tick();
+
+        // Mild hostility (-25) -> Tier 1 NonLethalStunBonkLootCapture
+        fsim.dispatch_contract_command(&AdjustFactionOpinionCmd {
+            faction_id: gang_id,
+            delta: -25,
+            actor_id: Some(starter_blade_pawn),
+            reason: "Stunned sleeping gang thugs during breakout".into(),
+        });
+        fsim.dispatch_contract_command(&TriggerRaidCheckCmd {
+            target_pos: VoxelPos::new(10, 5, 2),
+            force_dispatch: true,
+        });
+        fsim.sim_tick();
+
+        let t1_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        let gang_t1 = t1_snap.faction(gang_id).unwrap();
+        assert_eq!(gang_t1.opinion, -25);
+        assert_eq!(gang_t1.doctrine, RaidDoctrine::NonLethalStunBonkLootCapture);
+        assert!(!gang_t1.doctrine.allows_lethal_weapons());
+        assert_eq!(gang_t1.active_raid_count, 1);
+        assert_eq!(
+            t1_snap.base(gang_base_id).unwrap().garrison_ids,
+            vec![garrison_c],
+            "2 raiders must physically depart, depleting base garrison"
+        );
+
+        // 17d. Severe hostility (-35 more -> -60) -> Tier 2 LethalBladesFirearms escalation.
+        fsim.dispatch_contract_command(&AdjustFactionOpinionCmd {
+            faction_id: gang_id,
+            delta: -35,
+            actor_id: Some(starter_blade_pawn),
+            reason: "Looted gang armory".into(),
+        });
+        fsim.dispatch_contract_command(&TriggerRaidCheckCmd {
+            target_pos: VoxelPos::new(10, 5, 2),
+            force_dispatch: true,
+        });
+        fsim.sim_tick();
+        let t2_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(
+            t2_snap.faction(gang_id).unwrap().doctrine,
+            RaidDoctrine::LethalBladesFirearms
+        );
+        assert!(
+            t2_snap
+                .faction(gang_id)
+                .unwrap()
+                .doctrine
+                .allows_lethal_weapons()
+        );
+        assert!(t2_snap.base(gang_base_id).unwrap().garrison_ids.is_empty());
+
+        // 17e. Bidirectional NPC boundary crossing (FullFidelity -> AbstractAsync -> FullFidelity)
+        //      preserving exact EntityId, 42-part anatomy, inventory, and provenance.
+        fsim.dispatch_contract_command(&DemoteNpcToAbstractSimCmd {
+            entity_id: persistent_raider,
+            base_id: gang_base_id,
+        });
+        fsim.sim_tick();
+        fsim.dispatch_contract_command(&PromoteNpcToFullSimCmd {
+            entity_id: persistent_raider,
+            faction_id: Some(gang_id),
+            world_pos: VoxelPos::new(26, 5, 2),
+        });
+        fsim.sim_tick();
+
+        let preserved_stats = fsim
+            .store()
+            .get(entity_stat_snapshot_key(persistent_raider))
+            .unwrap()
+            .expect("42-part anatomy preserved across boundary crossing");
+        assert_eq!(
+            preserved_stats.effective(anatomy_tags::LEFT_ARM),
+            Some(19.0)
+        );
+        let preserved_inv = fsim
+            .store()
+            .get(entity_inventory_snapshot_key(persistent_raider))
+            .unwrap()
+            .expect("inventory preserved across boundary crossing");
+        assert!(
+            preserved_inv
+                .carried_in_hands
+                .iter()
+                .any(|item| item.entity == stun_baton)
+        );
+        let preserved_prov = fsim
+            .store()
+            .get(entity_provenance_key(persistent_raider))
+            .unwrap()
+            .expect("provenance preserved across boundary crossing");
+        assert_eq!(preserved_prov.display_name, "Vex the Bruiser");
+        assert!(!preserved_prov.entries.is_empty());
+
+        // 17f. Separate-core async abstract base tick determinism + lazy hydration on fog reveal.
+        let async_ticks_before = fsim
+            .store()
+            .get(FACTIONS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .abstract_async_ticks;
+        assert!(
+            async_ticks_before >= 1,
+            "dormant base must advance on separate-core AsyncFactionPool"
+        );
+        let pool_4 = AsyncFactionPool::new(4);
+        let pool_1 = AsyncFactionPool::new(1);
+        let det_batch = Arc::new(vec![
+            slice_factions::AbstractBaseSnapshot {
+                base_id: FactionBaseId::new(902),
+                faction_id: gang_id,
+                opinion: -60,
+                doctrine: RaidDoctrine::LethalBladesFirearms,
+                garrison_count: 3,
+                supplies: 40,
+                morale: 70,
+                raid_readiness: 20,
+            },
+            slice_factions::AbstractBaseSnapshot {
+                base_id: FactionBaseId::new(901),
+                faction_id: gang_id,
+                opinion: -25,
+                doctrine: RaidDoctrine::NonLethalStunBonkLootCapture,
+                garrison_count: 2,
+                supplies: 18,
+                morale: 65,
+                raid_readiness: 35,
+            },
+        ]);
+        pool_4.submit_batch(100, 1, Arc::clone(&det_batch));
+        pool_1.submit_batch(100, 1, det_batch);
+        assert_eq!(
+            pool_4.drain_all_blocking(),
+            pool_1.drain_all_blocking(),
+            "AsyncFactionPool must produce bit-identical barrier-ordered results across thread counts"
+        );
+
+        let dormant_supplies = fsim
+            .store()
+            .get(FACTIONS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .base(gang_base_id)
+            .unwrap()
+            .supplies;
+        fsim.dispatch_contract_command(&RequestBaseHydrationCmd {
+            base_id: gang_base_id,
+            target_state: BaseHydrationState::FullyHydrated,
+        });
+        fsim.sim_tick();
+        let hydrated_base = fsim
+            .store()
+            .get(FACTIONS_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .base(gang_base_id)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            hydrated_base.hydration_state,
+            BaseHydrationState::FullyHydrated
+        );
+        assert!(
+            hydrated_base.supplies >= dormant_supplies && hydrated_base.supplies > 60,
+            "lazy hydration must materialize directly from live advanced abstract state (got {}, dormant {}, initial 60)",
+            hydrated_base.supplies,
+            dormant_supplies
+        );
+
+        // 17g. 1-room pre-generated fogged halo buffer around explored frontier + NPC opening
+        //      a closed door from the unexplored halo side.
+        fsim.dispatch_contract_command(&RegisterDoorCmd {
+            door_id: halo_door,
+            label: "Halo Bulkhead".into(),
+            pos: VoxelPos::new(21, 5, 2),
+            height_voxels: 3,
+            initial_state: DoorState::Closed,
+            occludes_fog: true,
+            linked_reveal_zone: Some(RevealZoneBounds::new(
+                VoxelPos::new(22, 4, 0),
+                VoxelPos::new(30, 10, 5),
+            )),
+            closed_material: MAT_DOOR_BULKHEAD,
+        });
+        fsim.dispatch_contract_command(&RevealZoneCmd::new(
+            VoxelPos::new(0, 0, 0),
+            VoxelPos::new(19, 10, 5),
+        ));
+        fsim.sim_tick();
+
+        let fog_snap = fsim
+            .store()
+            .get(WORLDGEN_FOG_VISIBILITY_KEY)
+            .unwrap()
+            .expect("fog snapshot published");
+        let halo_snap = fsim
+            .store()
+            .get(WORLDGEN_HALO_BUFFER_KEY)
+            .unwrap()
+            .expect("1-room halo buffer snapshot published");
+        let halo_npc_voxel = VoxelPos::new(22, 5, 2);
+        assert!(
+            !fog_snap.is_voxel_revealed(halo_npc_voxel),
+            "1-room halo must remain visually shrouded in fog-of-war"
+        );
+        assert!(
+            halo_snap.is_voxel_in_halo(halo_npc_voxel),
+            "neighboring room beyond frontier must be pre-generated in 1-room halo"
+        );
+
+        // NPC standing on the unexplored halo side opens the door cleanly!
+        fsim.dispatch_contract_command(&OrderDoorToggleCmd::open(halo_thug, halo_door));
+        for _ in 0..25 {
+            fsim.sim_tick();
+            if fsim
+                .store()
+                .get(DOORS_SUMMARY_KEY)
+                .unwrap()
+                .is_some_and(|d| d.is_door_open(halo_door))
+            {
+                break;
+            }
+        }
+        let door_after_halo = fsim.store().get(DOORS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(
+            door_after_halo.get(halo_door).unwrap().state,
+            DoorState::Open,
+            "NPC in pre-generated fogged halo must be able to open door from unexplored side"
+        );
+
+        // 17h. Lossless save()/load() round-trip across slice-factions & slice-worldgen.
+        let f_save = fsim.capture_save_snapshot();
+        let factions_blob = f_save
+            .slice_snapshots
+            .get("slice-factions")
+            .expect("slice-factions snapshot present")
+            .clone();
+        let mut restored_factions = FactionsSlice::new();
+        chromaturm_core::Slice::load(&mut restored_factions, factions_blob.clone())
+            .expect("slice-factions reload");
+        assert_eq!(
+            chromaturm_core::Slice::save(&restored_factions).expect("re-save"),
+            factions_blob
+        );
+        assert_eq!(
+            restored_factions
+                .state()
+                .npc_tiers
+                .get(&persistent_raider)
+                .unwrap()
+                .tier,
+            NpcSimTier::FullFidelity
+        );
+
+        let wg_blob = f_save
+            .slice_snapshots
+            .get("slice-worldgen")
+            .expect("slice-worldgen snapshot present")
+            .clone();
+        let mut restored_wg = WorldgenSlice::default();
+        chromaturm_core::Slice::load(&mut restored_wg, wg_blob.clone())
+            .expect("slice-worldgen reload");
+        assert_eq!(
+            chromaturm_core::Slice::save(&restored_wg).expect("re-save"),
+            wg_blob
+        );
+        assert!(
+            restored_wg.halo_fog_cell_count() > 0,
+            "restored worldgen must preserve 1-room halo buffer"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 18. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()
