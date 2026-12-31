@@ -84,6 +84,10 @@ impl GuestToHost {
                 }
                 enc.snapshot(state_snapshot);
             }
+            Self::CheckpointFailed(reason) => {
+                enc.u8(8);
+                enc.str(reason);
+            }
             Self::OnUnloadAck => enc.u8(5),
             Self::QueryRequest(req) => {
                 enc.u8(6);
@@ -237,6 +241,7 @@ impl GuestToHost {
                     state_snapshot,
                 }
             }
+            8 => Self::CheckpointFailed(dec.string()?),
             5 => Self::OnUnloadAck,
             6 => {
                 let req = match dec.u8()? {

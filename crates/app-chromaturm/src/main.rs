@@ -220,6 +220,10 @@ fn main() {
     } else {
         build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     };
+    let scene = scene.unwrap_or_else(|err| {
+        eprintln!("error: scenario startup failed: {err}");
+        process::exit(1)
+    });
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();

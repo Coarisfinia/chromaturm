@@ -9,7 +9,7 @@ use super::build_rooftop_demo_scene;
 
 #[test]
 fn four_slice_scene_and_cutaway_render_valid_pngs() {
-    let full_scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, false);
+    let full_scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, false).unwrap();
     assert!(full_scene.consumer.solid_voxel_count() > 200);
     assert!(!full_scene.dirty_chunks_remeshed.is_empty());
     assert_eq!(full_scene.consumer.renderable_count(), 4);
@@ -59,7 +59,7 @@ fn four_slice_scene_and_cutaway_render_valid_pngs() {
     let full_png = renderer.framebuffer().unwrap().encode_png();
     assert_eq!(&full_png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
 
-    let cut_scene = build_rooftop_demo_scene(4, CameraPreset::Closeup, false);
+    let cut_scene = build_rooftop_demo_scene(4, CameraPreset::Closeup, false).unwrap();
     renderer.set_cutaway_y(4);
     renderer.sync_dirty_chunks(
         cut_scene.consumer.chunks(),
@@ -93,7 +93,7 @@ fn four_slice_scene_and_cutaway_render_valid_pngs() {
 
 #[test]
 fn acid_rain_event_bus_drives_exposed_vs_sheltered_reactions_and_renders() {
-    let scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, true);
+    let scene = build_rooftop_demo_scene(16, CameraPreset::Tactical, true).unwrap();
     assert_eq!(scene.sim.active_slice_ids().len(), 5);
     assert!(scene.sim.active_slice_ids().contains(&"slice-acid-rain"));
 
@@ -176,7 +176,7 @@ fn acid_rain_event_bus_drives_exposed_vs_sheltered_reactions_and_renders() {
 
 #[test]
 fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
-    let scene = super::build_stress_200_enclave_scene(16, CameraPreset::Tactical, false);
+    let scene = super::build_stress_200_enclave_scene(16, CameraPreset::Tactical, false).unwrap();
     assert_eq!(scene.sim.active_slice_ids().len(), 5);
     assert!(
         scene.consumer.renderable_count() >= 210,
@@ -194,7 +194,7 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 
 #[test]
 fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_six_slices() {
-    let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
+    let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true).unwrap();
     assert_eq!(scene.sim.active_slice_ids().len(), 26);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
     let transit_snap = scene

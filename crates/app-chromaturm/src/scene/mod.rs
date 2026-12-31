@@ -91,7 +91,9 @@ mod tower_25d_street;
 pub use lib_scenario_contract::{STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS};
 pub use rooftop::{build_rooftop_demo_scene, camera_for_preset};
 pub use stress_200::{build_stress_200_enclave_scene, camera_for_stress_200_preset};
-pub use tower_25d::{build_tower_25d_scene, camera_for_tower_25d_preset};
+pub use tower_25d::{
+    build_tower_25d_scene, build_tower_25d_scene_with_catalog, camera_for_tower_25d_preset,
+};
 
 #[cfg(test)]
 mod tests;

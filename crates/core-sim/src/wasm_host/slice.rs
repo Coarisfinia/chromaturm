@@ -302,7 +302,9 @@ impl Slice for WasmtimeSlice {
                 state_snapshot,
             } => {
                 if let Ok(mut guard) = self.state.lock() {
-                    guard.snapshot = state_snapshot;
+                    if result.is_ok() {
+                        guard.snapshot = state_snapshot;
+                    }
                     guard.last_fuel_consumed = fuel;
                     guard.total_fuel_consumed = guard.total_fuel_consumed.saturating_add(fuel);
                 }
@@ -355,27 +357,32 @@ impl Slice for WasmtimeSlice {
             .map_err(|_| SliceError::new("WasmtimeSlice state lock poisoned"))?
             .snapshot
             .clone();
-        // Nonempty checkpoints were encoded by the guest after its last mutation.
-        // An empty checkpoint may also signal an encoding error. Ask the guest
-        // directly in that case so save failures propagate to the caller.
-        if !snapshot.payload.is_empty() {
-            return Ok(snapshot);
-        }
-        let req = HostToGuest::Save {
-            state_snapshot: Snapshot::empty(0),
-        };
-        match self
-            .ctx
-            .execute_rpc(&req, None, None)
-            .map_err(|e| SliceError::new(e.to_string()))?
-            .0
-        {
-            GuestToHost::SaveResult(result) => result.map_err(SliceError::new),
-            _ => Err(SliceError::new("unexpected guest response to Save")),
-        }
+        Ok(snapshot)
     }
 
     fn load(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
+        let result = self.restore_checkpoint(snapshot);
+        if let Err(err) = &result {
+            // A rejected load may already have mutated guest memory. Never
+            // continue from that state, even when the previous payload was empty.
+            if let Ok(mut state) = self.state.lock() {
+                state.disabled = true;
+                state.last_error = Some(HostError::ExecutionFailed {
+                    slice_id: self.id.into(),
+                    reason: err.to_string(),
+                });
+            }
+        }
+        result
+    }
+
+    fn last_tick_fuel_consumed(&self) -> u64 {
+        self.last_fuel_consumed()
+    }
+}
+
+impl WasmtimeSlice {
+    fn restore_checkpoint(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
         let req = HostToGuest::Load {
             state_snapshot: Snapshot::empty(0),
             incoming: snapshot,
@@ -390,7 +397,9 @@ impl Slice for WasmtimeSlice {
                 state_snapshot,
             } => {
                 if let Ok(mut guard) = self.state.lock() {
-                    guard.snapshot = state_snapshot;
+                    if result.is_ok() {
+                        guard.snapshot = state_snapshot;
+                    }
                     guard.last_fuel_consumed = fuel;
                     guard.total_fuel_consumed = guard.total_fuel_consumed.saturating_add(fuel);
                 }
@@ -400,9 +409,5 @@ impl Slice for WasmtimeSlice {
                 "unexpected guest response to Load: {other:?}"
             ))),
         }
-    }
-
-    fn last_tick_fuel_consumed(&self) -> u64 {
-        self.last_fuel_consumed()
     }
 }

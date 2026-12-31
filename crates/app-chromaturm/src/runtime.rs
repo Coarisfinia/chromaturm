@@ -1,13 +1,13 @@
 //! Compile workspace guests once, or use a packaged directory supplied by the launcher.
 use chromaturm_core::{
-    DiscoveredSlice, Simulation, Slice, SliceResourceLimits, SliceRuntimeHost, WasiCapabilityScope,
+    DiscoveredSlice, Simulation, SliceResourceLimits, SliceRuntimeHost, WasiCapabilityScope,
     WasmtimeSliceHost, slice_loader,
 };
 use chromaturm_shell::{
     catalog::{SliceCatalog, SliceCatalogEntry},
     ui::HudTelemetry,
 };
-use lib_render_desc::{MaterialPalette, VoxelPrefab, VoxelPrefabRegistry, slots::*};
+use lib_render_desc::{VoxelPrefab, VoxelPrefabRegistry, slots::*};
 use lib_scenario_contract::hooks;
 use std::{
     env, fs,
@@ -16,7 +16,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-type Error = Box<dyn std::error::Error + Send + Sync>;
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default)]
@@ -26,9 +26,25 @@ struct Options {
     compact_weather: bool,
 }
 
+fn packaged(root: &Path) -> Result<Vec<DiscoveredSlice>, Error> {
+    if !root.is_dir() {
+        return Err(format!(
+            "CHROMATURM_SLICES must be an existing directory: {}",
+            root.display()
+        )
+        .into());
+    }
+    let packages = slice_loader::discover_slices(root)
+        .map_err(|e| format!("CHROMATURM_SLICES {}: {e}", root.display()))?;
+    if packages.is_empty() {
+        return Err(format!("CHROMATURM_SLICES {} contains no manifests", root.display()).into());
+    }
+    Ok(packages)
+}
+
 fn packages() -> Result<Vec<DiscoveredSlice>, Error> {
     if let Some(dir) = env::var_os("CHROMATURM_SLICES") {
-        return Ok(slice_loader::discover_slices(Path::new(&dir))?);
+        return packaged(Path::new(&dir));
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -64,7 +80,24 @@ fn packages() -> Result<Vec<DiscoveredSlice>, Error> {
 }
 
 pub fn catalog(scenario: &str, rain: bool) -> Result<SliceCatalog, Error> {
-    let mut packages = packages()?
+    catalog_with_host(scenario, rain, WasmtimeSliceHost::new()?)
+}
+
+pub fn catalog_with_host(
+    scenario: &str,
+    rain: bool,
+    host: WasmtimeSliceHost,
+) -> Result<SliceCatalog, Error> {
+    assemble(packages()?, scenario, rain, host)
+}
+
+fn assemble(
+    packages: Vec<DiscoveredSlice>,
+    scenario: &str,
+    rain: bool,
+    mut host: WasmtimeSliceHost,
+) -> Result<SliceCatalog, Error> {
+    let mut packages = packages
         .into_iter()
         .map(|pkg| {
             let opts: Options = toml::from_str(&fs::read_to_string(&pkg.manifest_path)?)?;
@@ -96,17 +129,14 @@ pub fn catalog(scenario: &str, rain: bool) -> Result<SliceCatalog, Error> {
     }));
     // Bulk scene setup sends thousands of commands in a single frame, including
     // synchronous store callbacks. Keep the engine's normal gameplay limits intact.
-    let limits = SliceResourceLimits::default();
-    let limits = if env::var_os("CHROMATURM_SLICES").is_none()
-        && matches!(scenario, "tower" | "roof" | "stress" | "enclave")
-    {
-        limits
-            .with_fuel_per_tick(500_000_000)
-            .with_epoch_timeout_ms(10000)
-    } else {
-        limits
-    };
-    let host = Arc::new(WasmtimeSliceHost::with_limits(limits)?);
+    catalog.setup_guard = Some(
+        host.begin_setup(
+            SliceResourceLimits::default()
+                .with_fuel_per_tick(500_000_000)
+                .with_epoch_timeout_ms(10_000),
+        ),
+    );
+    let host = Arc::new(host);
     for (opts, pkg) in packages {
         if matches!(scenario, "roof" | "stress")
             && !(opts.compact || opts.compact_weather && (rain || scenario == "stress"))
@@ -115,37 +145,35 @@ pub fn catalog(scenario: &str, rain: bool) -> Result<SliceCatalog, Error> {
         }
         let mut entry = SliceCatalogEntry::from_manifest(pkg.manifest, None);
         entry.sha256 = pkg.sha256;
-        if !entry.manifest.elevated_capabilities().is_empty() {
-            // Privileged candidates remain visible to the modal but are never
-            // instantiated during automatic scenario discovery.
-            catalog.push_entry(entry);
-            continue;
-        }
         if let Some(path) = pkg.wasm_path {
             let host = host.clone();
-            let mut scope = WasiCapabilityScope::validate_manifest_request(
-                &entry.manifest,
-                env::temp_dir().join("chromaturm").join(&entry.manifest.id),
-                &Default::default(),
-            )?;
-            scope.scenario = Some(if rain {
+            let manifest = entry.manifest.clone();
+            let hash = entry.sha256.clone();
+            let preset = if rain {
                 format!("{scenario}-rain")
             } else {
                 scenario.to_owned()
-            });
-            let artifact =
-                host.compile_slice(&entry.manifest, Some(&fs::read(path)?), &entry.sha256)?;
-            let guest = host.instantiate_wasm_slice(&artifact, scope.clone())?;
-            let visuals = guest.visuals();
-            catalog.materials.extend(visuals.materials);
-            catalog.prefabs.merge(visuals.prefabs);
-            let first = std::sync::Mutex::new(Some(guest));
-            entry.factory = Some(Box::new(move || {
-                if let Some(guest) = first.lock().expect("component instance lock").take() {
-                    return Box::new(guest) as Box<dyn Slice>;
-                }
-                host.instantiate_slice(&artifact, scope.clone())
-                    .expect("validated WASI component")
+            };
+            // Bind the bytes verified at discovery to the eventual approval.
+            let bytes = fs::read(&path)?;
+            if slice_loader::sha256_hex(&bytes) != hash {
+                return Err(
+                    format!("component changed during discovery: {}", path.display()).into(),
+                );
+            }
+            entry.factory = Some(Box::new(move |approved| {
+                let mut scope = WasiCapabilityScope::validate_manifest_request(
+                    &manifest,
+                    env::temp_dir().join("chromaturm").join(&manifest.id),
+                    approved,
+                )
+                .map_err(|e| e.to_string())?;
+                scope.scenario = Some(preset.clone());
+                let artifact = host
+                    .compile_slice(&manifest, Some(&bytes), &hash)
+                    .map_err(|e| e.to_string())?;
+                host.instantiate_slice(&artifact, scope)
+                    .map_err(|e| e.to_string())
             }));
         }
         catalog.push_entry(entry);
@@ -155,14 +183,26 @@ pub fn catalog(scenario: &str, rain: bool) -> Result<SliceCatalog, Error> {
 
 pub(crate) fn mount(
     sim: &mut Simulation,
-    scenario: &str,
-    rain: bool,
-) -> (MaterialPalette, VoxelPrefabRegistry) {
-    let catalog = catalog(scenario, rain).expect("load scenario components");
-    for entry in catalog.entries {
-        if let Some(factory) = entry.factory {
-            sim.mount_slice(factory()).expect("mount component");
-        }
+    mut catalog: SliceCatalog,
+) -> Result<SliceCatalog, Error> {
+    let ids: Vec<_> = catalog
+        .entries
+        .iter()
+        .filter(|e| e.manifest.elevated_capabilities().is_empty())
+        .map(|e| e.manifest.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Err("no available components for this scenario (check CHROMATURM_SLICES and manifest permissions)".into());
     }
-    (catalog.materials, catalog.prefabs)
+    for id in ids {
+        let visuals = catalog
+            .mount_selected(sim, &id, &Default::default())
+            .map_err(|reason| format!("cannot mount {id}: {reason}"))?;
+        catalog.register_visuals(visuals);
+    }
+    Ok(catalog)
 }
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod tests;

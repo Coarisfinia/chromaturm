@@ -52,13 +52,13 @@ pub fn build_stress_200_enclave_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
     acid_rain: bool,
-) -> RooftopDemoScene {
+) -> Result<RooftopDemoScene, crate::runtime::Error> {
     let mut sim = Simulation::new(SimulationConfig {
         tick_hz: 20,
         max_ticks_per_frame: 5,
     });
     let mut consumer = RenderDeltaConsumer::new(initial_cutaway_y);
-    let (palette, prefabs) = crate::runtime::mount(&mut sim, "stress", acid_rain);
+    let catalog = crate::runtime::mount(&mut sim, crate::runtime::catalog("stress", acid_rain)?)?;
     let lib_scenario_contract::Actors {
         vender,
         runner_vending,
@@ -154,11 +154,12 @@ pub fn build_stress_200_enclave_scene(
         accent_lights.push(light);
     }
 
-    RooftopDemoScene {
+    drop(catalog.setup_guard);
+    Ok(RooftopDemoScene {
         sim,
         consumer,
-        palette,
-        prefabs,
+        palette: catalog.materials,
+        prefabs: catalog.prefabs,
         dirty_chunks_remeshed,
         vender,
         runner_vending,
@@ -174,5 +175,5 @@ pub fn build_stress_200_enclave_scene(
         interpolation_alpha: 0.5,
         accent_lights,
         ui_tree: None,
-    }
+    })
 }

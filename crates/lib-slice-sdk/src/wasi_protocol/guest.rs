@@ -48,9 +48,22 @@ fn respond<S: Slice, R: Read, W: Write>(
     let req = HostToGuest::decode(&frame)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
 
+    macro_rules! checkpoint {
+        () => {
+            match slice.save() {
+                Ok(snapshot) => snapshot,
+                Err(err) => {
+                    return write_frame(
+                        writer,
+                        &GuestToHost::CheckpointFailed(err.to_string()).encode(),
+                    )
+                }
+            }
+        };
+    }
     let resp = match req {
         HostToGuest::Describe => {
-            let initial_snapshot = slice.save().unwrap_or_else(|_| Snapshot::empty(1));
+            let initial_snapshot = checkpoint!();
             GuestToHost::Metadata(SliceWireMetadata {
                 protocol_version: WIRE_PROTOCOL_VERSION,
                 id: slice.id().to_string(),
@@ -88,7 +101,7 @@ fn respond<S: Slice, R: Read, W: Write>(
                     result = Err(err.to_string());
                 }
             }
-            let next_snap = slice.save().unwrap_or_else(|_| Snapshot::empty(1));
+            let next_snap = checkpoint!();
             GuestToHost::OnLoadResult {
                 result,
                 state_snapshot: next_snap,
@@ -108,7 +121,7 @@ fn respond<S: Slice, R: Read, W: Write>(
                 let query_bridge = QueryBridge::new(&mut store_proxy);
                 query_bridge.invoke_on_tick(slice, tick, &events)
             };
-            let next_snap = slice.save().unwrap_or_else(|_| Snapshot::empty(1));
+            let next_snap = checkpoint!();
             GuestToHost::OnTickResult {
                 output,
                 state_snapshot: next_snap,
@@ -124,7 +137,7 @@ fn respond<S: Slice, R: Read, W: Write>(
         } => {
             let _ = restore_if_nonempty(slice, state_snapshot);
             let result = slice.load(incoming).map_err(|e| e.to_string());
-            let next_snap = slice.save().unwrap_or_else(|_| Snapshot::empty(1));
+            let next_snap = checkpoint!();
             GuestToHost::LoadResult {
                 result,
                 state_snapshot: next_snap,

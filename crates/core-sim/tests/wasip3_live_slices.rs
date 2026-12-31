@@ -177,7 +177,7 @@ fn live_wasip3_slices_discover_verify_compile_and_execute_on_tick_save_load() {
     // Give generous epoch headroom under parallel cargo test CPU contention while keeping
     // the Section 7.A 10_000_000 fuel and 64 MiB linear memory caps strictly enforced.
     let limits = SliceResourceLimits::default().with_epoch_timeout_ms(200);
-    let host = WasmtimeSliceHost::with_limits(limits).expect("init WasmtimeSliceHost");
+    let mut host = WasmtimeSliceHost::with_limits(limits).expect("init WasmtimeSliceHost");
     assert_eq!(host.backend_name(), "wasmtime-wasip3-cranelift");
 
     let mut sim = Simulation::new(SimulationConfig::default());
@@ -287,7 +287,9 @@ fn live_wasip3_slices_discover_verify_compile_and_execute_on_tick_save_load() {
         isolated_root.join("slice-voxel-build-save-test"),
         &BTreeSet::from([Capability::FsIsolated]),
     );
-    let mut wasm_slice = host.instantiate_wasm_slice(&artifact, scope).unwrap();
+    let mut wasm_slice = host
+        .instantiate_wasm_slice(&artifact, scope.clone())
+        .unwrap();
     let snap = chromaturm_core::Slice::save(&wasm_slice).expect("guest save() via Wasmtime");
     assert_eq!(snap.schema_version, 2);
     chromaturm_core::Slice::load(&mut wasm_slice, snap).expect("guest load() via Wasmtime");
@@ -314,6 +316,34 @@ fn live_wasip3_slices_discover_verify_compile_and_execute_on_tick_save_load() {
         "real WASI 0.3 execution must consume measurable Wasmtime fuel"
     );
 
+    // Calibrate against identical calls from fresh instances so the test stays
+    // independent of guest compiler codegen and the cost of Describe.
+    let events = vec![CoreEvent::TickStarted(42); 250];
+    let mut reference = host
+        .instantiate_wasm_slice(&artifact, scope.clone())
+        .unwrap();
+    let mut fuel = Vec::new();
+    for _ in 0..2 {
+        reference
+            .invoke_tick_checked(42, &events, &EmptyWorldQuery, &mut scoped)
+            .unwrap();
+        fuel.push(reference.last_fuel_consumed());
+    }
+    let ceiling = fuel[0].max(fuel[1]) + fuel[0].min(fuel[1]) / 3;
+    assert!(fuel.iter().all(|n| *n < ceiling));
+    let setup = host.begin_setup(limits);
+    let mut limited = host
+        .instantiate_wasm_slice_with_limits(&artifact, scope, limits.with_fuel_per_tick(ceiling))
+        .unwrap();
+    drop(setup);
+    limited
+        .invoke_tick_checked(42, &events, &EmptyWorldQuery, &mut scoped)
+        .unwrap();
+    let pass = limited.invoke_tick_checked(42, &events, &EmptyWorldQuery, &mut scoped);
+    assert!(
+        matches!(pass, Err(WasmHostError::FuelExhausted { .. })),
+        "measured {fuel:?}, ceiling {ceiling}, got {pass:?}"
+    );
     let _ = fs::remove_dir_all(&work_dir);
 }
 
@@ -573,7 +603,7 @@ fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_imp
     );
 
     // 3. Also test real slice execution directly under default Section 7.A limits (10M fuel, 4ms epoch, 64 MiB).
-    let default_host = WasmtimeSliceHost::new().expect("default WasmtimeSliceHost");
+    let mut default_host = WasmtimeSliceHost::new().expect("default WasmtimeSliceHost");
     assert_eq!(default_host.limits(), SliceResourceLimits::default());
     let def_artifact = default_host
         .compile_slice(&valid_manifest, Some(&wasm_bytes), &sha)
@@ -583,9 +613,11 @@ fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_imp
         isolated_root.join("slice-voxel-build-default"),
         &BTreeSet::from([Capability::FsIsolated]),
     );
+    let setup = default_host.begin_setup(SliceResourceLimits::default().with_epoch_timeout_ms(200));
     let mut def_slice = default_host
         .instantiate_wasm_slice(&def_artifact, def_scope)
-        .expect("real wasm32-wasip3 slice must instantiate under default Section 7.A limits");
+        .expect("real wasm32-wasip3 slice must instantiate during setup");
+    drop(setup);
     let mut def_store = InMemoryTypedStore::new();
     let mut def_scoped = def_store.scoped("slice-voxel-build");
     def_slice
@@ -604,4 +636,149 @@ fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_imp
     );
 
     let _ = fs::remove_dir_all(&work_dir);
+}
+
+#[test]
+fn stalled_guest_and_failed_checkpoints_recover_only_committed_state() {
+    use chromaturm_core::sdk::{Slice, Snapshot, TickOutput, wasi_protocol::*};
+    let root = temp_test_dir("checkpoints");
+    let good = Snapshot::new(7, vec![42]);
+    let empty = Snapshot::empty(8);
+    let mut frames = Vec::new();
+    let mut pair = |request: HostToGuest, response: Option<GuestToHost>| {
+        write_frame(&mut frames, &request.encode()).unwrap();
+        write_frame(
+            &mut frames,
+            &response.map(|r| r.encode()).unwrap_or_default(),
+        )
+        .unwrap();
+    };
+    pair(
+        HostToGuest::Describe,
+        Some(GuestToHost::Metadata(SliceWireMetadata {
+            protocol_version: WIRE_PROTOCOL_VERSION,
+            id: "slice-probe".into(),
+            subscriptions: vec![],
+            published_contracts: vec![],
+            contract_subscriptions: vec![],
+            handled_contract_commands: vec![],
+            registered_elements: vec![],
+            initial_snapshot: Snapshot::empty(1),
+            visuals: lib_render_desc::Visuals::default().encode().unwrap(),
+        })),
+    );
+    for snapshot in [good.clone(), empty.clone(), Snapshot::empty(99)] {
+        let result = if snapshot.schema_version == 99 {
+            Err("rejected".into())
+        } else {
+            Ok(())
+        };
+        pair(
+            HostToGuest::Load {
+                state_snapshot: Snapshot::empty(0),
+                incoming: snapshot.clone(),
+            },
+            Some(GuestToHost::LoadResult {
+                result,
+                state_snapshot: snapshot,
+            }),
+        );
+    }
+    let reply = |state_snapshot| {
+        Some(GuestToHost::OnTickResult {
+            output: TickOutput::new(),
+            state_snapshot,
+        })
+    };
+    for (tick, response) in [
+        (1, reply(good.clone())),
+        (2, None),
+        (
+            3,
+            Some(GuestToHost::CheckpointFailed("cannot serialize".into())),
+        ),
+        (4, None),
+        (5, reply(empty.clone())),
+        (6, None),
+        (7, reply(good.clone())),
+    ] {
+        pair(
+            HostToGuest::OnTick {
+                tick,
+                events: vec![],
+                state_snapshot: Snapshot::empty(0),
+            },
+            response,
+        );
+    }
+    let data = root.join("frames");
+    fs::write(&data, frames).unwrap();
+    let wasm = root.join("probe.wasm");
+    assert!(
+        Command::new("rustc")
+            .args([
+                "--edition=2024",
+                "--target",
+                "wasm32-wasip3",
+                "-O",
+                "tests/fixtures/probe.rs",
+                "-o"
+            ])
+            .arg(&wasm)
+            .env("PROBE_FRAMES", data)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let host =
+        WasmtimeSliceHost::with_limits(SliceResourceLimits::default().with_epoch_timeout_ms(150))
+            .unwrap();
+    let manifest = SliceManifest::parse_toml("id = \"slice-probe\"\nversion = \"1.0.0\"").unwrap();
+    let artifact = host
+        .compile_slice(
+            &manifest,
+            Some(&fs::read(&wasm).unwrap()),
+            &sha256_file(&wasm).unwrap(),
+        )
+        .unwrap();
+    let scope =
+        WasiCapabilityScope::from_approved("slice-probe", root.join("isolated"), &BTreeSet::new());
+    let mut guest = host.instantiate_wasm_slice(&artifact, scope).unwrap();
+    let mut store = InMemoryTypedStore::new();
+    let mut scoped = store.scoped("slice-probe");
+    for tick in 1..=7 {
+        let start = Instant::now();
+        let result = guest.invoke_tick_checked(tick, &[], &EmptyWorldQuery, &mut scoped);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        match tick {
+            2 | 4 | 6 => assert!(
+                matches!(result, Err(WasmHostError::EpochTimeout { .. })),
+                "{result:?}"
+            ),
+            3 => assert!(result.unwrap_err().to_string().contains("cannot serialize")),
+            _ => {
+                result.unwrap();
+            }
+        }
+        if tick == 1 {
+            assert!(guest.load(Snapshot::empty(99)).is_err());
+            assert!(guest.is_disabled());
+            assert_eq!(guest.save().unwrap(), good);
+            guest.re_enable();
+            assert!(!guest.is_disabled());
+        }
+        let expected = if (5..=6).contains(&tick) {
+            &empty
+        } else {
+            &good
+        };
+        assert_eq!(&guest.save().unwrap(), expected);
+        if matches!(tick, 2 | 3 | 4 | 6) {
+            assert!(guest.is_disabled());
+            guest.re_enable();
+            assert!(!guest.is_disabled(), "{:?}", guest.last_error());
+            assert_eq!(&guest.save().unwrap(), expected);
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
 }

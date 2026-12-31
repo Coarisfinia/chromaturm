@@ -3,7 +3,7 @@ name = "lib-render-desc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure zero-dependency visual descriptor library (voxel materials, weather visual states, blocky voxel prefabs) shared by packages and slices"
+description = "Pure serializable visual descriptor library (voxel materials, weather visual states, blocky voxel prefabs) shared by packages and slices"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

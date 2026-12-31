@@ -19,6 +19,11 @@ use super::{
     WasiCapabilityScope, validate_wasm_header,
 };
 
+#[derive(Debug)]
+pub struct SetupGuard {
+    _token: Arc<()>,
+}
+
 struct CompiledComponentEntry {
     instance_pre: InstancePre<WasmSliceStoreData>,
 }
@@ -32,6 +37,7 @@ pub struct WasmtimeSliceHost {
     runtime: Arc<tokio::runtime::Runtime>,
     epoch_ticker: Arc<EpochTicker>,
     limits: SliceResourceLimits,
+    setup: Option<(std::sync::Weak<()>, SliceResourceLimits)>,
     compiled: Mutex<BTreeMap<(String, String), Arc<CompiledComponentEntry>>>,
     instantiated_scopes: Mutex<Vec<WasiCapabilityScope>>,
 }
@@ -93,9 +99,20 @@ impl WasmtimeSliceHost {
             runtime: Arc::new(runtime),
             epoch_ticker,
             limits,
+            setup: None,
             compiled: Mutex::new(BTreeMap::new()),
             instantiated_scopes: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Temporarily allow bulk initialization. Dropping the only guard restores
+    /// gameplay limits for all instances, including already running guests.
+    pub fn begin_setup(&mut self, limits: SliceResourceLimits) -> SetupGuard {
+        let guard = SetupGuard {
+            _token: Arc::new(()),
+        };
+        self.setup = Some((Arc::downgrade(&guard._token), limits));
+        guard
     }
 
     /// Returns the configured [`SliceResourceLimits`].
@@ -143,6 +160,7 @@ impl WasmtimeSliceHost {
             epoch_ticker: Arc::clone(&self.epoch_ticker),
             command_pre,
             session: Default::default(),
+            setup: self.setup.clone(),
             scope: scope.clone(),
             limits,
         });

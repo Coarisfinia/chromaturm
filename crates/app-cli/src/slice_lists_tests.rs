@@ -1,5 +1,14 @@
 use super::*;
 
+fn scan(file: &str, raw: &str, strict: bool) -> Result<Vec<Violation>, String> {
+    super::scan(
+        file,
+        raw,
+        strict,
+        &BTreeSet::from(["slice_needs".to_owned()]),
+    )
+}
+
 fn violations(expr: &str, strict: bool) -> Vec<Violation> {
     scan(
         "fixture.rs",
@@ -57,6 +66,10 @@ fn discovery_and_single_component_examples_are_valid() {
 #[test]
 fn strict_hosts_reject_even_one_reference() {
     for raw in [
+        r#"fn load(){TypedKey::new("slice_needs", 1);}"#,
+        r#"fn load(){let _ = slice_needs;}"#,
+        r#"const FILE:&str="../slice-needs/manifest.toml";"#,
+        r#"const FILE:&str=r"..\slice-needs\manifest.toml";"#,
         "use slice_a::Thing;",
         "use slice_a as guest;",
         "use {slice_a as guest};",

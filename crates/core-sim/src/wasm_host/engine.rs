@@ -21,6 +21,7 @@ use super::{
 
 /// Shared execution context for a compiled WASI 0.3 component.
 pub(super) struct WasmSliceEngineCtx {
+    pub(super) setup: Option<(std::sync::Weak<()>, SliceResourceLimits)>,
     pub(super) session: std::sync::Mutex<Option<Session>>,
     pub(super) engine: Engine,
     pub(super) runtime: Arc<tokio::runtime::Runtime>,
@@ -32,11 +33,19 @@ pub(super) struct WasmSliceEngineCtx {
 
 pub(super) struct Session {
     store: Store<WasmSliceStoreData>,
+    usage: Option<(u64, u64, Duration)>,
     tx: tokio::io::DuplexStream,
     rx: tokio::io::DuplexStream,
 }
 
 impl WasmSliceEngineCtx {
+    pub(super) fn active_limits(&self) -> SliceResourceLimits {
+        self.setup
+            .as_ref()
+            .filter(|(token, _)| token.strong_count() > 0)
+            .map_or(self.limits, |(_, limits)| *limits)
+    }
+
     pub(super) fn execute_rpc(
         &self,
         request: &HostToGuest,
@@ -44,7 +53,7 @@ impl WasmSliceEngineCtx {
         mut typed_store: Option<&mut dyn RawTypedStore>,
     ) -> Result<(GuestToHost, u64, Duration), HostError> {
         let slice_id = self.scope.slice_id.clone();
-        let limits = self.limits;
+        let limits = self.active_limits();
 
         let mut session = self
             .session
@@ -56,21 +65,47 @@ impl WasmSliceEngineCtx {
         if session.is_none() {
             *session = Some(self.start_session()?);
         }
+        let tick = match request {
+            HostToGuest::OnTick { tick, .. } => Some(*tick),
+            _ => None,
+        };
         let Session {
+            usage,
             store,
             tx: host_to_guest_tx,
             rx: guest_to_host_rx,
         } = session.as_mut().unwrap();
+        // Charge only time spent in this component, excluding other guests
+        // between reactive bus passes. Lifecycle calls cannot reset this ledger.
+        let (_, spent, elapsed) = usage
+            .filter(|(t, _, _)| Some(*t) == tick)
+            .unwrap_or_default();
+        let fuel = limits.fuel_per_tick.saturating_sub(spent);
+        let remaining =
+            Duration::from_millis(limits.epoch_timeout_ms.max(1)).saturating_sub(elapsed);
+        if fuel == 0 {
+            return Err(HostError::FuelExhausted {
+                slice_id,
+                fuel_limit: limits.fuel_per_tick,
+            });
+        }
+        let timeout = HostError::EpochTimeout {
+            slice_id: slice_id.clone(),
+            timeout_ms: limits.epoch_timeout_ms,
+        };
+        if remaining.is_zero() {
+            return Err(timeout);
+        }
         store
-            .set_fuel(limits.fuel_per_tick)
+            .set_fuel(fuel)
             .map_err(|e| HostError::ExecutionFailed {
                 slice_id: slice_id.clone(),
                 reason: e.to_string(),
             })?;
+        let exec_start = Instant::now();
         let initial_payload = request.encode();
-        self.runtime.block_on(async move {
-            store.set_epoch_deadline(limits.epoch_timeout_ms.max(1));
-            let exec_start = Instant::now();
+        let result = self.runtime.block_on(async move {
+            store.set_epoch_deadline(remaining.as_nanos().div_ceil(1_000_000) as u64);
             let _epoch_guard = self.epoch_ticker.begin_call();
             let host_rpc_fut = async {
                 // Stream the initial request frame concurrently with guest execution so
@@ -141,28 +176,47 @@ impl WasmSliceEngineCtx {
                 Ok::<Option<GuestToHost>, HostError>(terminal)
             };
 
-            let host_res = store
-                .run_concurrent(async |_| host_rpc_fut.await)
-                .await
-                .map_err(|err| {
-                    classify_wasmtime_error(&slice_id, limits, &store.data().limiter, &err)
-                })?;
+            let host_res = tokio::time::timeout_at(
+                (exec_start + remaining).into(),
+                store.run_concurrent(async |_| host_rpc_fut.await),
+            )
+            .await
+            .map_err(|_| timeout.clone())?
+            .map_err(|err| {
+                classify_wasmtime_error(&slice_id, limits, &store.data().limiter, &err)
+            })?;
             let exec_elapsed = exec_start.elapsed();
-            let fuel_consumed = limits
-                .fuel_per_tick
-                .saturating_sub(store.get_fuel().unwrap_or(0));
+            if exec_elapsed >= remaining {
+                return Err(timeout);
+            }
+            let fuel_consumed = fuel.saturating_sub(store.get_fuel().unwrap_or(0));
             let terminal = host_res?.ok_or_else(|| HostError::ExecutionFailed {
                 slice_id: slice_id.clone(),
                 reason: "WASI 0.3 guest exited without returning an RPC response".to_string(),
             })?;
 
+            if let GuestToHost::CheckpointFailed(reason) = terminal {
+                return Err(HostError::ExecutionFailed {
+                    slice_id,
+                    reason: format!("checkpoint failed: {reason}"),
+                });
+            }
             Ok((terminal, fuel_consumed, exec_elapsed))
-        })
+        });
+        match &result {
+            Ok((_, burned, duration)) => {
+                if let Some(tick) = tick {
+                    *usage = Some((tick, spent + burned, elapsed + *duration));
+                }
+            }
+            Err(_) => *session = None,
+        }
+        result
     }
 
     fn start_session(&self) -> Result<Session, HostError> {
         let slice_id = self.scope.slice_id.clone();
-        let limits = self.limits;
+        let limits = self.active_limits();
         let (host_to_guest_tx, guest_stdin_rx) = tokio::io::duplex(RPC_PIPE_CAPACITY_BYTES);
         let (guest_stdout_tx, guest_to_host_rx) = tokio::io::duplex(RPC_PIPE_CAPACITY_BYTES);
 
@@ -209,6 +263,7 @@ impl WasmSliceEngineCtx {
             store,
             tx: host_to_guest_tx,
             rx: guest_to_host_rx,
+            usage: None,
         })
     }
 }

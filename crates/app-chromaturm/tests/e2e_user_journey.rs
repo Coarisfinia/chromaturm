@@ -100,6 +100,38 @@ use slice_vending::{
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 use slice_worldgen::WorldgenSlice;
 
+#[derive(Debug)]
+struct TelemetryFixture;
+impl chromaturm_core::Slice for TelemetryFixture {
+    fn id(&self) -> &'static str {
+        "slice-cloud-telemetry"
+    }
+    fn subscriptions(&self) -> &[chromaturm_core::sdk::EventTopic] {
+        &[]
+    }
+    fn on_tick(
+        &mut self,
+        _: u64,
+        _: &[chromaturm_core::sdk::CoreEvent],
+        _: &dyn chromaturm_core::sdk::WorldQuery,
+        _: &mut dyn chromaturm_core::RawTypedStore,
+    ) -> chromaturm_core::sdk::TickOutput {
+        chromaturm_core::sdk::TickOutput::new()
+    }
+}
+
+fn benchmark_catalog(scenario: &str, rain: bool) -> chromaturm_shell::catalog::SliceCatalog {
+    let limits = chromaturm_core::SliceResourceLimits::default()
+        .with_fuel_per_tick(200_000_000)
+        .with_epoch_timeout_ms(4000);
+    app_chromaturm::runtime::catalog_with_host(
+        scenario,
+        rain,
+        chromaturm_core::WasmtimeSliceHost::with_limits(limits).unwrap(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn e2e_player_clickthrough_from_start_to_finish() {
     // -------------------------------------------------------------------------
@@ -121,18 +153,62 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     )
     .expect("simulated privileged manifest must parse");
 
-    let mut catalog = app_chromaturm::runtime::catalog("enclave", false).expect("WASI catalog");
-    let ids: Vec<_> = catalog
-        .entries
-        .iter()
-        .map(|e| e.manifest.id.clone())
-        .collect();
-    let workspace_ids: Vec<_> = ids.iter().map(String::as_str).collect();
-    let prefabs = catalog.prefabs.clone();
-    let palette = catalog.materials.clone();
+    // Bulk stress fixtures exceed real-time budgets, especially under debug
+    // instrumentation. Only this test injects a benchmark host.
+    let mut catalog = benchmark_catalog("enclave", false);
+    let mut fixtures = Vec::new();
+    for dir in fs::read_dir(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap(),
+    )
+    .unwrap()
+    {
+        let path = dir.unwrap().path();
+        if path.is_dir()
+            && path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("slice-")
+        {
+            let raw = fs::read_to_string(path.join("manifest.toml")).unwrap();
+            let manifest = raw.parse::<toml::Table>().unwrap();
+            fixtures.push((
+                manifest["mount_order"].as_integer().unwrap(),
+                manifest["id"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    fixtures.sort();
+    let mut workspace_ids: Vec<&str> = fixtures.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(
+        catalog
+            .entries
+            .iter()
+            .map(|e| e.manifest.id.as_str())
+            .collect::<Vec<_>>(),
+        workspace_ids
+    );
+    assert_eq!(catalog.prefabs.element_count(), 0);
+    let skipped = SliceManifest::parse_toml(
+        r#"
+id = "slice-skipped"
+version = "0.1.0"
+capabilities = ["fs:isolated"]
+"#,
+    )
+    .unwrap();
+    catalog.push_entry(chromaturm_shell::catalog::SliceCatalogEntry::from_manifest(
+        skipped,
+        Some(Box::new(|_| panic!("deselected factory executed"))),
+    ));
     catalog.push_entry(chromaturm_shell::catalog::SliceCatalogEntry::from_manifest(
         privileged_manifest,
-        None,
+        Some(Box::new(|approved| {
+            assert!(approved.contains(&Capability::HostPrivilegedEvents));
+            Ok(Box::new(TelemetryFixture))
+        })),
     ));
 
     let mut session = ShellAppSession::launch(ShellSessionConfig::default(), catalog);
@@ -146,7 +222,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(
         opened,
         ClickOutcome::OpenedSliceModal {
-            row_count: workspace_ids.len() + 1
+            row_count: workspace_ids.len() + 2
         }
     );
     assert_eq!(session.screen(), AppScreen::SliceChangesModal);
@@ -157,7 +233,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // -------------------------------------------------------------------------
     {
         let modal = session.slice_modal();
-        assert_eq!(modal.rows.len(), workspace_ids.len() + 1);
+        assert_eq!(modal.rows.len(), workspace_ids.len() + 2);
 
         for &slice_id in &workspace_ids {
             let row = modal
@@ -211,6 +287,18 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             .checked
     );
 
+    assert_eq!(
+        session
+            .click(UiClick::ToggleSlice {
+                slice_id: "slice-skipped".into()
+            })
+            .unwrap(),
+        ClickOutcome::SliceToggled {
+            slice_id: "slice-skipped".into(),
+            checked: false
+        }
+    );
+    workspace_ids.push("slice-cloud-telemetry");
     let started = session
         .click(UiClick::ConfirmSliceModal)
         .expect("confirming Slice Changes Modal enters InGameHud");
@@ -225,6 +313,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         other => panic!("expected EnclaveStarted, got {other:?}"),
     };
     assert_eq!(session.screen(), AppScreen::InGameHud);
+    let prefabs = session.prefab_registry().clone();
+    let palette = session.material_palette().clone();
+    assert!(prefabs.element_count() > 0);
     assert_eq!(session.render_consumer().renderable_count(), 3);
     assert_eq!(
         session
@@ -1785,6 +1876,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         assert_eq!(entry.sha256.len(), 64);
     }
 
+    assert!(!reparsed_lock.get("slice-skipped").unwrap().enabled);
     let priv_entry = reparsed_lock
         .get("slice-cloud-telemetry")
         .expect("SlicesLock persisted opted-in privileged slice");
@@ -3388,7 +3480,8 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // -------------------------------------------------------------------------
     {
         use app_chromaturm::scene::{
-            STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS, build_tower_25d_scene,
+            STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS,
+            build_tower_25d_scene_with_catalog,
         };
         use chromaturm_shell::renderer::CameraPreset;
         use chromaturm_shell::renderer::picking::{
@@ -3398,7 +3491,13 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         use lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY;
         use slice_doors::{DoorsSlice, MAT_DOOR_BULKHEAD};
 
-        let mut door_scene = build_tower_25d_scene(24, CameraPreset::SideMacro, true);
+        let mut door_scene = build_tower_25d_scene_with_catalog(
+            24,
+            CameraPreset::SideMacro,
+            true,
+            benchmark_catalog("tower", true),
+        )
+        .unwrap();
         let exit_door = door_scene
             .exit_door
             .expect("starter tower must spawn exterior exit door");

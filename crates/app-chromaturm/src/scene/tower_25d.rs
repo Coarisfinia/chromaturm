@@ -43,7 +43,21 @@ pub fn build_tower_25d_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
     acid_rain: bool,
-) -> RooftopDemoScene {
+) -> Result<RooftopDemoScene, crate::runtime::Error> {
+    build_tower_25d_scene_with_catalog(
+        initial_cutaway_y,
+        camera_preset,
+        acid_rain,
+        crate::runtime::catalog("tower", acid_rain)?,
+    )
+}
+
+pub fn build_tower_25d_scene_with_catalog(
+    initial_cutaway_y: i32,
+    camera_preset: CameraPreset,
+    acid_rain: bool,
+    catalog: chromaturm_shell::catalog::SliceCatalog,
+) -> Result<RooftopDemoScene, crate::runtime::Error> {
     let mut sim = Simulation::new(SimulationConfig {
         tick_hz: 20,
         max_ticks_per_frame: 5,
@@ -51,7 +65,7 @@ pub fn build_tower_25d_scene(
     let mut consumer = RenderDeltaConsumer::new(initial_cutaway_y);
     // Auto-cull the camera-facing front facade built at z = 6 (keep z <= 5).
     consumer.set_front_cutaway_z(Some(5));
-    let (palette, prefabs) = crate::runtime::mount(&mut sim, "tower", acid_rain);
+    let catalog = crate::runtime::mount(&mut sim, catalog)?;
     let lib_scenario_contract::Actors {
         vender,
         runner_vending,
@@ -70,11 +84,12 @@ pub fn build_tower_25d_scene(
         .flatten();
     let accent_lights = build_tower_25d_accent_lights(acid_rain, consumer.active_lights());
 
-    RooftopDemoScene {
+    drop(catalog.setup_guard);
+    Ok(RooftopDemoScene {
         sim,
         consumer,
-        palette,
-        prefabs,
+        palette: catalog.materials,
+        prefabs: catalog.prefabs,
         dirty_chunks_remeshed,
         vender,
         runner_vending,
@@ -90,5 +105,5 @@ pub fn build_tower_25d_scene(
         interpolation_alpha: 0.5,
         accent_lights,
         ui_tree,
-    }
+    })
 }

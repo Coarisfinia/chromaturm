@@ -2,7 +2,7 @@
 //! array boundaries even inside macros, while comments never become literals.
 use crate::determinism::{GuardrailReport, Violation, is_prod_rs_file, normalize_rel_path};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 use syn::{
     spanned::Spanned,
     visit::{self, Visit},
@@ -18,6 +18,17 @@ pub fn check_no_slice_lists(root: &Path) -> Result<GuardrailReport, String> {
         violations: Vec::new(),
     };
     let workspace = read_manifest(&root.join("Cargo.toml"))?;
+    let mut namespaces = BTreeSet::new();
+    for path in &files {
+        if path.file_name().is_some_and(|n| n == "manifest.toml")
+            && normalize_rel_path(root, path).starts_with("crates/slice-")
+        {
+            let manifest = read_manifest(path)?;
+            if let Some(id) = manifest.get("id").and_then(|id| id.as_str()) {
+                namespaces.insert(id.replace('-', "_"));
+            }
+        }
+    }
     for path in files {
         let file = normalize_rel_path(root, &path);
         let mut parts = file.split('/');
@@ -43,8 +54,9 @@ pub fn check_no_slice_lists(root: &Path) -> Result<GuardrailReport, String> {
         }
         let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
         report.files_scanned += 1;
-        let strict = host;
-        report.violations.extend(scan(&file, &text, strict)?);
+        report
+            .violations
+            .extend(scan(&file, &text, host, &namespaces)?);
     }
     report.passed = report.violations.is_empty();
     Ok(report)
@@ -114,7 +126,12 @@ impl<'ast> Visit<'ast> for Tests {
     }
 }
 
-fn scan(file: &str, raw: &str, strict: bool) -> Result<Vec<Violation>, String> {
+fn scan(
+    file: &str,
+    raw: &str,
+    strict: bool,
+    namespaces: &BTreeSet<String>,
+) -> Result<Vec<Violation>, String> {
     let tokens = raw
         .parse::<TokenStream>()
         .map_err(|e| format!("{file}: {e}"))?;
@@ -124,6 +141,7 @@ fn scan(file: &str, raw: &str, strict: bool) -> Result<Vec<Violation>, String> {
     let mut scanner = Scanner {
         file,
         strict,
+        namespaces,
         tests,
         violations: Vec::new(),
     };
@@ -134,6 +152,7 @@ fn scan(file: &str, raw: &str, strict: bool) -> Result<Vec<Violation>, String> {
 struct Scanner<'a> {
     file: &'a str,
     strict: bool,
+    namespaces: &'a BTreeSet<String>,
     tests: Tests,
     violations: Vec<Violation>,
 }
@@ -195,7 +214,11 @@ impl Scanner<'_> {
                     paths += usize::from(path);
                     ids += usize::from(id);
                     if self.strict
-                        && (path || id || value.starts_with("slice_") && value.contains(':'))
+                        && (path
+                            || id
+                            || value.split('/').any(concrete)
+                            || self.namespaces.contains(&value)
+                            || value.starts_with("slice_") && value.contains(':'))
                     {
                         self.reject(
                             lit.span(),
@@ -208,7 +231,10 @@ impl Scanner<'_> {
                     if self.strict
                         && x.to_string().trim_start_matches("r#").starts_with("slice_")
                         && x != "slice_loader"
-                        && ((punct(i + 1, ':') && punct(i + 2, ':'))
+                        && (self
+                            .namespaces
+                            .contains(x.to_string().trim_start_matches("r#"))
+                            || (punct(i + 1, ':') && punct(i + 2, ':'))
                             || ident(i + 1, "as")
                             || i > 0 && (ident(i - 1, "use") || ident(i - 1, "crate"))) =>
                 {
