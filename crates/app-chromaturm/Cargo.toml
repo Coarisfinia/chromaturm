@@ -27,6 +27,7 @@ lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
 lib-provenance-contract.workspace = true
 lib-stat-contract.workspace = true
+lib-transit-contract.workspace = true
 lib-transport-contract.workspace = true
 lib-ui-contract.workspace = true
 lib-vending-contract.workspace = true
@@ -51,6 +52,7 @@ slice-vending.workspace = true
 slice-firmware.workspace = true
 slice-doors.workspace = true
 slice-factions.workspace = true
+slice-foreground-transit.workspace = true
 
 [lints]
 workspace = true

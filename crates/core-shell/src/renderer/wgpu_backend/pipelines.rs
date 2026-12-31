@@ -76,6 +76,7 @@ pub(super) fn pack_material(def: MaterialDef) -> [u32; GPU_MATERIAL_STRIDE_U32] 
         SurfacePattern::AcidRainStreak => 7.0_f32,
         SurfacePattern::AcrylicGlass => 8.0_f32,
         SurfacePattern::FogShroud => 9.0_f32,
+        SurfacePattern::DepthFadedGhost => 10.0_f32,
     };
     [
         def.albedo[0].to_bits(),

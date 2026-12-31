@@ -274,6 +274,19 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
         } else {
             discard;
         }
+    } else if (pattern_id == 10u) {
+        // Depth-faded foreground +Z vehicle ghost (~35% coverage) preserving focused room readability.
+        let is_wire = edge_dist < 0.045;
+        let scan = fract((world_pos.y + world_pos.x * 0.35) * 6.0);
+        if (is_wire) {
+            albedo = base_albedo;
+            emissive = emissive_color * (emissive_strength * 0.65);
+        } else if (scan < 0.32) {
+            albedo = base_albedo * 0.75;
+            emissive = emissive_color * (emissive_strength * 0.22);
+        } else {
+            discard;
+        }
     } else {
         albedo = albedo * (0.8 + 0.2 * bevel);
         if (emissive_strength > 0.0) {

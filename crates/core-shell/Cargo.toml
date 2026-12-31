@@ -14,6 +14,7 @@ egui-winit.workspace = true
 lib-crypto.workspace = true
 lib-door-contract.workspace = true
 lib-render-desc.workspace = true
+lib-transit-contract.workspace = true
 lib-ui-contract.workspace = true
 lib-worldgen-contract.workspace = true
 pollster.workspace = true

@@ -9,6 +9,7 @@
 use chromaturm_core::{EntityId, VoxelMaterialId, VoxelPos};
 use lib_door_contract::{DoorState, DoorsSummarySnapshot};
 use lib_render_desc::{DEFAULT_MAT_FOG_SHROUD, DEFAULT_MAT_SELECTION_RING};
+use lib_transit_contract::TransitSummarySnapshot;
 use lib_worldgen_contract::{FOG_CELL_SIZE, FogVisibilitySnapshot};
 
 use crate::render_consumer::RenderDeltaConsumer;
@@ -16,6 +17,7 @@ use crate::render_consumer::RenderDeltaConsumer;
 use super::PointLight;
 use super::entities::{DynamicVoxelMesh, push_voxel_box};
 use super::math::Vec3f;
+use super::transit_overlays::append_foreground_transit_overlays;
 
 /// Optional immutable visual overlay inputs supplied by the app/shell for rendering.
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +27,8 @@ pub struct SceneVisualOverlays<'a> {
     pub fog_visibility: Option<&'a FogVisibilitySnapshot>,
     /// Inclusive voxel bounds `(min_pos, max_pos)` where unrevealed 2.5D fog shroud is drawn.
     pub fog_bounds: Option<(VoxelPos, VoxelPos)>,
+    /// Foreground `+Z` cyberpunk boulevard & flying-car sky-lane traffic snapshot.
+    pub transit: Option<&'a TransitSummarySnapshot>,
     pub door_frame_material: VoxelMaterialId,
     pub door_closed_glow_material: VoxelMaterialId,
     pub door_open_glow_material: VoxelMaterialId,
@@ -170,5 +174,10 @@ pub fn append_scene_overlays(
                 );
             }
         }
+    }
+
+    // 4. Foreground `+Z` cyberpunk boulevard & flying-car sky-lane traffic.
+    if let Some(transit) = overlays.transit {
+        append_foreground_transit_overlays(mesh, transit);
     }
 }

@@ -109,6 +109,7 @@ dependencies = [
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
+ "lib-transit-contract",
  "lib-transport-contract",
  "lib-ui-contract",
  "lib-vending-contract",
@@ -123,6 +124,7 @@ dependencies = [
  "slice-factions",
  "slice-faulty-vending",
  "slice-firmware",
+ "slice-foreground-transit",
  "slice-inventory",
  "slice-jobs",
  "slice-movement",
@@ -438,6 +440,7 @@ dependencies = [
  "lib-crypto",
  "lib-door-contract",
  "lib-render-desc",
+ "lib-transit-contract",
  "lib-ui-contract",
  "lib-worldgen-contract",
  "pollster",
@@ -1722,6 +1725,13 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
  "lib-render-desc",
+]
+
+[[package]]
+name = "lib-transit-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
 ]
 
 [[package]]
@@ -3012,6 +3022,18 @@ dependencies = [
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
+ "lib-ui-contract",
+ "lib-vending-contract",
+]
+
+[[package]]
+name = "slice-foreground-transit"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-factions-contract",
+ "lib-transit-contract",
  "lib-ui-contract",
  "lib-vending-contract",
 ]

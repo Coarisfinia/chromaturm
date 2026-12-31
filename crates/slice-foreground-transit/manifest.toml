@@ -1,0 +1,40 @@
+id = "slice-foreground-transit"
+version = "0.1.0"
+description = "Foreground +Z Cyberpunk Boulevard & Multi-Altitude Flying-Car Sky-Lanes for Raider Drops, Megacorp Drones & Inter-Tower Shuttles"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_foreground_transit:ambient_spinner"
+tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:delivery_van"
+tags = ["foreground_transit", "transit_vehicle", "ground_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:gang_truck"
+tags = ["foreground_transit", "transit_vehicle", "ground_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:raider_hover_van"
+tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:megacorp_drone"
+tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:restock_courier"
+tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_foreground_transit:inter_tower_shuttle"
+tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
+fallbacks = ["core:prop_static"]

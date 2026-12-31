@@ -462,6 +462,8 @@ fn inspect_workspace_slice_manifests() {
         "crates/slice-vending/manifest.toml",
         "crates/slice-firmware/manifest.toml",
         "crates/slice-doors/manifest.toml",
+        "crates/slice-factions/manifest.toml",
+        "crates/slice-foreground-transit/manifest.toml",
     ];
     for rel in manifest_paths {
         let Ok(raw) = fs::read_to_string(Path::new(rel)) else {

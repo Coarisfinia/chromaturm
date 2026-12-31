@@ -4046,7 +4046,210 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     }
 
     // -------------------------------------------------------------------------
-    // 18. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
+    // 18. Foreground `+Z` Cyberpunk Boulevard & Flying-Car Sky-Lanes (Issue #59)
+    //     - Ground-level `+Z` boulevard & multi-altitude sky-lane ambient traffic
+    //     - `RaidDispatchedEvent` -> visible raider vehicle transit & disembark
+    //     - `MegacorpRetaliationEvent` -> visible megacorp sky-lane drone dispatch
+    //     - `HailInterTowerTransitCmd` -> `InterTowerShuttle` arrival & boarding
+    //     - Depth-fade alpha reduction over focused bounds + click-through picking
+    //     - Lossless `save()`/`load()` round-trip across active lanes & vehicles
+    // -------------------------------------------------------------------------
+    {
+        use chromaturm_core::{
+            RenderDelta, RenderableSpawn, Slice, SliceContractEvent, TAG_ACTOR_PAWN,
+        };
+        use chromaturm_shell::render_consumer::RenderDeltaConsumer;
+        use chromaturm_shell::renderer::picking::{PickTargetKind, pick_viewport_entity};
+        use lib_factions_contract::{FactionId, FactionKind, RaidDispatchedEvent, RaidDoctrine};
+        use lib_transit_contract::{
+            DEFAULT_DEPTH_FADE_ALPHA, ForegroundFocusBounds, HailInterTowerTransitCmd,
+            InterTowerTransitBoardedEvent, SetForegroundFocusBoundsCmd, TAG_FOREGROUND_TRANSIT,
+            TRANSIT_SUMMARY_KEY, TransitMission, TransitPassengersDisembarkedEvent, VehicleKind,
+        };
+        use lib_vending_contract::{MegacorpRetaliationEvent, RetaliationKind};
+        use slice_foreground_transit::ForegroundTransitSlice;
+
+        let mut tsim = Simulation::new(SimulationConfig::default());
+        tsim.mount_slice(Box::new(UiBaseSlice::new()))
+            .expect("mount ui-base");
+        tsim.mount_slice(Box::new(ForegroundTransitSlice::new()))
+            .expect("mount slice-foreground-transit");
+
+        // 18a. Ground-level +Z boulevard & multi-altitude sky-lane ambient traffic advancing deterministically.
+        tsim.sim_tick();
+        let snap_t1 = tsim
+            .store()
+            .get(TRANSIT_SUMMARY_KEY)
+            .unwrap()
+            .expect("TransitSummarySnapshot published");
+        assert!(snap_t1.lanes.len() >= 5);
+        assert!(snap_t1.ground_vehicle_count() >= 2);
+        assert!(snap_t1.sky_vehicle_count() >= 4);
+        assert!(snap_t1.all_click_through());
+        let first_x_t1 = snap_t1.vehicles[0].pos[0];
+
+        tsim.sim_tick();
+        let snap_t2 = tsim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+        assert_ne!(
+            snap_t2.vehicles[0].pos[0], first_x_t1,
+            "ambient foreground +Z traffic must advance deterministically each tick"
+        );
+
+        // 18b. RaidDispatchedEvent -> visible GangTruck transit along +Z, arrival & disembark.
+        let raider_ids = vec![EntityId::from_u64(0xE181), EntityId::from_u64(0xE182)];
+        tsim.publish_contract(&RaidDispatchedEvent {
+            raid_id: 18,
+            faction_id: FactionId::new(1),
+            faction_kind: FactionKind::Gang,
+            doctrine: RaidDoctrine::NonLethalStunBonkLootCapture,
+            origin_base_id: None,
+            target_pos: VoxelPos::new(16, 5, 2),
+            raider_entity_ids: raider_ids,
+            is_fallback_ecology: false,
+        })
+        .expect("publish RaidDispatchedEvent");
+        tsim.sim_tick();
+        let snap_raid = tsim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+        assert!(
+            snap_raid.vehicles.iter().any(|v| {
+                v.kind == VehicleKind::GangTruck && v.mission == TransitMission::RaiderArrival
+            }),
+            "RaidDispatchedEvent must dispatch a visible GangTruck on +Z boulevard"
+        );
+
+        // 18c. MegacorpRetaliationEvent -> visible MegacorpDrone on +Z sky-lane.
+        tsim.publish_contract(&MegacorpRetaliationEvent {
+            machine_id: EntityId::from_u64(0xE18A),
+            corp_name: "Kurogane Sec".into(),
+            kind: RetaliationKind::SecurityDroneDispatch,
+            severity: 2,
+            offender: EntityId::from_u64(0xE18B),
+        })
+        .expect("publish MegacorpRetaliationEvent");
+        tsim.sim_tick();
+        let snap_corp = tsim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+        assert!(
+            snap_corp.vehicles.iter().any(|v| {
+                v.kind == VehicleKind::MegacorpDrone
+                    && v.mission == TransitMission::MegacorpRetaliation
+            }),
+            "MegacorpRetaliationEvent must dispatch a visible MegacorpDrone on +Z sky-lane"
+        );
+
+        // 18d. HailInterTowerTransitCmd -> InterTowerShuttle arrival & boarding.
+        let hailed_pawn = EntityId::from_u64(0xE18F);
+        tsim.dispatch_contract_command(&HailInterTowerTransitCmd {
+            requester_id: hailed_pawn,
+            passenger_ids: vec![hailed_pawn],
+            pickup_pos: VoxelPos::new(12, 10, 2),
+            prefer_sky_dock: true,
+            destination_tower: "Neo-Kowloon Spire".into(),
+        });
+        tsim.sim_tick();
+        assert!(
+            tsim.store()
+                .get(TRANSIT_SUMMARY_KEY)
+                .unwrap()
+                .unwrap()
+                .vehicles
+                .iter()
+                .any(|v| v.kind == VehicleKind::InterTowerShuttle
+                    && v.mission == TransitMission::InterTowerHail)
+        );
+
+        // 18e. Depth-fade alpha reduction when overlapping focused room bounds + strict click-through.
+        tsim.dispatch_contract_command(&SetForegroundFocusBoundsCmd {
+            bounds: Some(ForegroundFocusBounds::new(-20.0, 50.0, 0.0, 25.0)),
+        });
+        tsim.sim_tick();
+        let snap_faded = tsim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+        assert!(snap_faded.faded_vehicle_count() >= 1);
+        assert!(
+            snap_faded
+                .vehicles
+                .iter()
+                .all(|v| (v.depth_fade_alpha - DEFAULT_DEPTH_FADE_ALPHA).abs() < 1e-4)
+        );
+        assert!(snap_faded.all_click_through());
+
+        // Verify strict click-through picking: +Z vehicle directly in front of 0-plane pawn never blocks click.
+        let pick_cam = Camera {
+            position: Vec3f::new(11.0, 9.0, 32.0),
+            target: Vec3f::new(11.0, 9.0, 2.0),
+            up: Vec3f::Y,
+            fov_y_degrees: 36.0,
+            near: 0.3,
+            far: 180.0,
+        };
+        let mut pick_consumer = RenderDeltaConsumer::new(24);
+        let plane_pawn = EntityId::from_u64(0xE190);
+        let fg_vehicle = EntityId::from_u64(0xE191);
+        let mut pdelta = RenderDelta::new(1);
+        pdelta.spawned_renderables.push(RenderableSpawn {
+            entity: plane_pawn,
+            element_id: "slice_movement:runner_pawn".into(),
+            active_element_id: "slice_movement:runner_pawn".into(),
+            tags: vec![TAG_ACTOR_PAWN.into()],
+            transform: Transform::from_xyz(11.0, 8.2, 2.0),
+            mesh: None,
+        });
+        pdelta.spawned_renderables.push(RenderableSpawn {
+            entity: fg_vehicle,
+            element_id: "slice_foreground_transit:ambient_spinner".into(),
+            active_element_id: "slice_foreground_transit:ambient_spinner".into(),
+            tags: vec![TAG_FOREGROUND_TRANSIT.into(), TAG_ACTOR_PAWN.into()],
+            transform: Transform::from_xyz(11.0, 8.2, 9.0),
+            mesh: None,
+        });
+        pick_consumer.consume(pdelta);
+        let picked = pick_viewport_entity(
+            &pick_cam,
+            (1280.0, 720.0),
+            (640.0, 360.0),
+            &pick_consumer,
+            None,
+            1.0,
+        )
+        .expect("0-plane pawn behind +Z vehicle must be picked");
+        assert_eq!(picked.entity_id, plane_pawn);
+        assert_eq!(picked.kind, PickTargetKind::Pawn);
+
+        // Advance simulation so raider GangTruck disembarks and InterTowerShuttle boards cleanly.
+        for _ in 0..80 {
+            tsim.sim_tick();
+        }
+        let snap_done = tsim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+        assert!(
+            snap_done.total_disembarked >= 2,
+            "raider vehicle must disembark passengers (got {})",
+            snap_done.total_disembarked
+        );
+        assert!(
+            snap_done.total_boarded >= 1,
+            "inter-tower shuttle must board hailed pawn (got {})",
+            snap_done.total_boarded
+        );
+        let _ = (
+            TransitPassengersDisembarkedEvent::INTERFACE_ID,
+            InterTowerTransitBoardedEvent::INTERFACE_ID,
+        );
+
+        // 18f. Lossless save()/load() round-trip across active vehicles, lanes, and missions.
+        let t_save = tsim.capture_save_snapshot();
+        let transit_blob = t_save
+            .slice_snapshots
+            .get("slice-foreground-transit")
+            .expect("slice-foreground-transit snapshot present")
+            .clone();
+        let mut restored_transit = ForegroundTransitSlice::new();
+        restored_transit
+            .load(transit_blob.clone())
+            .expect("slice-foreground-transit reload");
+        assert_eq!(restored_transit.save().expect("re-save"), transit_blob);
+    }
+
+    // -------------------------------------------------------------------------
+    // 19. Pseudo-localization (`--pseudo-l10n`) HUD overflow verification
     // -------------------------------------------------------------------------
     let hud_tree = session
         .simulation()

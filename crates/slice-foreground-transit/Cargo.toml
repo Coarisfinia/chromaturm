@@ -1,0 +1,19 @@
+[package]
+name = "slice-foreground-transit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice: Foreground +Z Cyberpunk Boulevard & Flying-Car Sky-Lanes for Distant Raider/Faction & Inter-Tower Transit (GitHub Issue #59)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-factions-contract.workspace = true
+lib-transit-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-vending-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

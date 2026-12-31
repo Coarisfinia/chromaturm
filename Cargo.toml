@@ -13,6 +13,7 @@ members = [
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
     "crates/lib-stat-contract",
+    "crates/lib-transit-contract",
     "crates/lib-transport-contract",
     "crates/lib-ui-contract",
     "crates/lib-vending-contract",
@@ -46,6 +47,7 @@ members = [
     "crates/slice-firmware",
     "crates/slice-doors",
     "crates/slice-factions",
+    "crates/slice-foreground-transit",
 ]
 
 [workspace.package]
@@ -66,6 +68,7 @@ lib-provenance-contract = { path = "crates/lib-provenance-contract", version = "
 lib-render-desc = { path = "crates/lib-render-desc", version = "0.1.0" }
 chromaturm-slice-sdk = { path = "crates/lib-slice-sdk", version = "0.1.0" }
 lib-stat-contract = { path = "crates/lib-stat-contract", version = "0.1.0" }
+lib-transit-contract = { path = "crates/lib-transit-contract", version = "0.1.0" }
 lib-transport-contract = { path = "crates/lib-transport-contract", version = "0.1.0" }
 lib-ui-contract = { path = "crates/lib-ui-contract", version = "0.1.0" }
 lib-vending-contract = { path = "crates/lib-vending-contract", version = "0.1.0" }
@@ -97,6 +100,7 @@ slice-vending = { path = "crates/slice-vending", version = "0.1.0" }
 slice-firmware = { path = "crates/slice-firmware", version = "0.1.0" }
 slice-doors = { path = "crates/slice-doors", version = "0.1.0" }
 slice-factions = { path = "crates/slice-factions", version = "0.1.0" }
+slice-foreground-transit = { path = "crates/slice-foreground-transit", version = "0.1.0" }
 
 # Live WASI 0.3 (`wasm32-wasip3`) + Wasmtime host runtime (used strictly by core-sim):
 wasmtime = { version = "52", features = ["component-model", "component-model-async", "async", "wat", "cranelift"] }

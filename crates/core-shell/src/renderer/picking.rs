@@ -8,6 +8,7 @@ use std::ops::{Add, Sub};
 
 use chromaturm_core::{CoreCommand, EntityId, TAG_ACTOR_PAWN};
 use lib_door_contract::{DoorsSummarySnapshot, OrderDoorToggleCmd};
+use lib_transit_contract::TAG_FOREGROUND_TRANSIT;
 use lib_ui_contract::SelectPawnCmd;
 
 use crate::render_consumer::RenderDeltaConsumer;
@@ -155,8 +156,17 @@ pub fn pick_closest_candidate(ray: Ray, candidates: &[PickCandidate]) -> Option<
     best
 }
 
+/// Returns `true` if a renderable's tags mark it as strictly click-through foreground `+Z`
+/// transit geometry (boulevard or flying-car vehicles must NEVER intercept `0`-plane picking).
+pub fn is_foreground_click_through(tags: &[String]) -> bool {
+    tags.iter().any(|t| t == TAG_FOREGROUND_TRANSIT)
+}
+
 /// Collects pickable pawns and interactive doors from `consumer` and `doors` and returns
 /// the closest hit under `(screen_x, screen_y)`.
+///
+/// Foreground `+Z` transit vehicles and boulevard geometry are strictly click-through and
+/// never generate [`PickCandidate`] entries.
 pub fn pick_viewport_entity(
     camera: &Camera,
     viewport: (f32, f32),
@@ -171,6 +181,9 @@ pub fn pick_viewport_entity(
     let mut candidates = Vec::new();
 
     for (&entity_id, renderable) in consumer.renderables() {
+        if is_foreground_click_through(&renderable.tags) {
+            continue;
+        }
         if renderable.tags.iter().any(|t| t == TAG_ACTOR_PAWN) {
             let pos = Vec3f::from(
                 consumer
