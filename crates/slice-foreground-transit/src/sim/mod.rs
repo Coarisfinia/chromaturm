@@ -82,7 +82,17 @@ impl ForegroundTransitSlice {
 
     fn spawn_vehicle(&mut self, spec: SpawnVehicleSpec, out: &mut TickOutput) -> Option<VehicleId> {
         if self.state.vehicles.len() >= MAX_VEHICLES_IN_SNAPSHOT {
-            return None;
+            if spec.mission == TransitMission::AmbientTraffic {
+                return None;
+            }
+            let ambient_to_evict = self
+                .state
+                .vehicles
+                .iter()
+                .find(|(_, v)| v.mission == TransitMission::AmbientTraffic)
+                .map(|(&id, _)| id);
+            let evict_id = ambient_to_evict?;
+            self.state.vehicles.remove(&evict_id);
         }
         let id = self.state.alloc_vehicle_id(spec.requested_id);
         let spawn_x = if spec.lane.direction >= 0 {
@@ -132,6 +142,9 @@ impl ForegroundTransitSlice {
 
     fn handle_register_lane(&mut self, cmd: RegisterTransitLaneCmd) {
         let mut lane = cmd.lane;
+        if !lane.altitude_y.is_finite() || !lane.z_depth.is_finite() || !lane.speed_x.is_finite() {
+            return;
+        }
         lane.direction = if lane.direction >= 0 { 1 } else { -1 };
         lane.speed_x = lane.speed_x.max(0.05);
         self.state.lanes.insert(lane.id, lane);
@@ -143,6 +156,7 @@ impl ForegroundTransitSlice {
         };
         let drop_x = cmd
             .target_drop_x
+            .filter(|x| x.is_finite())
             .map(|x| x.clamp(DEFAULT_BOULEVARD_MIN_X + 1.0, DEFAULT_BOULEVARD_MAX_X - 1.0));
         let disembark_pos = VoxelPos::new(
             drop_x.unwrap_or(21.0).round() as i32,

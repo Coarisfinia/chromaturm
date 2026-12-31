@@ -189,3 +189,46 @@ fn depth_fade_bounds_and_despawn_cleanup_and_save_load() {
     restored.load(blob.clone()).expect("reload");
     assert_eq!(restored.save().expect("re-save"), blob);
 }
+
+#[test]
+fn mission_vehicle_evicts_ambient_when_corridor_at_capacity() {
+    let mut sim = test_sim();
+    sim.sim_tick();
+
+    // Fill corridor to MAX_VEHICLES_IN_SNAPSHOT with ambient spinners.
+    for _ in 0..lib_transit_contract::MAX_VEHICLES_IN_SNAPSHOT {
+        sim.dispatch_contract_command(&DispatchTransitVehicleCmd {
+            vehicle_id: None,
+            kind: VehicleKind::AmbientSpinner,
+            lane_id: None,
+            mission: TransitMission::AmbientTraffic,
+            target_drop_x: None,
+            passenger_ids: Vec::new(),
+        });
+    }
+    sim.sim_tick();
+    assert_eq!(
+        sim.store()
+            .get(TRANSIT_SUMMARY_KEY)
+            .unwrap()
+            .unwrap()
+            .vehicles
+            .len(),
+        lib_transit_contract::MAX_VEHICLES_IN_SNAPSHOT
+    );
+
+    // High-priority raid drop must evict an ambient vehicle instead of being dropped.
+    sim.dispatch_contract_command(&DispatchTransitVehicleCmd {
+        vehicle_id: None,
+        kind: VehicleKind::RaiderHoverVan,
+        lane_id: None,
+        mission: TransitMission::RaiderArrival,
+        target_drop_x: Some(15.0),
+        passenger_ids: vec![EntityId::from_u64(777)],
+    });
+    sim.sim_tick();
+    let snap = sim.store().get(TRANSIT_SUMMARY_KEY).unwrap().unwrap();
+    assert!(snap.vehicles.iter().any(
+        |v| v.kind == VehicleKind::RaiderHoverVan && v.mission == TransitMission::RaiderArrival
+    ));
+}

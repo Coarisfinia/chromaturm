@@ -49,8 +49,11 @@ pub fn project_transit_panel(snap: &TransitSummarySnapshot) -> RegisterUiPanelCm
             TransitMission::MegacorpRestock => UiTone::Amber,
             TransitMission::InterTowerHail => UiTone::Green,
         };
+        let lane_label = snap
+            .lane(veh.lane_id)
+            .map_or("CORRIDOR", |l| l.kind.label());
         let mut chips = vec![
-            UiChip::new(veh.mission.label(), tone),
+            UiChip::new(lane_label, UiTone::Cyan),
             UiChip::new(veh.phase.label(), UiTone::Cyan),
         ];
         if veh.depth_fade_alpha < 0.99 {
