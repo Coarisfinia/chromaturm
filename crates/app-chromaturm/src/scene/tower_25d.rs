@@ -23,6 +23,7 @@ use slice_doors::{DoorsSlice, ELEMENT_EXTERIOR_DOOR};
 use slice_factions::FactionsSlice;
 use slice_faulty_vending::FaultyVendingSlice;
 use slice_firmware::FirmwareSlice;
+use slice_foreground_transit::ForegroundTransitSlice;
 use slice_inventory::InventorySlice;
 use slice_jobs::JobsSlice;
 use slice_movement::{MovementSlice, SetMoveTarget};
@@ -173,6 +174,8 @@ pub fn build_tower_25d_scene(
         .expect("mount slice-doors");
     sim.mount_slice(Box::new(FactionsSlice::new()))
         .expect("mount slice-factions");
+    sim.mount_slice(Box::new(ForegroundTransitSlice::new()))
+        .expect("mount slice-foreground-transit");
 
     dispatch_tower_25d_voxels(&mut sim);
     dispatch_cyberpunk_street_voxels(&mut sim);

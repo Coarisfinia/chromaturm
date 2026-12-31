@@ -193,10 +193,20 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 }
 
 #[test]
-fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_five_slices() {
+fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_six_slices() {
     let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true);
-    assert_eq!(scene.sim.active_slice_ids().len(), 25);
+    assert_eq!(scene.sim.active_slice_ids().len(), 26);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
+    let transit_snap = scene
+        .sim
+        .store()
+        .get(lib_transit_contract::TRANSIT_SUMMARY_KEY)
+        .unwrap()
+        .expect("slice-foreground-transit must publish TransitSummarySnapshot");
+    assert!(transit_snap.lanes.len() >= 5);
+    assert!(transit_snap.ground_vehicle_count() >= 2);
+    assert!(transit_snap.sky_vehicle_count() >= 4);
+    assert!(transit_snap.all_click_through());
     let transport_net = scene
         .sim
         .store()
@@ -220,7 +230,7 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_five_slic
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 11);
+    assert_eq!(ui_tree.panels.len(), 12);
     assert!(
         ui_tree
             .panels
@@ -232,6 +242,12 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_five_slic
             .panels
             .iter()
             .any(|p| p.panel_id == "factions" && p.owner_slice == "slice-factions")
+    );
+    assert!(
+        ui_tree
+            .panels
+            .iter()
+            .any(|p| p.panel_id == "transit" && p.owner_slice == "slice-foreground-transit")
     );
     let doors_snap = scene
         .sim

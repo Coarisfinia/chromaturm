@@ -29,6 +29,8 @@ pub enum SurfacePattern {
     AcrylicGlass,
     /// Dark holographic 2.5D fog-of-war scanline shroud veiling unexplored areas.
     FogShroud,
+    /// Translucent wireframe/scanline ghosting for depth-faded foreground `+Z` vehicles.
+    DepthFadedGhost,
 }
 
 /// Complete surface appearance descriptor for a single voxel [`MaterialId`].
@@ -76,7 +78,9 @@ impl MaterialDef {
     pub const fn is_transparent(&self) -> bool {
         matches!(
             self.pattern,
-            SurfacePattern::AcrylicGlass | SurfacePattern::FogShroud
+            SurfacePattern::AcrylicGlass
+                | SurfacePattern::FogShroud
+                | SurfacePattern::DepthFadedGhost
         )
     }
 }
@@ -106,6 +110,18 @@ pub const DEFAULT_MAT_RAIN_STREAK_SECONDARY: MaterialId = 65_004;
 pub const DEFAULT_MAT_RAIN_SPLASH: MaterialId = 65_005;
 pub const DEFAULT_MAT_FOG_SHROUD: MaterialId = 65_006;
 pub const DEFAULT_MAT_SELECTION_RING: MaterialId = 65_007;
+pub const DEFAULT_MAT_BOULEVARD_ASPHALT: MaterialId = 65_010;
+pub const DEFAULT_MAT_BOULEVARD_CURB: MaterialId = 65_011;
+pub const DEFAULT_MAT_BOULEVARD_LANE_GLOW: MaterialId = 65_012;
+pub const DEFAULT_MAT_BOULEVARD_CROSSWALK: MaterialId = 65_013;
+pub const DEFAULT_MAT_TRANSIT_HEADLIGHT: MaterialId = 65_014;
+pub const DEFAULT_MAT_TRANSIT_TAILLIGHT: MaterialId = 65_015;
+pub const DEFAULT_MAT_TRANSIT_SPINNER: MaterialId = 65_016;
+pub const DEFAULT_MAT_TRANSIT_DELIVERY: MaterialId = 65_017;
+pub const DEFAULT_MAT_TRANSIT_RAIDER: MaterialId = 65_018;
+pub const DEFAULT_MAT_TRANSIT_MEGACORP: MaterialId = 65_019;
+pub const DEFAULT_MAT_TRANSIT_SHUTTLE: MaterialId = 65_020;
+pub const DEFAULT_MAT_TRANSIT_GHOST: MaterialId = 65_021;
 
 impl Default for EffectMaterials {
     fn default() -> Self {
@@ -235,6 +251,166 @@ impl MaterialPalette {
                 shininess: 64.0,
                 pattern: SurfacePattern::NeonTube,
                 neon_white_mix: 0.35,
+            },
+        );
+        self.register_foreground_transit_materials();
+    }
+
+    fn register_foreground_transit_materials(&mut self) {
+        self.register(
+            DEFAULT_MAT_BOULEVARD_ASPHALT,
+            MaterialDef {
+                albedo: [0.055, 0.062, 0.088],
+                emissive_rgb: [0.0, 0.0, 0.0],
+                emissive_strength: 0.0,
+                roughness: 0.30,
+                specular: 0.85,
+                shininess: 68.0,
+                pattern: SurfacePattern::WetConcrete,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_BOULEVARD_CURB,
+            MaterialDef {
+                albedo: [0.16, 0.19, 0.25],
+                emissive_rgb: [0.0, 0.0, 0.0],
+                emissive_strength: 0.0,
+                roughness: 0.40,
+                specular: 0.75,
+                shininess: 56.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_BOULEVARD_LANE_GLOW,
+            MaterialDef {
+                albedo: [1.0, 0.72, 0.12],
+                emissive_rgb: [1.0, 0.66, 0.10],
+                emissive_strength: 2.3,
+                roughness: 0.28,
+                specular: 0.65,
+                shininess: 48.0,
+                pattern: SurfacePattern::NeonTube,
+                neon_white_mix: 0.30,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_BOULEVARD_CROSSWALK,
+            MaterialDef {
+                albedo: [0.14, 0.92, 1.0],
+                emissive_rgb: [0.10, 0.88, 1.0],
+                emissive_strength: 1.7,
+                roughness: 0.30,
+                specular: 0.60,
+                shininess: 48.0,
+                pattern: SurfacePattern::NeonTube,
+                neon_white_mix: 0.25,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_HEADLIGHT,
+            MaterialDef {
+                albedo: [0.85, 0.98, 1.0],
+                emissive_rgb: [0.72, 0.96, 1.0],
+                emissive_strength: 3.6,
+                roughness: 0.15,
+                specular: 0.90,
+                shininess: 96.0,
+                pattern: SurfacePattern::NeonTube,
+                neon_white_mix: 0.65,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_TAILLIGHT,
+            MaterialDef {
+                albedo: [1.0, 0.08, 0.14],
+                emissive_rgb: [1.0, 0.06, 0.16],
+                emissive_strength: 3.4,
+                roughness: 0.20,
+                specular: 0.80,
+                shininess: 72.0,
+                pattern: SurfacePattern::NeonTube,
+                neon_white_mix: 0.20,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_SPINNER,
+            MaterialDef {
+                albedo: [0.11, 0.22, 0.34],
+                emissive_rgb: [0.06, 0.78, 0.98],
+                emissive_strength: 0.45,
+                roughness: 0.28,
+                specular: 0.90,
+                shininess: 84.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_DELIVERY,
+            MaterialDef {
+                albedo: [0.24, 0.20, 0.16],
+                emissive_rgb: [0.95, 0.56, 0.12],
+                emissive_strength: 0.22,
+                roughness: 0.42,
+                specular: 0.70,
+                shininess: 52.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_RAIDER,
+            MaterialDef {
+                albedo: [0.30, 0.09, 0.10],
+                emissive_rgb: [0.98, 0.18, 0.12],
+                emissive_strength: 0.42,
+                roughness: 0.38,
+                specular: 0.78,
+                shininess: 64.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_MEGACORP,
+            MaterialDef {
+                albedo: [0.36, 0.38, 0.46],
+                emissive_rgb: [0.96, 0.18, 0.74],
+                emissive_strength: 0.55,
+                roughness: 0.22,
+                specular: 0.94,
+                shininess: 96.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_SHUTTLE,
+            MaterialDef {
+                albedo: [0.10, 0.32, 0.28],
+                emissive_rgb: [0.12, 0.96, 0.68],
+                emissive_strength: 0.50,
+                roughness: 0.24,
+                specular: 0.92,
+                shininess: 88.0,
+                pattern: SurfacePattern::BrushedSteel,
+                neon_white_mix: 0.0,
+            },
+        );
+        self.register(
+            DEFAULT_MAT_TRANSIT_GHOST,
+            MaterialDef {
+                albedo: [0.08, 0.24, 0.34],
+                emissive_rgb: [0.12, 0.85, 1.0],
+                emissive_strength: 0.95,
+                roughness: 0.35,
+                specular: 0.70,
+                shininess: 64.0,
+                pattern: SurfacePattern::DepthFadedGhost,
+                neon_white_mix: 0.0,
             },
         );
     }

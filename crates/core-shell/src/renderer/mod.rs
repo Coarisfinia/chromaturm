@@ -12,6 +12,7 @@ pub mod picking;
 pub mod png;
 pub mod rig;
 pub mod software;
+pub mod transit_overlays;
 pub mod wgpu_backend;
 
 use std::fmt;

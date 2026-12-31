@@ -1,0 +1,12 @@
+[package]
+name = "lib-transit-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure shared Tier 3 / Tier 4 contract library for Foreground +Z Cyberpunk Boulevard & Flying-Car Sky-Lanes (slice-foreground-transit)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+
+[lints]
+workspace = true

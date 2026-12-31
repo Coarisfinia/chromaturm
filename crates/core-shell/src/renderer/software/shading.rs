@@ -73,6 +73,14 @@ pub(super) fn should_discard_fragment(uv: [f32; 2], def: lib_render_desc::Materi
             let scan_y = (uv[1] * 12.0).fract();
             scan_y >= 0.74
         }
+        SurfacePattern::DepthFadedGhost => {
+            let edge_dist = uv[0].min(1.0 - uv[0]).min(uv[1].min(1.0 - uv[1]));
+            if edge_dist < 0.045 {
+                return false;
+            }
+            let scan = (uv[1] * 10.0).fract();
+            scan >= 0.32
+        }
         _ => false,
     }
 }
@@ -191,6 +199,15 @@ pub(super) fn shade_fragment(
             } else {
                 albedo = base_albedo;
                 emissive = emissive_color.scale(def.emissive_strength * 0.09);
+            }
+        }
+        SurfacePattern::DepthFadedGhost => {
+            if edge_dist < 0.045 {
+                albedo = base_albedo;
+                emissive = emissive_color.scale(def.emissive_strength * 0.65);
+            } else {
+                albedo = base_albedo.scale(0.75);
+                emissive = emissive_color.scale(def.emissive_strength * 0.22);
             }
         }
         SurfacePattern::Plain => {

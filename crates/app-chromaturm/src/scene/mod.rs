@@ -11,6 +11,7 @@ use chromaturm_shell::renderer::overlays::{SceneVisualOverlays, append_scene_ove
 use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_door_contract::DOORS_SUMMARY_KEY;
 use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry, WeatherVisualState};
+use lib_transit_contract::TRANSIT_SUMMARY_KEY;
 use lib_ui_contract::UiTree;
 use lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY;
 use slice_doors::{MAT_DOOR_BULKHEAD, MAT_DOOR_LOCKED_GLOW, MAT_DOOR_OPEN_GLOW};
@@ -60,6 +61,7 @@ impl RooftopDemoScene {
             .get(WORLDGEN_FOG_VISIBILITY_KEY)
             .ok()
             .flatten();
+        let transit = self.sim.store().get(TRANSIT_SUMMARY_KEY).ok().flatten();
         append_scene_overlays(
             &mut mesh,
             &self.consumer,
@@ -71,6 +73,7 @@ impl RooftopDemoScene {
                 doors: doors.as_ref(),
                 fog_visibility: fog.as_ref(),
                 fog_bounds: self.fog_bounds,
+                transit: transit.as_ref(),
                 door_frame_material: MAT_DOOR_BULKHEAD,
                 door_closed_glow_material: MAT_DOOR_LOCKED_GLOW,
                 door_open_glow_material: MAT_DOOR_OPEN_GLOW,
