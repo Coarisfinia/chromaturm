@@ -8,6 +8,7 @@ pub mod determinism;
 pub mod file_allowlist;
 pub mod glb;
 pub mod guardrails;
+pub mod slice_lists;
 pub mod supply_chain;
 pub mod ui_hygiene;
 pub mod wasi_build;

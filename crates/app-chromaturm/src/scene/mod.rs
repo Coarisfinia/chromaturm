@@ -10,11 +10,11 @@ use chromaturm_shell::renderer::entities::{DynamicVoxelMesh, build_dynamic_voxel
 use chromaturm_shell::renderer::overlays::{SceneVisualOverlays, append_scene_overlays};
 use chromaturm_shell::renderer::{Camera, CameraPreset, PointLight};
 use lib_door_contract::DOORS_SUMMARY_KEY;
+use lib_render_desc::slots::{MAT_DOOR_BULKHEAD, MAT_DOOR_LOCKED_GLOW, MAT_DOOR_OPEN_GLOW};
 use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry, WeatherVisualState};
 use lib_transit_contract::TRANSIT_SUMMARY_KEY;
 use lib_ui_contract::UiTree;
 use lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY;
-use slice_doors::{MAT_DOOR_BULKHEAD, MAT_DOOR_LOCKED_GLOW, MAT_DOOR_OPEN_GLOW};
 
 /// Built simulation world + shell delta consumer + data-driven render descriptors.
 #[derive(Debug)]
@@ -85,15 +85,26 @@ impl RooftopDemoScene {
 
 mod rooftop;
 mod stress_200;
-mod stress_200_voxels;
 mod tower_25d;
 mod tower_25d_street;
-mod tower_25d_voxels;
 
+pub use lib_scenario_contract::{STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS};
 pub use rooftop::{build_rooftop_demo_scene, camera_for_preset};
 pub use stress_200::{build_stress_200_enclave_scene, camera_for_stress_200_preset};
 pub use tower_25d::{build_tower_25d_scene, camera_for_tower_25d_preset};
-pub use tower_25d_street::{STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS};
 
 #[cfg(test)]
 mod tests;
+
+struct Setup<'a>(&'a mut Simulation, &'a mut RenderDeltaConsumer);
+impl lib_scenario_contract::ScenarioHost for Setup<'_> {
+    fn advance(&mut self) {
+        self.1.consume(self.0.sim_tick());
+    }
+    fn entity_ids(&self) -> Vec<EntityId> {
+        self.0.entity_ids()
+    }
+    fn enqueue_command(&mut self, command: chromaturm_core::CoreCommand) {
+        self.0.enqueue_command(command);
+    }
+}

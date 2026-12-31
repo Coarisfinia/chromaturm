@@ -33,6 +33,7 @@ impl GuestToHost {
                     enc.element_registration(e);
                 }
                 enc.snapshot(&meta.initial_snapshot);
+                enc.bytes(&meta.visuals);
             }
             Self::OnLoadResult {
                 result,
@@ -193,6 +194,7 @@ impl GuestToHost {
                     handled_contract_commands,
                     registered_elements,
                     initial_snapshot,
+                    visuals: dec.bytes()?,
                 })
             }
             1 => {

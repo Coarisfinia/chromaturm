@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing Ancient & Living Megacorp Vending Machines (GitHub Issue #35)"
 
+[[bin]]
+name = "slice_vending"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-disassembly-contract.workspace = true

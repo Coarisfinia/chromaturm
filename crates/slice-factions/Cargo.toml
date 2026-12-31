@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing Breakout Starter, Emergent Faction Reputation, Tiered Raids & Persistent Async Faction Bases (GitHub Issue #57)"
 
+[[bin]]
+name = "slice_factions"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-factions-contract.workspace = true

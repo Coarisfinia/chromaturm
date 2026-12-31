@@ -131,7 +131,7 @@ fn format_allowed_extensions() -> String {
         .join(", ")
 }
 
-fn walk_workspace(
+pub(crate) fn walk_workspace(
     root: &Path,
     dir: &Path,
     files: &mut Vec<PathBuf>,

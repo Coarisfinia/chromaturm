@@ -108,12 +108,14 @@ dependencies = [
  "lib-jobs-contract",
  "lib-provenance-contract",
  "lib-render-desc",
+ "lib-scenario-contract",
  "lib-stat-contract",
  "lib-transit-contract",
  "lib-transport-contract",
  "lib-ui-contract",
  "lib-vending-contract",
  "lib-worldgen-contract",
+ "serde",
  "slice-acid-rain",
  "slice-anatomy",
  "slice-biomes-cyberpunk",
@@ -135,11 +137,11 @@ dependencies = [
  "slice-stat-baseline",
  "slice-stat-mood",
  "slice-stat-thirst",
- "slice-transport",
  "slice-ui-base",
  "slice-vending",
  "slice-voxel-build",
  "slice-worldgen",
+ "toml",
 ]
 
 [[package]]
@@ -148,8 +150,10 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "lib-crypto",
+ "proc-macro2",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "toml",
 ]
 
@@ -1718,6 +1722,30 @@ dependencies = [
 [[package]]
 name = "lib-render-desc"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lib-scenario-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-disassembly-contract",
+ "lib-door-contract",
+ "lib-factions-contract",
+ "lib-firmware-contract",
+ "lib-inventory-contract",
+ "lib-jobs-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+ "lib-transport-contract",
+ "lib-ui-contract",
+ "lib-vending-contract",
+ "lib-worldgen-contract",
+]
 
 [[package]]
 name = "lib-stat-contract"
@@ -3010,6 +3038,7 @@ name = "slice-faulty-vending"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+ "lib-render-desc",
 ]
 
 [[package]]
@@ -3068,6 +3097,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-render-desc",
  "lib-stat-contract",
  "lib-transport-contract",
 ]
@@ -3088,6 +3118,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-render-desc",
 ]
 
 [[package]]

@@ -1,10 +1,8 @@
-use chromaturm_core::{Simulation, VoxelPos};
-use slice_voxel_build::{
-    DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
-    MAT_NEON_CYAN, MAT_NEON_MAGENTA,
-};
+use crate::ScenarioHost;
+use chromaturm_slice_sdk::{build::DesignateBuild, *};
+use lib_render_desc::slots::*;
 
-pub(super) fn dispatch_stress_200_enclave_voxels(sim: &mut Simulation) {
+pub(super) fn dispatch_stress_200_enclave_voxels(sim: &mut impl ScenarioHost) {
     let mut designate = |pos: VoxelPos, material| {
         sim.dispatch_contract_command(&DesignateBuild { pos, material });
     };

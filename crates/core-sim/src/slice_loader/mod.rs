@@ -199,8 +199,8 @@ impl SliceScanDiff {
 mod discovery;
 
 pub use discovery::{
-    diff_slices_against_lock, discover_slices, load_slices_lock, save_slices_lock,
-    scan_and_diff_slices,
+    diff_slices_against_lock, discover_slices, discover_workspace, load_slices_lock,
+    save_slices_lock, scan_and_diff_slices,
 };
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+mount_order = 250
 id = "slice-factions"
 version = "0.1.0"
 description = "Breakout Starter Scenario, Emergent Faction Reputation, Tiered Raid Doctrine, Persistent Async Faction Bases & Bidirectional NPC Boundary Crossing"

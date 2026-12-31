@@ -14,6 +14,22 @@ use super::{DiscoveredSlice, SliceChangeAssessment, SliceKind, SliceLoadError, S
 ///
 /// Returns slices sorted deterministically by `manifest.id`.
 pub fn discover_slices(slices_dir: &Path) -> Result<Vec<DiscoveredSlice>, SliceLoadError> {
+    discover(slices_dir, None)
+}
+
+/// Resolve workspace manifests against Cargo's component output without copying
+/// binaries into the source tree. Packaged installations use discover_slices.
+pub fn discover_workspace(
+    crates: &Path,
+    components: &Path,
+) -> Result<Vec<DiscoveredSlice>, SliceLoadError> {
+    discover(crates, Some(components))
+}
+
+fn discover(
+    slices_dir: &Path,
+    components: Option<&Path>,
+) -> Result<Vec<DiscoveredSlice>, SliceLoadError> {
     let read_dir = match fs::read_dir(slices_dir) {
         Ok(rd) => rd,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -33,7 +49,9 @@ pub fn discover_slices(slices_dir: &Path) -> Result<Vec<DiscoveredSlice>, SliceL
         })?;
         let path = entry.path();
         let file_name = entry.file_name();
-        if file_name.to_string_lossy().starts_with('.') {
+        if file_name.to_string_lossy().starts_with('.')
+            || (components.is_some() && !file_name.to_string_lossy().starts_with("slice-"))
+        {
             continue;
         }
         if path.is_dir() {
@@ -79,7 +97,17 @@ pub fn discover_slices(slices_dir: &Path) -> Result<Vec<DiscoveredSlice>, SliceL
 
         let (kind, wasm_path, sha256) = if let Some(wasm_rel) = &manifest.wasm_entry {
             validate_safe_relative_path(&manifest.id, wasm_rel)?;
-            let candidate = slice_dir.join(wasm_rel);
+            let candidate = match components {
+                None => slice_dir.join(wasm_rel),
+                Some(dir) => dir.join(format!(
+                    "{}.wasm",
+                    slice_dir
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('-', "_")
+                )),
+            };
             if !candidate.is_file() {
                 return Err(SliceLoadError::MissingWasmBinary {
                     slice_id: manifest.id,

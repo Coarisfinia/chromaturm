@@ -45,6 +45,12 @@ use lib_ui_contract::UiTreeUpdatedEvent;
 pub const SLICE_ID: &str = "slice-inventory";
 
 impl Slice for InventorySlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        lib_render_desc::Visuals {
+            materials: crate::material_defs(),
+            ..Default::default()
+        }
+    }
     fn id(&self) -> &'static str {
         SLICE_ID
     }

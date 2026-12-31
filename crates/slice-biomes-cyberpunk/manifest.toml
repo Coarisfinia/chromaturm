@@ -1,3 +1,4 @@
+mount_order = 170
 id = "slice-biomes-cyberpunk"
 version = "0.1.0"
 description = "Cyberpunk multi-stratum biomes (Skyline to Geothermal Core) and modular room prefabs registered via lib-worldgen-contract"

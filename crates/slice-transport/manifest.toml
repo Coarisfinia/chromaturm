@@ -1,3 +1,4 @@
+mount_order = 140
 id = "slice-transport"
 version = "0.1.0"
 description = "Background -Z vertical transport layer: Mag-Rail grav-poles, translucent Pneumatic Transit Tubes, and open Industrial Freight Lifts"

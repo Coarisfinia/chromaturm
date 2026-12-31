@@ -1,9 +1,7 @@
-use chromaturm_core::{Simulation, VoxelPos};
-use slice_transport::MAT_ACRYLIC_GLASS;
-use slice_voxel_build::{
-    DesignateBuild, MAT_CATWALK_GRATE, MAT_CHROME_STEEL, MAT_NEON_AMBER, MAT_NEON_CONCRETE,
-    MAT_NEON_CYAN, MAT_NEON_MAGENTA,
-};
+use crate::ScenarioHost;
+use chromaturm_slice_sdk::{build::DesignateBuild, *};
+use lib_inventory_contract::presets::*;
+use lib_render_desc::slots::*;
 
 /// Dispatches `DesignateBuild` contracts for the 22-wide, 4-story cyberpunk tower (`x = 0..=21`).
 ///
@@ -12,7 +10,7 @@ use slice_voxel_build::{
 /// - Floor 2 (Mid-Tower Capsule Flats): `y = 9..=13`, 6 tiles deep (`z = 0..=5`) with rear windows.
 /// - Floor 3 (Rooftop Terrace): `y = 14..=17`, 6 tiles deep (`z = 0..=5`), open to Acid Rain.
 /// - Front facade wall built at `z = 6` (`y = 0..=14`), auto-culled by `front_cutaway_z = Some(5)`.
-pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
+pub(super) fn dispatch_tower_25d_voxels(sim: &mut impl ScenarioHost) {
     let mut designate = |pos: VoxelPos, material| {
         sim.dispatch_contract_command(&DesignateBuild { pos, material });
     };
@@ -310,24 +308,20 @@ pub(super) fn dispatch_tower_25d_voxels(sim: &mut Simulation) {
 
 /// Equips the focused showcase runner in the 2.5D tower diorama with multi-material gear.
 pub fn equip_tower_showcase_gear(
-    sim: &mut chromaturm_core::Simulation,
-    runner: chromaturm_core::EntityId,
+    sim: &mut impl ScenarioHost,
+    runner: chromaturm_slice_sdk::EntityId,
 ) {
     use lib_inventory_contract::{
         EntityLocation, EquipItemCmd, MAT_STEEL, MaterialComposition, RegisterItemCmd,
         StoreInContainerCmd,
     };
     use lib_render_desc::{SocketId, SocketZone};
-    use slice_inventory::{
-        ballistic_vest_equipment_spec, courier_pack_equipment_spec,
-        fingerless_gloves_equipment_spec,
-    };
 
     let (vest_id, pack_id, gloves_id, kit_id) = (
-        chromaturm_core::EntityId::from_u64(0x7000_0001),
-        chromaturm_core::EntityId::from_u64(0x7000_0002),
-        chromaturm_core::EntityId::from_u64(0x7000_0003),
-        chromaturm_core::EntityId::from_u64(0x7000_0004),
+        chromaturm_slice_sdk::EntityId::from_u64(0x7000_0001),
+        chromaturm_slice_sdk::EntityId::from_u64(0x7000_0002),
+        chromaturm_slice_sdk::EntityId::from_u64(0x7000_0003),
+        chromaturm_slice_sdk::EntityId::from_u64(0x7000_0004),
     );
     let vest = ballistic_vest_equipment_spec();
     let pack = courier_pack_equipment_spec();
@@ -395,7 +389,10 @@ pub fn equip_tower_showcase_gear(
 }
 
 /// Enqueues showcase colony jobs for the right-docked `JOBS` HUD panel.
-pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromaturm_core::EntityId) {
+pub(super) fn enqueue_tower_showcase_jobs(
+    sim: &mut impl ScenarioHost,
+    vender: chromaturm_slice_sdk::EntityId,
+) {
     use lib_jobs_contract::{EnqueueJobCmd, JobId, JobKind, JobPriority, JobSpec};
     sim.dispatch_contract_command(&EnqueueJobCmd {
         spec: JobSpec {
@@ -425,8 +422,8 @@ pub(super) fn enqueue_tower_showcase_jobs(sim: &mut Simulation, vender: chromatu
 
 /// Seeds realistic showcase provenance lineage entries on the focused runner.
 pub(super) fn seed_tower_showcase_provenance(
-    sim: &mut Simulation,
-    runner: chromaturm_core::EntityId,
+    sim: &mut impl ScenarioHost,
+    runner: chromaturm_slice_sdk::EntityId,
 ) {
     use lib_provenance_contract::{
         AssignEntityNameCmd, EntityArchetype, ProvenanceEventKind, RecordProvenanceCmd,
@@ -456,11 +453,10 @@ pub(super) fn seed_tower_showcase_provenance(
 
 /// Registers Floor 1 Ancient & Floor 3 Living Megacorp vending units with `slice-vending`.
 pub(super) fn seed_tower_showcase_vending(
-    sim: &mut Simulation,
-    ancient_id: chromaturm_core::EntityId,
-    living_id: Option<chromaturm_core::EntityId>,
+    sim: &mut impl ScenarioHost,
+    ancient_id: chromaturm_slice_sdk::EntityId,
+    living_id: Option<chromaturm_slice_sdk::EntityId>,
 ) {
-    use chromaturm_core::EntityId;
     use lib_firmware_contract::{EmitterSourceKind, FirmwareStrain, RegisterFirmwareEmitterCmd};
     use lib_inventory_contract::EntityLocation;
     use lib_vending_contract::{RegisterVendingMachineCmd, VendingMachineKind, VendingStockItem};

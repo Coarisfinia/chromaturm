@@ -19,3 +19,5 @@ pub use state::{CachedPawnPath, MovementSlice, voxel_to_chunk_coord};
 
 #[cfg(test)]
 mod movement_tests;
+
+mod content;

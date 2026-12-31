@@ -1,0 +1,24 @@
+[package]
+name = "lib-scenario-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
+lib-disassembly-contract.workspace = true
+lib-door-contract.workspace = true
+lib-factions-contract.workspace = true
+lib-firmware-contract.workspace = true
+lib-inventory-contract.workspace = true
+lib-jobs-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-stat-contract.workspace = true
+lib-transport-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-vending-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[lints]
+workspace = true

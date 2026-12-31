@@ -33,3 +33,20 @@ pub use rig::{
 pub use weather::{
     WEATHER_VISUAL_KEY_ID, WEATHER_VISUAL_KEY_NAMESPACE, WeatherVisualPhase, WeatherVisualState,
 };
+
+pub mod slots;
+/// Optional descriptors contributed at the WASI Describe handshake.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Visuals {
+    pub materials: Vec<(MaterialId, MaterialDef)>,
+    pub prefabs: VoxelPrefabRegistry,
+}
+
+impl Visuals {
+    pub fn encode(&self) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec(self)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        serde_json::from_slice(bytes)
+    }
+}

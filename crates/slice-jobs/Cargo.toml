@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice managing the colony job queue, pawn work priorities, atomic target reservations, and pre-task opportunity hooks"
 
+[[bin]]
+name = "slice_jobs"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-jobs-contract.workspace = true

@@ -1,8 +1,8 @@
 use lib_render_desc::{MaterialDef, MaterialId, SurfacePattern};
 
 /// Material palette IDs owned by `slice-acid-rain`.
-pub const MAT_ACID_GREEN: MaterialId = 9;
-pub const MAT_ACID_RAIN_STREAK: MaterialId = 10;
+pub use lib_render_desc::slots::MAT_ACID_GREEN;
+pub use lib_render_desc::slots::MAT_ACID_RAIN_STREAK;
 
 /// Returns data-driven [`MaterialDef`] descriptors owned by `slice-acid-rain`.
 pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
@@ -41,3 +41,5 @@ pub const ELEMENT_RAIN_COLLECTOR: &str = "slice_acid_rain:rain_collector";
 
 /// Canonical element ID for the acid-rain puddle environmental hazard prop.
 pub const ELEMENT_ACID_PUDDLE: &str = "slice_acid_rain:acid_puddle";
+
+pub(crate) mod visuals;

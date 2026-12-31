@@ -23,7 +23,7 @@ pub struct ExpressionSlot {
 /// Core-owned domain-agnostic metadata for a live entity.
 ///
 /// Gameplay-specific stats (such as colonist needs) are owned exclusively by
-/// their vertical slices (`slice-needs`) in Tier 2/3 rather than mirrored here.
+/// their vertical slices in Tier 2/3 rather than mirrored here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRecord {
     pub id: EntityId,

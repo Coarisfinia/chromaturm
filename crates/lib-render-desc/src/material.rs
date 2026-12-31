@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 pub type MaterialId = u16;
 
 /// Procedural surface shading pattern applied by the voxel renderer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 pub enum SurfacePattern {
     /// Matte beveled voxel block.
     #[default]
@@ -34,7 +36,7 @@ pub enum SurfacePattern {
 }
 
 /// Complete surface appearance descriptor for a single voxel [`MaterialId`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct MaterialDef {
     /// Linear RGB base diffuse albedo.
     pub albedo: [f32; 3],
@@ -92,7 +94,7 @@ impl Default for MaterialDef {
 }
 
 /// Semantic material ID bindings used by the renderer for procedural VFX (sparks & rain).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectMaterials {
     pub spark_core: MaterialId,
     pub spark_trail: MaterialId,
@@ -136,7 +138,7 @@ impl Default for EffectMaterials {
 }
 
 /// Data-driven voxel material registry queried by the mesher and renderer.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct MaterialPalette {
     materials: BTreeMap<MaterialId, MaterialDef>,
     fallback: MaterialDef,

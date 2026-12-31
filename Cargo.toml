@@ -12,6 +12,7 @@ members = [
     "crates/lib-provenance-contract",
     "crates/lib-render-desc",
     "crates/lib-slice-sdk",
+    "crates/lib-scenario-contract",
     "crates/lib-stat-contract",
     "crates/lib-transit-contract",
     "crates/lib-transport-contract",
@@ -56,6 +57,10 @@ edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
+slice-stat-mood = { path = "crates/slice-stat-mood", version = "0.1.0" }
+slice-stat-thirst = { path = "crates/slice-stat-thirst", version = "0.1.0" }
+slice-coffee = { path = "crates/slice-coffee", version = "0.1.0" }
+lib-scenario-contract = { path = "crates/lib-scenario-contract", version = "0.1.0" }
 lib-common-sense-contract = { path = "crates/lib-common-sense-contract", version = "0.1.0" }
 lib-crypto = { path = "crates/lib-crypto", version = "0.1.0" }
 lib-disassembly-contract = { path = "crates/lib-disassembly-contract", version = "0.1.0" }
@@ -82,13 +87,9 @@ slice-faulty-vending = { path = "crates/slice-faulty-vending", version = "0.1.0"
 slice-acid-rain = { path = "crates/slice-acid-rain", version = "0.1.0" }
 slice-pawn-stats = { path = "crates/slice-pawn-stats", version = "0.1.0" }
 slice-stat-baseline = { path = "crates/slice-stat-baseline", version = "0.1.0" }
-slice-stat-mood = { path = "crates/slice-stat-mood", version = "0.1.0" }
-slice-stat-thirst = { path = "crates/slice-stat-thirst", version = "0.1.0" }
 slice-nanomesh = { path = "crates/slice-nanomesh", version = "0.1.0" }
-slice-coffee = { path = "crates/slice-coffee", version = "0.1.0" }
 slice-anatomy = { path = "crates/slice-anatomy", version = "0.1.0" }
 slice-inventory = { path = "crates/slice-inventory", version = "0.1.0" }
-slice-transport = { path = "crates/slice-transport", version = "0.1.0" }
 slice-ui-base = { path = "crates/slice-ui-base", version = "0.1.0" }
 slice-worldgen = { path = "crates/slice-worldgen", version = "0.1.0" }
 slice-biomes-cyberpunk = { path = "crates/slice-biomes-cyberpunk", version = "0.1.0" }

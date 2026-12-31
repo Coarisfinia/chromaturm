@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing Firmware & Signal Ecology (GitHub Issue #32)"
 
+[[bin]]
+name = "slice_firmware"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-firmware-contract.workspace = true

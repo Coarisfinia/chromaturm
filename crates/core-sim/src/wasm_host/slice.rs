@@ -26,6 +26,7 @@ pub struct WasmtimeSlice {
     contract_subscriptions: Vec<ContractTopic>,
     handled_contract_commands: Vec<ContractTopic>,
     registered_elements: Vec<ElementRegistration>,
+    visuals: lib_render_desc::Visuals,
     ctx: Arc<WasmSliceEngineCtx>,
     pub(super) state: Mutex<WasmSliceRuntimeState>,
 }
@@ -94,6 +95,12 @@ impl WasmtimeSlice {
             contract_subscriptions: intern_topics(meta.contract_subscriptions),
             handled_contract_commands: intern_topics(meta.handled_contract_commands),
             registered_elements: meta.registered_elements,
+            visuals: lib_render_desc::Visuals::decode(&meta.visuals).map_err(|e| {
+                HostError::InstantiationFailed {
+                    slice_id: expected_slice_id.into(),
+                    reason: format!("invalid visual descriptors: {e}"),
+                }
+            })?,
             ctx,
             state: Mutex::new(WasmSliceRuntimeState {
                 snapshot: meta.initial_snapshot,
@@ -141,9 +148,31 @@ impl WasmtimeSlice {
 
     /// Explicitly re-enables a previously auto-disabled slice and clears `last_error`.
     pub fn re_enable(&mut self) {
+        let snapshot = match self.state.lock() {
+            Ok(guard) if guard.disabled => guard.snapshot.clone(),
+            _ => return,
+        };
+        // A trapped component cannot resume. Recreate its store before loading
+        // the last completed checkpoint and keep it disabled on recovery failure.
+        if let Ok(mut session) = self.ctx.session.lock() {
+            *session = None;
+        } else {
+            return;
+        }
+        let restored = self.load(snapshot);
         if let Ok(mut guard) = self.state.lock() {
-            guard.disabled = false;
-            guard.last_error = None;
+            match restored {
+                Ok(()) => {
+                    guard.disabled = false;
+                    guard.last_error = None;
+                }
+                Err(e) => {
+                    guard.last_error = Some(HostError::ExecutionFailed {
+                        slice_id: self.id.into(),
+                        reason: e.to_string(),
+                    })
+                }
+            }
         }
     }
 
@@ -156,7 +185,7 @@ impl WasmtimeSlice {
         query: &dyn WorldQuery,
         store: &mut dyn RawTypedStore,
     ) -> Result<TickOutput, HostError> {
-        let current_snapshot = {
+        {
             let mut guard = self.state.lock().map_err(|_| HostError::ExecutionFailed {
                 slice_id: self.id.to_string(),
                 reason: "WasmtimeSlice state lock poisoned".to_string(),
@@ -170,11 +199,10 @@ impl WasmtimeSlice {
                     }
                 }));
             }
-            guard.snapshot.clone()
-        };
+        }
 
         let req = HostToGuest::OnTick {
-            state_snapshot: current_snapshot,
+            state_snapshot: Snapshot::empty(0),
             tick,
             events: events.to_vec(),
         };
@@ -232,6 +260,10 @@ impl WasmtimeSlice {
 }
 
 impl Slice for WasmtimeSlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        self.visuals.clone()
+    }
+
     fn id(&self) -> &'static str {
         self.id
     }
@@ -257,14 +289,8 @@ impl Slice for WasmtimeSlice {
     }
 
     fn on_load(&mut self, store: &mut dyn RawTypedStore) -> Result<(), SliceError> {
-        let current_snapshot = self
-            .state
-            .lock()
-            .map_err(|_| SliceError::new("WasmtimeSlice state lock poisoned"))?
-            .snapshot
-            .clone();
         let req = HostToGuest::OnLoad {
-            state_snapshot: current_snapshot,
+            state_snapshot: Snapshot::empty(0),
         };
         let (resp, fuel, _) = self
             .ctx
@@ -291,7 +317,7 @@ impl Slice for WasmtimeSlice {
     fn on_unload(&mut self) {
         if let Ok(guard) = self.state.lock() {
             let req = HostToGuest::OnUnload {
-                state_snapshot: guard.snapshot.clone(),
+                state_snapshot: Snapshot::empty(0),
             };
             drop(guard);
             let _ = self.ctx.execute_rpc(&req, None, None);
@@ -323,40 +349,35 @@ impl Slice for WasmtimeSlice {
     }
 
     fn save(&self) -> Result<Snapshot, SliceError> {
-        let current_snapshot = self
+        let snapshot = self
             .state
             .lock()
             .map_err(|_| SliceError::new("WasmtimeSlice state lock poisoned"))?
             .snapshot
             .clone();
+        // Nonempty checkpoints were encoded by the guest after its last mutation.
+        // An empty checkpoint may also signal an encoding error. Ask the guest
+        // directly in that case so save failures propagate to the caller.
+        if !snapshot.payload.is_empty() {
+            return Ok(snapshot);
+        }
         let req = HostToGuest::Save {
-            state_snapshot: current_snapshot,
+            state_snapshot: Snapshot::empty(0),
         };
-        let (resp, fuel, _) = self
+        match self
             .ctx
             .execute_rpc(&req, None, None)
-            .map_err(|e| SliceError::new(e.to_string()))?;
-        if let Ok(mut guard) = self.state.lock() {
-            guard.last_fuel_consumed = fuel;
-            guard.total_fuel_consumed = guard.total_fuel_consumed.saturating_add(fuel);
-        }
-        match resp {
-            GuestToHost::SaveResult(res) => res.map_err(SliceError::new),
-            other => Err(SliceError::new(format!(
-                "unexpected guest response to Save: {other:?}"
-            ))),
+            .map_err(|e| SliceError::new(e.to_string()))?
+            .0
+        {
+            GuestToHost::SaveResult(result) => result.map_err(SliceError::new),
+            _ => Err(SliceError::new("unexpected guest response to Save")),
         }
     }
 
     fn load(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
-        let current_snapshot = self
-            .state
-            .lock()
-            .map_err(|_| SliceError::new("WasmtimeSlice state lock poisoned"))?
-            .snapshot
-            .clone();
         let req = HostToGuest::Load {
-            state_snapshot: current_snapshot,
+            state_snapshot: Snapshot::empty(0),
             incoming: snapshot,
         };
         let (resp, fuel, _) = self

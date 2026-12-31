@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Cyberpunk content slice registering Chromaturm's 5 vertical strata, horizontal district biomes, and modular room prefabs purely via lib-worldgen-contract"
 
+[[bin]]
+name = "slice_biomes_cyberpunk"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-worldgen-contract.workspace = true

@@ -1,3 +1,4 @@
+mount_order = 110
 id = "slice-coffee"
 version = "0.1.0"
 description = "Canned synth-coffee slice: registers slice_coffee:caffeinated, reacts to vending dispenses with caffeine spike, temporary +Tempo/-Stability/+Mood tradeoff modifiers, and ExpressionId::Caffeinated"

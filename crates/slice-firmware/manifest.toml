@@ -1,3 +1,4 @@
+mount_order = 230
 id = "slice-firmware"
 version = "0.1.0"
 description = "Firmware & Signal Ecology: wireless rogue firmware contagion, OLED Holo-Faceplate corruption, live Netrunner patching, and friendly chrome overclocking"

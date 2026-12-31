@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Data-driven deterministic procedural worldgen slice: multi-layer horizontal+vertical biomes, hybrid strata noise + modular room prefabs, 2.5D fog-of-war, and lazy modified-chunk tracking"
 
+[[bin]]
+name = "slice_worldgen"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-door-contract.workspace = true

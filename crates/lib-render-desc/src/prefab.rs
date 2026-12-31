@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use crate::material::MaterialId;
 
 /// Pure zero-dependency expression visual slot mirroring colonist face/visor states.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 #[repr(u8)]
 pub enum ExpressionVisual {
     #[default]
@@ -21,7 +23,7 @@ pub enum ExpressionVisual {
 }
 
 /// Visual appearance for an expression-responsive visor & optional overhead alert pip.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct VisorStyle {
     pub material: MaterialId,
     pub light_rgb: [f32; 3],
@@ -41,7 +43,7 @@ impl Default for VisorStyle {
 }
 
 /// Lookup table mapping [`ExpressionVisual`] states to visor material & light colors.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct ExpressionVisorTable {
     pub neutral: VisorStyle,
     pub happy: VisorStyle,
@@ -93,7 +95,7 @@ impl Default for ExpressionVisorTable {
 }
 
 /// Material source for one box inside a [`VoxelPrefab`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoxMaterial {
     /// Fixed [`MaterialId`] resolved through [`crate::MaterialPalette`].
     Fixed(MaterialId),
@@ -104,7 +106,7 @@ pub enum BoxMaterial {
 }
 
 /// One axis-aligned blocky voxel box in local entity space (`[min, max]`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct VoxelBoxSpec {
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -138,14 +140,14 @@ impl VoxelBoxSpec {
 }
 
 /// Color source for a point light attached to a [`VoxelPrefab`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum LightColorSource {
     Fixed([f32; 3]),
     ExpressionVisor,
 }
 
 /// Optional point light emitted by a [`VoxelPrefab`] relative to the entity's position.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct PrefabLightSpec {
     pub offset: [f32; 3],
     pub color: LightColorSource,
@@ -154,7 +156,7 @@ pub struct PrefabLightSpec {
 }
 
 /// Complete simple blocky voxel assembly for an entity element ID or tag.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct VoxelPrefab {
     /// Always-visible local-space voxel boxes.
     pub boxes: Vec<VoxelBoxSpec>,
@@ -186,7 +188,7 @@ impl VoxelPrefab {
 }
 
 /// Data-driven registry mapping element IDs and typed tags to [`VoxelPrefab`] assemblies.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct VoxelPrefabRegistry {
     by_element_id: BTreeMap<String, VoxelPrefab>,
     by_tag: BTreeMap<String, VoxelPrefab>,
@@ -206,6 +208,11 @@ impl VoxelPrefabRegistry {
             by_tag: BTreeMap::new(),
             fallback,
         }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.by_element_id.extend(other.by_element_id);
+        self.by_tag.extend(other.by_tag);
     }
 
     pub fn set_fallback(&mut self, fallback: VoxelPrefab) {

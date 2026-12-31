@@ -291,6 +291,24 @@ fn live_wasip3_slices_discover_verify_compile_and_execute_on_tick_save_load() {
     let snap = chromaturm_core::Slice::save(&wasm_slice).expect("guest save() via Wasmtime");
     assert_eq!(snap.schema_version, 2);
     chromaturm_core::Slice::load(&mut wasm_slice, snap).expect("guest load() via Wasmtime");
+    // A snapshot omits the transient placement budget. Recreating the guest for
+    // every bus pass would place six voxels in tick 1 instead of the allowed four.
+    let mut store = InMemoryTypedStore::new();
+    let mut scoped = store.scoped("slice-voxel-build");
+    for (tick, positions, expected) in [(1, 0..3, 3), (1, 3..6, 1), (2, 0..0, 2)] {
+        let events: Vec<_> = positions
+            .map(|x| {
+                CoreEvent::ContractCommand(encode_designate_build_envelope(
+                    VoxelPos::new(x, 1, 2),
+                    3,
+                ))
+            })
+            .collect();
+        let output = wasm_slice
+            .invoke_tick_checked(tick, &events, &EmptyWorldQuery, &mut scoped)
+            .unwrap();
+        assert_eq!(output.commands.len(), expected);
+    }
     assert!(
         wasm_slice.total_fuel_consumed() > 0,
         "real WASI 0.3 execution must consume measurable Wasmtime fuel"

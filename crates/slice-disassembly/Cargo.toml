@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing dynamic field disassembly & assembly (no bench required), derived Assembly skill, tool implants, and multi-material scrap yields"
 
+[[bin]]
+name = "slice_disassembly"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-disassembly-contract.workspace = true

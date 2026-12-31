@@ -42,3 +42,5 @@ pub const fn entity_inventory_snapshot_key(pawn: EntityId) -> TypedKey<PawnInven
 /// Tier 3 [`TypedKey`] publishing all world-placed items in [`WorldItemsSnapshot`].
 pub const WORLD_ITEMS_SNAPSHOT_KEY: TypedKey<WorldItemsSnapshot> =
     TypedKey::new(INVENTORY_NAMESPACE, u64::MAX - 1);
+
+pub mod presets;

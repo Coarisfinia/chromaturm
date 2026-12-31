@@ -58,6 +58,10 @@ impl WasmtimeSliceHost {
         config.wasm_component_model(true);
         config.wasm_component_model_async(true);
         config.consume_fuel(true);
+        config.cache(wasmtime::Cache::from_file(None).ok());
+        if cfg!(debug_assertions) {
+            config.cranelift_opt_level(wasmtime::OptLevel::None);
+        }
         config.epoch_interruption(true);
 
         let engine = Engine::new(&config).map_err(|err| HostError::InstantiationFailed {
@@ -138,6 +142,7 @@ impl WasmtimeSliceHost {
             runtime: Arc::clone(&self.runtime),
             epoch_ticker: Arc::clone(&self.epoch_ticker),
             command_pre,
+            session: Default::default(),
             scope: scope.clone(),
             limits,
         });

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing RimWorld-Common-Sense / Pick-Up-And-Haul opportunistic pawn AI, Shrink Ray auto-prep, and visibility/safety-gated opportunity rules"
 
+[[bin]]
+name = "slice_common_sense"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-common-sense-contract.workspace = true

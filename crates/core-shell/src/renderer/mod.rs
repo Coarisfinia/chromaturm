@@ -118,7 +118,7 @@ pub struct RenderFrameInput<'a> {
     pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
-    /// Optional immutable declarative HUD tree published by `slice-ui-base` (rendered via `egui`).
+    /// Optional immutable declarative HUD tree published on the event bus (rendered via `egui`).
     pub ui_tree: Option<&'a UiTree>,
 }
 

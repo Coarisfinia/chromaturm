@@ -1,3 +1,4 @@
+mount_order = 210
 id = "slice-provenance"
 version = "0.1.0"
 description = "Entity provenance history, deterministic cyberpunk name registry, and field jury-rigging salvage prosthetics"

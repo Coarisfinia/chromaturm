@@ -1,3 +1,5 @@
+mount_order = 10
+compact = true
 id = "slice-voxel-build"
 version = "0.1.0"
 description = "Tactile vertical voxel construction: shipping containers, neon concrete, catwalks"

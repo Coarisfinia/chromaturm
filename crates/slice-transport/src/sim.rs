@@ -12,6 +12,14 @@ use crate::content::{ELEMENT_FREIGHT_LIFT_CAGE, ELEMENT_MAG_RAIL_SPINE, ELEMENT_
 use crate::state::TransportSlice;
 
 impl Slice for TransportSlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        let mut out = lib_render_desc::Visuals {
+            materials: crate::material_defs(),
+            ..Default::default()
+        };
+        crate::content::visuals::register(&mut out.prefabs);
+        out
+    }
     fn id(&self) -> &'static str {
         "slice-transport"
     }

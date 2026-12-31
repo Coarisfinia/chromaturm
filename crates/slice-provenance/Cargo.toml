@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Uniform vertical slice implementing Entity Provenance History, Deterministic Cyberpunk Name Registry, and Field Jury-Rigging (GitHub Issue #31)"
 
+[[bin]]
+name = "slice_provenance"
+path = "src/main.rs"
+
 [dependencies]
 chromaturm-slice-sdk.workspace = true
 lib-disassembly-contract.workspace = true
