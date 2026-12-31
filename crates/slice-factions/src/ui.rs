@@ -106,7 +106,7 @@ pub fn project_factions_panel(snap: &FactionsSummarySnapshot) -> RegisterUiPanel
         owner_slice: SLICE_ID.into(),
         title: "FACTIONS".into(),
         dock: UiDock::Right,
-        order: 7,
+        order: 1,
         nodes,
     })
 }

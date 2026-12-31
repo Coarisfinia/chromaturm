@@ -1,7 +1,7 @@
 //! Lazy base hydration, fog/halo synchronization, and bidirectional NPC boundary crossing
 //! (`AbstractAsync <-> FullFidelity`, zero despawn/clone) for `slice-factions`.
 
-use chromaturm_slice_sdk::{RawTypedStore, TickOutput, TypedStore, VoxelPos};
+use chromaturm_slice_sdk::{RawTypedStore, TickOutput, TypedStore};
 use lib_factions_contract::{
     BaseHydratedEvent, BaseHydrationState, BoundaryDirection, DemoteNpcToAbstractSimCmd,
     FactionBaseId, NpcBoundaryCrossedEvent, NpcSimTier, PromoteNpcToFullSimCmd,
@@ -59,6 +59,32 @@ pub(super) fn hydrate_base_to(
                 });
             }
         }
+    } else {
+        for &npc_id in &garrison_ids {
+            let prev_tier = state
+                .npc_tiers
+                .get(&npc_id)
+                .map_or(NpcSimTier::FullFidelity, |r| r.tier);
+            state.npc_tiers.insert(
+                npc_id,
+                NpcTierRecord {
+                    entity_id: npc_id,
+                    tier: NpcSimTier::AbstractAsync,
+                    faction_id: Some(faction_id),
+                    home_base_id: Some(base_id),
+                    last_known_pos: entry_point,
+                },
+            );
+            if prev_tier != NpcSimTier::AbstractAsync {
+                out.push_contract_event(&NpcBoundaryCrossedEvent {
+                    entity_id: npc_id,
+                    direction: BoundaryDirection::DemoteToAbstract,
+                    previous_tier: prev_tier,
+                    new_tier: NpcSimTier::AbstractAsync,
+                    base_id: Some(base_id),
+                });
+            }
+        }
     }
 
     out.push_contract_event(&BaseHydratedEvent {
@@ -99,13 +125,15 @@ pub(super) fn handle_promote_npc(
         },
     );
 
-    out.push_contract_event(&NpcBoundaryCrossedEvent {
-        entity_id: cmd.entity_id,
-        direction: BoundaryDirection::PromoteToFull,
-        previous_tier,
-        new_tier: NpcSimTier::FullFidelity,
-        base_id: home_base_id,
-    });
+    if previous_tier != NpcSimTier::FullFidelity {
+        out.push_contract_event(&NpcBoundaryCrossedEvent {
+            entity_id: cmd.entity_id,
+            direction: BoundaryDirection::PromoteToFull,
+            previous_tier,
+            new_tier: NpcSimTier::FullFidelity,
+            base_id: home_base_id,
+        });
+    }
 }
 
 pub(super) fn handle_demote_npc(
@@ -113,19 +141,26 @@ pub(super) fn handle_demote_npc(
     cmd: DemoteNpcToAbstractSimCmd,
     out: &mut TickOutput,
 ) {
+    if !state.bases.contains_key(&cmd.base_id) {
+        return;
+    }
     let prev = state.npc_tiers.get(&cmd.entity_id).copied();
     let previous_tier = prev.map_or(NpcSimTier::FullFidelity, |r| r.tier);
 
-    let (faction_id, entry_point) = if let Some(base) = state.bases.get_mut(&cmd.base_id) {
+    // Prune from any previous base garrison if relocating to a different base.
+    if let Some(old_base_id) = prev.and_then(|r| r.home_base_id)
+        && old_base_id != cmd.base_id
+        && let Some(old_base) = state.bases.get_mut(&old_base_id)
+    {
+        old_base.garrison_ids.retain(|&id| id != cmd.entity_id);
+    }
+
+    let (faction_id, entry_point) = {
+        let base = state.bases.get_mut(&cmd.base_id).expect("checked above");
         if !base.garrison_ids.contains(&cmd.entity_id) {
             base.garrison_ids.push(cmd.entity_id);
         }
         (Some(base.faction_id), base.bounds.entry_point)
-    } else {
-        (
-            prev.and_then(|r| r.faction_id),
-            prev.map_or(VoxelPos::new(0, 0, 0), |r| r.last_known_pos),
-        )
     };
 
     state.npc_tiers.insert(
@@ -139,13 +174,30 @@ pub(super) fn handle_demote_npc(
         },
     );
 
-    out.push_contract_event(&NpcBoundaryCrossedEvent {
-        entity_id: cmd.entity_id,
-        direction: BoundaryDirection::DemoteToAbstract,
-        previous_tier,
-        new_tier: NpcSimTier::AbstractAsync,
-        base_id: Some(cmd.base_id),
-    });
+    if previous_tier != NpcSimTier::AbstractAsync {
+        out.push_contract_event(&NpcBoundaryCrossedEvent {
+            entity_id: cmd.entity_id,
+            direction: BoundaryDirection::DemoteToAbstract,
+            previous_tier,
+            new_tier: NpcSimTier::AbstractAsync,
+            base_id: Some(cmd.base_id),
+        });
+    }
+}
+
+pub(super) fn handle_entity_despawned(
+    state: &mut FactionsState,
+    dead: chromaturm_slice_sdk::EntityId,
+) {
+    state.npc_tiers.remove(&dead);
+    state.captive_pawns.retain(|&id| id != dead);
+    if state.elbow_blade_holder == Some(dead) {
+        state.elbow_blade_holder = None;
+        state.elbow_blade_mounted = false;
+    }
+    for base in state.bases.values_mut() {
+        base.garrison_ids.retain(|&id| id != dead);
+    }
 }
 
 pub(super) fn sync_bases_with_fog_and_halo(

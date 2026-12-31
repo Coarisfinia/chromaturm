@@ -101,7 +101,13 @@ impl FactionsSlice {
                 NpcSimTier::FullFidelity
             }
         };
-        for &garrison_id in &cmd.garrison_ids {
+        let mut deduped_garrison = Vec::with_capacity(cmd.garrison_ids.len());
+        for garrison_id in cmd.garrison_ids {
+            if !deduped_garrison.contains(&garrison_id) {
+                deduped_garrison.push(garrison_id);
+            }
+        }
+        for &garrison_id in &deduped_garrison {
             self.state.npc_tiers.insert(
                 garrison_id,
                 NpcTierRecord {
@@ -123,7 +129,7 @@ impl FactionsSlice {
                 faction_id: cmd.faction_id,
                 bounds: cmd.bounds,
                 hydration_state: cmd.initial_hydration,
-                garrison_ids: cmd.garrison_ids,
+                garrison_ids: deduped_garrison,
                 supplies: cmd.supplies,
                 morale: cmd.morale,
                 raid_readiness: cmd.raid_readiness,
@@ -350,6 +356,12 @@ impl Slice for FactionsSlice {
         store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
+
+        for event in events {
+            if let CoreEvent::EntityDespawned(dead) = event {
+                hydration::handle_entity_despawned(&mut self.state, *dead);
+            }
+        }
 
         // Mount starter ElbowBlade on the designated holder once discovered.
         if !self.state.elbow_blade_mounted {

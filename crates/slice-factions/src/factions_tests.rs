@@ -248,3 +248,47 @@ fn async_faction_pool_barrier_is_bit_deterministic_and_hydrates_cleanly() {
         NpcSimTier::FullFidelity
     );
 }
+
+#[test]
+fn entity_despawn_prunes_npc_tiers_garrisons_and_captives() {
+    let (mut sim, ids) = spawn_test_sim();
+    let victim = ids[0];
+    let fid = FactionId::new(301);
+    let bid = FactionBaseId::new(401);
+
+    sim.dispatch_contract_command(&RegisterFactionCmd {
+        faction_id: fid,
+        name: "Neon Hounds".into(),
+        kind: FactionKind::Gang,
+        initial_opinion: -10,
+        base_id: Some(bid),
+    });
+    sim.dispatch_contract_command(&RegisterFactionBaseCmd {
+        base_id: bid,
+        faction_id: fid,
+        bounds: BasePerimeterBounds::new(
+            VoxelPos::new(40, 4, 0),
+            VoxelPos::new(50, 10, 5),
+            VoxelPos::new(40, 5, 2),
+        ),
+        initial_hydration: BaseHydrationState::AbstractDormant,
+        garrison_ids: vec![victim, victim], // duplicate should be deduplicated
+        supplies: 50,
+        morale: 70,
+        raid_readiness: 20,
+    });
+    sim.sim_tick();
+
+    let before = sim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+    assert_eq!(before.base(bid).unwrap().garrison_ids.len(), 1);
+    assert_eq!(before.abstract_npc_count, 1);
+
+    sim.enqueue_command(CoreCommand::DespawnEntity(victim));
+    sim.sim_tick();
+
+    let after = sim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+    assert!(after.base(bid).unwrap().garrison_ids.is_empty());
+    assert_eq!(after.abstract_npc_count, 0);
+    assert_eq!(after.full_fidelity_npc_count, 0);
+    assert_ne!(after.elbow_blade_holder, Some(victim));
+}

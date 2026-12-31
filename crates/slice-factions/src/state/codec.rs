@@ -16,6 +16,24 @@ pub const SNAPSHOT_VERSION: u32 = 1;
 const MAX_NPC_TIER_RECORDS: usize = 4096;
 
 pub(super) fn encode_state(state: &FactionsState) -> Result<Snapshot, SliceError> {
+    if state.captive_pawns.len() > MAX_ENTITY_LIST_LEN {
+        return Err(SliceError::new("captive_pawns exceeds snapshot limit"));
+    }
+    if state.factions.len() > MAX_FACTIONS_IN_SNAPSHOT {
+        return Err(SliceError::new("faction count exceeds snapshot limit"));
+    }
+    if state.bases.len() > MAX_BASES_IN_SNAPSHOT {
+        return Err(SliceError::new("base count exceeds snapshot limit"));
+    }
+    if state.npc_tiers.len() > MAX_NPC_TIER_RECORDS {
+        return Err(SliceError::new("npc tier count exceeds snapshot limit"));
+    }
+    for b in state.bases.values() {
+        if b.garrison_ids.len() > MAX_GARRISON_IDS {
+            return Err(SliceError::new("garrison_ids exceeds snapshot limit"));
+        }
+    }
+
     let mut out = Vec::with_capacity(256);
     out.push(state.breakout_state.as_u8());
     write_entity_list(&mut out, &state.captive_pawns, MAX_ENTITY_LIST_LEN);
