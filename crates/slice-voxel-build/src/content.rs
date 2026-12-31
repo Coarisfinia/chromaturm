@@ -1,13 +1,12 @@
-use chromaturm_slice_sdk::VoxelMaterialId;
 use lib_render_desc::{MaterialDef, MaterialId, SurfacePattern};
 
+pub use lib_render_desc::slots::MAT_CATWALK_GRATE;
+pub use lib_render_desc::slots::MAT_CHROME_STEEL;
+pub use lib_render_desc::slots::MAT_NEON_AMBER;
 /// Material IDs used by the vertical slice zero rooftop apartment scene.
-pub const MAT_NEON_CONCRETE: VoxelMaterialId = 1;
-pub const MAT_CATWALK_GRATE: VoxelMaterialId = 2;
-pub const MAT_NEON_CYAN: VoxelMaterialId = 3;
-pub const MAT_NEON_MAGENTA: VoxelMaterialId = 4;
-pub const MAT_CHROME_STEEL: VoxelMaterialId = 5;
-pub const MAT_NEON_AMBER: VoxelMaterialId = 6;
+pub use lib_render_desc::slots::MAT_NEON_CONCRETE;
+pub use lib_render_desc::slots::MAT_NEON_CYAN;
+pub use lib_render_desc::slots::MAT_NEON_MAGENTA;
 
 /// Returns data-driven [`MaterialDef`] descriptors owned by `slice-voxel-build`.
 pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {

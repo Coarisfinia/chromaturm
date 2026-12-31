@@ -1,3 +1,4 @@
+mount_order = 240
 id = "slice-doors"
 version = "0.1.0"
 description = "Interactive Doors & Fog-of-War Reveal: passability-blocking doors, pawn-ordered toggling via slice-jobs, and instant exterior fog reveal"

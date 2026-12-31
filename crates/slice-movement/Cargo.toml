@@ -13,6 +13,7 @@ name = "slice_movement"
 path = "src/main.rs"
 
 [dependencies]
+lib-render-desc.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-stat-contract.workspace = true
 lib-transport-contract.workspace = true

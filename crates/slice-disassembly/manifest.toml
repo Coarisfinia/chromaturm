@@ -1,3 +1,4 @@
+mount_order = 190
 id = "slice-disassembly"
 version = "0.1.0"
 description = "Dynamic field disassembly & assembly derived from Tempo, Assembly XP, tool implants, and intact hands/fingers (no bench required)"

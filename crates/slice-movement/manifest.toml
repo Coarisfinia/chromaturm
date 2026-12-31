@@ -1,3 +1,5 @@
+mount_order = 20
+compact = true
 id = "slice-movement"
 version = "0.1.0"
 description = "Colonist locomotion and target-seeking movement slice"

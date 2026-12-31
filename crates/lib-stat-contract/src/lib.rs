@@ -51,3 +51,5 @@ pub use events::{
 
 #[cfg(test)]
 mod tests;
+
+pub mod augment;

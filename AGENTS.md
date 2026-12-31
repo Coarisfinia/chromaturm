@@ -26,7 +26,8 @@
   - `crates/lib-*` may **never** import `core-*`, `slice-*`, or `app-*` (only other `lib-*` if needed).
   - `crates/core-*` (`core-sim`, `core-shell`) may **never** import any `slice-*` or `app-*` crate (in `[dependencies]`, `[build-dependencies]`, or `[dev-dependencies]`); `core-sim` may never import `core-shell`.
   - `crates/slice-*` may **never** import `core-*` or `app-*` in `[dependencies]` or `[build-dependencies]` (dev-dep on `core-sim` only for headless integration tests); both `core-*` and `slice-*` **may** import `lib-*` crates.
-  - Any native dev-mode slice wiring (before dynamic WASI `.wasm` loading) belongs strictly in the thin binary composition root (`crates/app-*`), never inside `core-*` or `lib-*`.
+  - Production code in core-sim, core-shell, and app-chromaturm is strictly slice-agnostic. Never name or depend on any slice-* crate. Discover WASI components by manifest. Only application tests may use native slice dev-dependencies.
+  - Hardcoded slice enumerations are banned throughout production Rust. CI enforces chromaturm-cli check-no-slice-lists through check-all.
 - **Canonical horizontal slice layout & 500-LOC cap (enforced by `crates/core-sim/tests/workspace_hygiene.rs`):**
   - Every `crates/slice-*` must have `manifest.toml`, `src/lib.rs` (thin wiring + `Slice` impl), and `src/main.rs` (uniform WASI 0.3 entry point). Any additional top-level modules under `crates/slice-*/src/` MUST belong strictly to `{sim, state, content, ui}` (`.rs` or non-empty dir) plus optional `*_tests.rs` / `tests.rs` unit tests; omit unused modules (no empty boilerplate).
   - Every non-test `.rs` file under `crates/*/src/**/*.rs` (excluding `*_tests.rs` and `tests.rs`) must be **≤ 500 lines**. Split large production modules into cohesive submodules and extract large inline `#[cfg(test)]` blocks to sibling `*_tests.rs` / `tests.rs` or `tests/`.

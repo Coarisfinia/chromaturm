@@ -20,7 +20,7 @@ use crate::types::{
 pub const MAX_WIRE_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// Wire protocol version checked on every handshake.
-pub const WIRE_PROTOCOL_VERSION: u32 = 1;
+pub const WIRE_PROTOCOL_VERSION: u32 = 3;
 
 /// Owned wire form of [`ContractTopic`] (since `ContractTopic` holds `&'static str`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +49,7 @@ pub struct SliceWireMetadata {
     pub handled_contract_commands: Vec<OwnedContractTopic>,
     pub registered_elements: Vec<ElementRegistration>,
     pub initial_snapshot: Snapshot,
+    pub visuals: Vec<u8>,
 }
 
 /// Host -> Guest RPC request frame.
@@ -95,6 +96,7 @@ pub enum GuestToHost {
         state_snapshot: Snapshot,
     },
     OnUnloadAck,
+    CheckpointFailed(String),
     QueryRequest(WorldQueryRequest),
     StoreRequest(StoreWireRequest),
 }

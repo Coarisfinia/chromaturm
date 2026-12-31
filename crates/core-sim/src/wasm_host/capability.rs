@@ -9,6 +9,7 @@ use super::CapabilityDeniedError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasiCapabilityScope {
     pub slice_id: String,
+    pub scenario: Option<String>,
     /// Implicit sandboxed directory always granted (`fs:isolated`).
     pub isolated_dir: PathBuf,
     pub allowed_domains: BTreeSet<String>,
@@ -27,6 +28,7 @@ impl WasiCapabilityScope {
     ) -> Self {
         let mut scope = Self {
             slice_id: slice_id.into(),
+            scenario: None,
             isolated_dir: sanitize_capability_root(&isolated_dir).unwrap_or_default(),
             allowed_domains: BTreeSet::new(),
             allow_network_full: false,

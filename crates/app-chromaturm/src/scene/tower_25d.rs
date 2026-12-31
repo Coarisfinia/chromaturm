@@ -1,59 +1,12 @@
-use chromaturm_core::{
-    CoreCommand, DispenseItemCmd, Simulation, SimulationConfig, SpawnEntityCmd, Transform,
-    TypedStore, Vec3, VoxelPos,
+use super::RooftopDemoScene;
+use super::{
+    STREET_REVEAL_MAX, STREET_REVEAL_MIN, tower_25d_street::build_tower_25d_accent_lights,
 };
+use chromaturm_core::{Simulation, SimulationConfig, TypedStore};
 use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
 use chromaturm_shell::renderer::{Camera, CameraPreset};
-use lib_render_desc::WeatherVisualState;
-use lib_stat_contract::anatomy::tags as anatomy_tags;
-use lib_stat_contract::tags::{HEALTH, TEMPO};
-use lib_stat_contract::{ApplyStatModifierCmd, SetRigAttachmentCmd, SetStatCmd};
-use lib_ui_contract::{SelectPawnCmd, ToggleExpandCmd, UI_TREE_KEY};
-use lib_worldgen_contract::{GenerateRegionCmd, RevealFogCmd, WorldSeed};
-use slice_acid_rain::{
-    AcidRainConfig, AcidRainSlice, ELEMENT_ACID_PUDDLE, ELEMENT_RAIN_COLLECTOR, WEATHER_STATE_KEY,
-};
-use slice_anatomy::AnatomySlice;
-use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
-use slice_coffee::{ELEMENT_CANNED_COFFEE, build_coffee_slice};
-use slice_common_sense::CommonSenseSlice;
-use slice_disassembly::{ASSEMBLY_XP, DisassemblySlice, WRIST_TORCH_HP};
-use slice_doors::{DoorsSlice, ELEMENT_EXTERIOR_DOOR};
-use slice_factions::FactionsSlice;
-use slice_faulty_vending::FaultyVendingSlice;
-use slice_firmware::FirmwareSlice;
-use slice_foreground_transit::ForegroundTransitSlice;
-use slice_inventory::InventorySlice;
-use slice_jobs::JobsSlice;
-use slice_movement::{MovementSlice, SetMoveTarget};
-use slice_nanomesh::{NANOMESH_ACTIVE, build_nanomesh_slice, nanomesh_forearm_blade_attachment};
-use slice_needs::NeedsSlice;
-use slice_pawn_stats::PawnStatsSlice;
-use slice_provenance::ProvenanceSlice;
-use slice_stat_baseline::build_baseline_stats_slice;
-use slice_stat_mood::StatMoodSlice;
-use slice_stat_thirst::StatThirstSlice;
-use slice_transport::{
-    ELEMENT_FREIGHT_LIFT_CAGE, ELEMENT_MAG_RAIL_SPINE, ELEMENT_PNEUMATIC_TUBE,
-    RegisterTransportShaftCmd, TransportShaftKind, TransportSlice,
-};
-use slice_ui_base::UiBaseSlice;
-use slice_vending::VendingSlice;
-use slice_voxel_build::VoxelBuildSlice;
-use slice_worldgen::WorldgenSlice;
-
-use super::RooftopDemoScene;
-use super::tower_25d_street::{
-    STREET_REVEAL_MAX, STREET_REVEAL_MIN, build_tower_25d_accent_lights,
-    configure_exit_door_and_initial_fog, dispatch_cyberpunk_street_voxels,
-    seed_tower_showcase_factions,
-};
-use super::tower_25d_voxels::{
-    dispatch_tower_25d_voxels, enqueue_tower_showcase_jobs, equip_tower_showcase_gear,
-    seed_tower_showcase_provenance, seed_tower_showcase_vending,
-};
-use crate::catalog::{build_material_palette, build_prefab_registry};
+use lib_ui_contract::UI_TREE_KEY;
 
 /// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
 ///
@@ -85,12 +38,26 @@ pub fn camera_for_tower_25d_preset(preset: CameraPreset) -> Camera {
 }
 
 /// Builds the 4-story, 22-tile-wide 2.5D side-view cyberpunk tower diorama (`--tower-25d`),
-/// driven by all 23 uniform vertical slices via the Central Event Bus.
+/// driven by discovered components via the Central Event Bus.
 pub fn build_tower_25d_scene(
     initial_cutaway_y: i32,
     camera_preset: CameraPreset,
     acid_rain: bool,
-) -> RooftopDemoScene {
+) -> Result<RooftopDemoScene, crate::runtime::Error> {
+    build_tower_25d_scene_with_catalog(
+        initial_cutaway_y,
+        camera_preset,
+        acid_rain,
+        crate::runtime::catalog("tower", acid_rain)?,
+    )
+}
+
+pub fn build_tower_25d_scene_with_catalog(
+    initial_cutaway_y: i32,
+    camera_preset: CameraPreset,
+    acid_rain: bool,
+    catalog: chromaturm_shell::catalog::SliceCatalog,
+) -> Result<RooftopDemoScene, crate::runtime::Error> {
     let mut sim = Simulation::new(SimulationConfig {
         tick_hz: 20,
         max_ticks_per_frame: 5,
@@ -98,359 +65,39 @@ pub fn build_tower_25d_scene(
     let mut consumer = RenderDeltaConsumer::new(initial_cutaway_y);
     // Auto-cull the camera-facing front facade built at z = 6 (keep z <= 5).
     consumer.set_front_cutaway_z(Some(5));
-    let palette = build_material_palette();
-    let prefabs = build_prefab_registry();
-
-    // Mount all 23 uniform vertical slices.
-    sim.mount_slice(Box::new(VoxelBuildSlice::new(2048)))
-        .expect("mount slice-voxel-build");
-    sim.mount_slice(Box::new(MovementSlice::new(0.32)))
-        .expect("mount slice-movement");
-    sim.mount_slice(Box::new(NeedsSlice::default()))
-        .expect("mount slice-needs");
-    sim.mount_slice(Box::new(FaultyVendingSlice::new(0x2077_25D0, 100)))
-        .expect("mount slice-faulty-vending");
-
-    let rain_cfg = if acid_rain {
-        AcidRainConfig {
-            seed: 0xAC1D_25D0,
-            clear_ticks: 2,
-            drizzle_ticks: 2,
-            downpour_ticks: 40,
-            phase_jitter_ticks: 0,
-            exposed_mood_penalty: 4.0,
-            spark_interval_ticks: 1,
-        }
-    } else {
-        AcidRainConfig {
-            seed: 0xAC1D_25D0,
-            clear_ticks: 120,
-            drizzle_ticks: 10,
-            downpour_ticks: 10,
-            phase_jitter_ticks: 0,
-            exposed_mood_penalty: 4.0,
-            spark_interval_ticks: 2,
-        }
-    };
-    sim.mount_slice(Box::new(AcidRainSlice::new(rain_cfg)))
-        .expect("mount slice-acid-rain");
-    sim.mount_slice(Box::new(PawnStatsSlice::new()))
-        .expect("mount slice-pawn-stats");
-    sim.mount_slice(Box::new(build_baseline_stats_slice()))
-        .expect("mount slice-stat-baseline");
-    sim.mount_slice(Box::new(StatMoodSlice::new()))
-        .expect("mount slice-stat-mood");
-    sim.mount_slice(Box::new(StatThirstSlice::default()))
-        .expect("mount slice-stat-thirst");
-    sim.mount_slice(Box::new(build_nanomesh_slice()))
-        .expect("mount slice-nanomesh");
-    sim.mount_slice(Box::new(build_coffee_slice()))
-        .expect("mount slice-coffee");
-    sim.mount_slice(Box::new(AnatomySlice::new()))
-        .expect("mount slice-anatomy");
-    sim.mount_slice(Box::new(InventorySlice::new()))
-        .expect("mount slice-inventory");
-    sim.mount_slice(Box::new(TransportSlice::new()))
-        .expect("mount slice-transport");
-    sim.mount_slice(Box::new(UiBaseSlice::new()))
-        .expect("mount slice-ui-base");
-    sim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(0x2077_7000))))
-        .expect("mount slice-worldgen");
-    sim.mount_slice(Box::new(build_cyberpunk_biomes_slice()))
-        .expect("mount slice-biomes-cyberpunk");
-    sim.mount_slice(Box::new(JobsSlice::new()))
-        .expect("mount slice-jobs");
-    sim.mount_slice(Box::new(DisassemblySlice::new()))
-        .expect("mount slice-disassembly");
-    sim.mount_slice(Box::new(CommonSenseSlice::new()))
-        .expect("mount slice-common-sense");
-    sim.mount_slice(Box::new(ProvenanceSlice::new()))
-        .expect("mount slice-provenance");
-    sim.mount_slice(Box::new(VendingSlice::new()))
-        .expect("mount slice-vending");
-    sim.mount_slice(Box::new(FirmwareSlice::new()))
-        .expect("mount slice-firmware");
-    sim.mount_slice(Box::new(DoorsSlice::new()))
-        .expect("mount slice-doors");
-    sim.mount_slice(Box::new(FactionsSlice::new()))
-        .expect("mount slice-factions");
-    sim.mount_slice(Box::new(ForegroundTransitSlice::new()))
-        .expect("mount slice-foreground-transit");
-
-    dispatch_tower_25d_voxels(&mut sim);
-    dispatch_cyberpunk_street_voxels(&mut sim);
-
-    // Register the three visible background `-Z` Transport Layer shafts spanning Floors 0..=3.
-    for (shaft_id, kind, x) in [
-        (1, TransportShaftKind::MagRail, 6),
-        (2, TransportShaftKind::PneumaticTube, 10),
-        (3, TransportShaftKind::FreightLift, 16),
-    ] {
-        sim.dispatch_contract_command(&RegisterTransportShaftCmd {
-            shaft_id,
-            kind,
-            x,
-            z: -1,
-            min_y: 1,
-            max_y: 15,
-            powered: true,
-        });
-    }
-
-    // 0: Floor 1 Street-Level sparking synth-noodle vending machine (sheltered, triggered via DispenseItem).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
-        transform: Transform::from_xyz(13.5, 5.0, 2.2),
-        mesh: None,
-    }));
-    // 1: Floor 1 annoyed runner standing right beside the faulty vending machine.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(10.6, 5.0, 3.2),
-        mesh: None,
-    }));
-    // 2: Floor 3 exposed rooftop runner (becomes Annoyed during AcidDownpour — framed against dark skyline).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(8.2, 15.0, 3.0),
-        mesh: None,
-    }));
-    // 3: Floor 2 Left Apartment neon bed.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_needs:neon_bed".into(),
-        transform: Transform::from_xyz(4.0, 10.0, 2.2),
-        mesh: None,
-    }));
-    // 4: Floor 3 Rooftop outdoor electronic unit (sparks during AcidDownpour via slice-acid-rain).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_faulty_vending:synth_noodle_vender".into(),
-        transform: Transform::from_xyz(16.8, 15.0, 2.2),
-        mesh: None,
-    }));
-    // 5: Floor 2 Right Apartment neon bed.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_needs:neon_bed".into(),
-        transform: Transform::from_xyz(17.5, 10.0, 2.2),
-        mesh: None,
-    }));
-    // 6: Floor 0 Basement sheltered server-vault runner (calm cyan visor).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(9.2, 1.0, 2.6),
-        mesh: None,
-    }));
-    // 7: Floor 1 Street-Level sheltered ramen-bar patron (calm cyan visor).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(5.8, 5.0, 3.5),
-        mesh: None,
-    }));
-    // 8: Floor 2 Left Apartment sheltered tenant (calm cyan visor).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(7.2, 10.0, 3.1),
-        mesh: None,
-    }));
-    // 9: Floor 2 Right Apartment sheltered tenant (calm cyan visor).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
-        transform: Transform::from_xyz(14.6, 10.0, 3.1),
-        mesh: None,
-    }));
-    // 10: Floor 3 Rooftop glowing acid-green rain collector.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: ELEMENT_RAIN_COLLECTOR.into(),
-        transform: Transform::from_xyz(5.5, 15.0, 2.2),
-        mesh: None,
-    }));
-    // 11..=13: Visible background `-Z` Transport Layer shafts permanently visible through the
-    // transparent back-wall windows & shaft doors (Mag-Rail, Pneumatic Tube, Freight Lift).
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: ELEMENT_MAG_RAIL_SPINE.into(),
-        transform: Transform::from_xyz(6.5, 1.0, -0.65),
-        mesh: None,
-    }));
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: ELEMENT_PNEUMATIC_TUBE.into(),
-        transform: Transform::from_xyz(10.5, 1.0, -0.65),
-        mesh: None,
-    }));
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: ELEMENT_FREIGHT_LIFT_CAGE.into(),
-        transform: Transform::from_xyz(16.5, 1.0, -0.65),
-        mesh: None,
-    }));
-    // 14: Ground-floor Exterior Exit Door leading onto the cluttered cyberpunk street.
-    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: ELEMENT_EXTERIOR_DOOR.into(),
-        transform: Transform::from_xyz(21.5, 5.0, 2.5),
-        mesh: None,
-    }));
-
-    if acid_rain {
-        // Acid puddles on the exposed rooftop terrace.
-        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-            element_id: ELEMENT_ACID_PUDDLE.into(),
-            transform: Transform::from_xyz(8.5, 15.0, 3.4),
-            mesh: None,
-        }));
-        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-            element_id: ELEMENT_ACID_PUDDLE.into(),
-            transform: Transform::from_xyz(14.0, 15.0, 3.6),
-            mesh: None,
-        }));
-    }
-
-    // Tick 0: spawn all entities, place the 4-story tower voxels, and let
-    // `slice-biomes-cyberpunk` register all 9 biomes & 5 modular prefabs with `slice-worldgen`.
-    let d0 = sim.sim_tick();
-    consumer.consume(d0);
-
-    // Request a deterministic procedural Undercity sub-stratum cross-section directly beneath
-    // Floor 0 (`y = -5..=-1`, `z = 0..=5`) and reveal its 2.5D fog-of-war pocket.
-    sim.dispatch_contract_command(&GenerateRegionCmd::new(
-        VoxelPos::new(0, -5, 0),
-        VoxelPos::new(19, -1, 5),
-    ));
-    sim.dispatch_contract_command(&RevealFogCmd::new(VoxelPos::new(8, -3, 2), 6));
-
-    let ids = sim.entity_ids();
-    let vender = ids[0];
-    let runner_vending = ids[1];
-    let runner_rooftop = ids[2];
-    let neon_bed = ids[3];
-    let rooftop_kiosk = Some(ids[4]);
-    let runner_basement = ids[6];
-    let runner_ramen = ids[7];
-    let runner_flat_left = ids[8];
-    let runner_flat_right = ids[9];
-    let exit_door = ids[14];
-    configure_exit_door_and_initial_fog(&mut sim, exit_door);
-
-    // Walk runners gently along their respective floors via MovementSlice.
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_vending,
-        target: Vec3::new(11.6, 5.0, 3.2),
-    });
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_rooftop,
-        target: Vec3::new(8.6, 15.0, 3.0),
-    });
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_basement,
-        target: Vec3::new(11.0, 1.0, 2.6),
-    });
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_ramen,
-        target: Vec3::new(6.8, 5.0, 3.5),
-    });
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_flat_left,
-        target: Vec3::new(8.0, 10.0, 3.1),
-    });
-    sim.dispatch_contract_command(&SetMoveTarget {
-        entity: runner_flat_right,
-        target: Vec3::new(14.0, 10.0, 3.1),
-    });
-    enqueue_tower_showcase_jobs(&mut sim, vender);
-
-    // Ticks 1..=4: complete tower build, enter AcidDownpour (tick 4+), and settle movement.
-    for _ in 1..=4 {
-        let delta = sim.sim_tick();
-        consumer.consume(delta);
-    }
-
-    // Tick 5: apply showcase stats, augments, anatomy, inventory, provenance, vending, and firmware.
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, NANOMESH_ACTIVE, 30.0));
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, HEALTH, 82.0));
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, anatomy_tags::LEFT_HAND, 0.0));
-    sim.dispatch_contract_command(&SetStatCmd::new(
-        runner_ramen,
-        anatomy_tags::HOLO_FACEPLATE,
-        14.0,
-    ));
-    sim.dispatch_contract_command(&SetRigAttachmentCmd::new(
-        runner_ramen,
-        nanomesh_forearm_blade_attachment(),
-    ));
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, WRIST_TORCH_HP, 30.0));
-    sim.dispatch_contract_command(&SetStatCmd::new(runner_ramen, ASSEMBLY_XP, 18.0));
-    equip_tower_showcase_gear(&mut sim, runner_ramen);
-    seed_tower_showcase_provenance(&mut sim, runner_ramen);
-    seed_tower_showcase_vending(&mut sim, vender, rooftop_kiosk);
-    seed_tower_showcase_factions(&mut sim, runner_ramen);
-    sim.dispatch_contract_command(
-        &ApplyStatModifierCmd::new(
-            runner_ramen,
-            TEMPO,
-            "synaptic_overclock",
-            13.0,
-            None,
-            "slice-stat-baseline",
-        )
-        .with_max_delta(6.0),
-    );
-    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
-        dispenser: vender,
-        recipient: runner_ramen,
-        item_element_id: ELEMENT_CANNED_COFFEE.into(),
-    }));
-    sim.dispatch_contract_command(&SelectPawnCmd {
-        pawn: Some(runner_ramen),
-    });
-    sim.dispatch_contract_command(&ToggleExpandCmd::new(format!(
-        "stat:{}",
-        TEMPO.canonical_name()
-    )));
-    sim.dispatch_contract_command(&ToggleExpandCmd::new(format!(
-        "anatomy:{}",
-        anatomy_tags::LEFT_HAND.canonical_name()
-    )));
-    let d5 = sim.sim_tick();
-    consumer.consume(d5);
-
-    // Tick 6: nanomesh modifiers & Approach B UI panels settle.
-    let d6 = sim.sim_tick();
-    consumer.consume(d6);
-
-    // Tick 7: trigger Floor 1 vending malfunction alongside AcidDownpour & live UiTree.
-    sim.enqueue_command(CoreCommand::DispenseItem(DispenseItemCmd {
-        dispenser: vender,
-        recipient: runner_vending,
-        item_element_id: "slice_faulty_vending:synth_noodles".into(),
-    }));
-    let d7 = sim.sim_tick();
-    consumer.consume(d7);
-
+    let catalog = crate::runtime::mount(&mut sim, catalog)?;
+    let lib_scenario_contract::Actors {
+        vender,
+        runner_vending,
+        runner_rooftop,
+        neon_bed,
+        rooftop_kiosk,
+        exit_door,
+        selected_pawn,
+    } = lib_scenario_contract::tower(&mut super::Setup(&mut sim, &mut consumer), acid_rain);
     let ui_tree = sim.store().get(UI_TREE_KEY).ok().flatten();
 
     let dirty_chunks_remeshed = consumer.drain_remesh_queue();
     let camera = camera_for_tower_25d_preset(camera_preset);
-    let weather = if acid_rain {
-        sim.store()
-            .get(WEATHER_STATE_KEY)
-            .ok()
-            .flatten()
-            .map(WeatherVisualState::from)
-    } else {
-        None
-    };
-
+    let weather = acid_rain
+        .then(|| lib_scenario_contract::hooks::weather(sim.store()))
+        .flatten();
     let accent_lights = build_tower_25d_accent_lights(acid_rain, consumer.active_lights());
 
-    RooftopDemoScene {
+    drop(catalog.setup_guard);
+    Ok(RooftopDemoScene {
         sim,
         consumer,
-        palette,
-        prefabs,
+        palette: catalog.materials,
+        prefabs: catalog.prefabs,
         dirty_chunks_remeshed,
         vender,
         runner_vending,
         runner_rooftop,
         neon_bed,
         rooftop_kiosk,
-        exit_door: Some(exit_door),
-        selected_pawn: Some(runner_ramen),
+        exit_door,
+        selected_pawn,
         fog_bounds: Some((STREET_REVEAL_MIN, STREET_REVEAL_MAX)),
         weather,
         camera,
@@ -458,5 +105,5 @@ pub fn build_tower_25d_scene(
         interpolation_alpha: 0.5,
         accent_lights,
         ui_tree,
-    }
+    })
 }

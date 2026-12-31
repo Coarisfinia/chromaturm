@@ -1,3 +1,5 @@
+mount_order = 40
+compact = true
 id = "slice-faulty-vending"
 version = "0.1.0"
 description = "Subscribes to ItemDispensed, rolls a 10% malfunction chance, drops mood by -20, sparks, and sets Annoyed face"

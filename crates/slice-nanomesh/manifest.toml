@@ -1,3 +1,4 @@
+mount_order = 100
 id = "slice-nanomesh"
 version = "0.1.0"
 description = "Dermal nanomesh cyberware slice: registers HEALTH and slice_nanomesh:active, passively regenerates health below 100, and maintains +5 Stability / -3 Bandwidth tradeoff modifiers while active"

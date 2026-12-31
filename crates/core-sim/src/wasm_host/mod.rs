@@ -365,7 +365,7 @@ mod slice;
 mod streams;
 
 pub use capability::WasiCapabilityScope;
-pub use host::WasmtimeSliceHost;
+pub use host::{SetupGuard, WasmtimeSliceHost};
 pub use in_process::{InProcessSliceHost, WasmHostPlaceholder, WasmtimeHostScaffold};
 pub use slice::WasmtimeSlice;
 

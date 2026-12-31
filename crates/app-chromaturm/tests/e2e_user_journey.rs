@@ -1,7 +1,7 @@
 //! Single Canonical End-to-End Click-Through User Journey for Chromaturm.
 //!
 //! Per `AGENTS.md` Testing Strategy, this file contains **EXACTLY ONE** `#[test]`
-//! function driving `ShellAppSession` (injected with `app-chromaturm`'s native
+//! function driving `ShellAppSession` (injected with `app-chromaturm`'s WASI
 //! `SliceCatalog`) from Title launch to clean Quit strictly via typed [`UiClick`]
 //! interactions flowing through `core-sim`, Central Event Bus, Tier 3 `TypedStore`,
 //! and typed `RenderDelta` COW chunk snapshots.
@@ -10,10 +10,6 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
 
-use app_chromaturm::catalog::{
-    EnclaveActors, NativeCatalogConfig, TELEMETRY_BUILT_VOXEL_COUNT,
-    TELEMETRY_VENDING_MALFUNCTIONS, WORKSPACE_SLICE_IDS, build_native_slice_catalog,
-};
 use chromaturm_core::{
     AsyncAutosaveWorker, AsyncPathPool, Capability, ChunkCoord, CoreCommand,
     DeterministicWorkBudget, EntityId, ExpressionId, PathCostProfile, PerfBudget,
@@ -54,6 +50,9 @@ use lib_provenance_contract::{
     entity_provenance_key,
 };
 use lib_render_desc::{ExpressionVisual, SocketId, SocketZone, WeatherVisualPhase};
+use lib_scenario_contract::hooks::{
+    EnclaveActors, TELEMETRY_BUILT_VOXEL_COUNT, TELEMETRY_VENDING_MALFUNCTIONS,
+};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::tags::{BANDWIDTH, STABILITY, TEMPO};
 use lib_stat_contract::{ApplyStatModifierCmd, BodyPartId, SetStatCmd, entity_stat_snapshot_key};
@@ -72,7 +71,7 @@ use lib_vending_contract::{
 use lib_worldgen_contract::{
     GenerateRegionCmd, RevealFogCmd, WORLDGEN_STATUS_KEY, WorldSeed, chunk_metadata_key,
 };
-use slice_acid_rain::{AcidRainConfig, WEATHER_STATE_KEY, WeatherPhase};
+use slice_acid_rain::{WEATHER_STATE_KEY, WeatherPhase};
 use slice_anatomy::AnatomySlice;
 use slice_biomes_cyberpunk::build_cyberpunk_biomes_slice;
 use slice_common_sense::{
@@ -101,6 +100,38 @@ use slice_vending::{
 use slice_voxel_build::{BUILT_VOXEL_COUNT_KEY, MAT_CATWALK_GRATE, MAT_NEON_CONCRETE};
 use slice_worldgen::WorldgenSlice;
 
+#[derive(Debug)]
+struct TelemetryFixture;
+impl chromaturm_core::Slice for TelemetryFixture {
+    fn id(&self) -> &'static str {
+        "slice-cloud-telemetry"
+    }
+    fn subscriptions(&self) -> &[chromaturm_core::sdk::EventTopic] {
+        &[]
+    }
+    fn on_tick(
+        &mut self,
+        _: u64,
+        _: &[chromaturm_core::sdk::CoreEvent],
+        _: &dyn chromaturm_core::sdk::WorldQuery,
+        _: &mut dyn chromaturm_core::RawTypedStore,
+    ) -> chromaturm_core::sdk::TickOutput {
+        chromaturm_core::sdk::TickOutput::new()
+    }
+}
+
+fn benchmark_catalog(scenario: &str, rain: bool) -> chromaturm_shell::catalog::SliceCatalog {
+    let limits = chromaturm_core::SliceResourceLimits::default()
+        .with_fuel_per_tick(200_000_000)
+        .with_epoch_timeout_ms(4000);
+    app_chromaturm::runtime::catalog_with_host(
+        scenario,
+        rain,
+        chromaturm_core::WasmtimeSliceHost::with_limits(limits).unwrap(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn e2e_player_clickthrough_from_start_to_finish() {
     // -------------------------------------------------------------------------
@@ -122,22 +153,63 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     )
     .expect("simulated privileged manifest must parse");
 
-    let catalog = build_native_slice_catalog(&NativeCatalogConfig {
-        vending_seed: 0x2077_E2E1,
-        vending_malfunction_percent: 100,
-        acid_rain: AcidRainConfig {
-            seed: 0xAC1D_E2E0,
-            clear_ticks: 4,
-            drizzle_ticks: 4,
-            downpour_ticks: 6,
-            phase_jitter_ticks: 0,
-            exposed_mood_penalty: 5.0,
-            spark_interval_ticks: 2,
-        },
-        extra_candidate_manifests: vec![privileged_manifest],
-        ..NativeCatalogConfig::default()
-    })
-    .expect("native slice catalog builds cleanly");
+    // Bulk stress fixtures exceed real-time budgets, especially under debug
+    // instrumentation. Only this test injects a benchmark host.
+    let mut catalog = benchmark_catalog("enclave", false);
+    let mut fixtures = Vec::new();
+    for dir in fs::read_dir(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap(),
+    )
+    .unwrap()
+    {
+        let path = dir.unwrap().path();
+        if path.is_dir()
+            && path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("slice-")
+        {
+            let raw = fs::read_to_string(path.join("manifest.toml")).unwrap();
+            let manifest = raw.parse::<toml::Table>().unwrap();
+            fixtures.push((
+                manifest["mount_order"].as_integer().unwrap(),
+                manifest["id"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    fixtures.sort();
+    let mut workspace_ids: Vec<&str> = fixtures.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(
+        catalog
+            .entries
+            .iter()
+            .map(|e| e.manifest.id.as_str())
+            .collect::<Vec<_>>(),
+        workspace_ids
+    );
+    assert_eq!(catalog.prefabs.element_count(), 0);
+    let skipped = SliceManifest::parse_toml(
+        r#"
+id = "slice-skipped"
+version = "0.1.0"
+capabilities = ["fs:isolated"]
+"#,
+    )
+    .unwrap();
+    catalog.push_entry(chromaturm_shell::catalog::SliceCatalogEntry::from_manifest(
+        skipped,
+        Some(Box::new(|_| panic!("deselected factory executed"))),
+    ));
+    catalog.push_entry(chromaturm_shell::catalog::SliceCatalogEntry::from_manifest(
+        privileged_manifest,
+        Some(Box::new(|approved| {
+            assert!(approved.contains(&Capability::HostPrivilegedEvents));
+            Ok(Box::new(TelemetryFixture))
+        })),
+    ));
 
     let mut session = ShellAppSession::launch(ShellSessionConfig::default(), catalog);
     assert_eq!(session.screen(), AppScreen::Title);
@@ -150,7 +222,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(
         opened,
         ClickOutcome::OpenedSliceModal {
-            row_count: WORKSPACE_SLICE_IDS.len() + 1
+            row_count: workspace_ids.len() + 2
         }
     );
     assert_eq!(session.screen(), AppScreen::SliceChangesModal);
@@ -161,9 +233,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // -------------------------------------------------------------------------
     {
         let modal = session.slice_modal();
-        assert_eq!(modal.rows.len(), WORKSPACE_SLICE_IDS.len() + 1);
+        assert_eq!(modal.rows.len(), workspace_ids.len() + 2);
 
-        for slice_id in WORKSPACE_SLICE_IDS {
+        for &slice_id in &workspace_ids {
             let row = modal
                 .row(slice_id)
                 .unwrap_or_else(|| panic!("expected modal row for {slice_id}"));
@@ -215,6 +287,18 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             .checked
     );
 
+    assert_eq!(
+        session
+            .click(UiClick::ToggleSlice {
+                slice_id: "slice-skipped".into()
+            })
+            .unwrap(),
+        ClickOutcome::SliceToggled {
+            slice_id: "slice-skipped".into(),
+            checked: false
+        }
+    );
+    workspace_ids.push("slice-cloud-telemetry");
     let started = session
         .click(UiClick::ConfirmSliceModal)
         .expect("confirming Slice Changes Modal enters InGameHud");
@@ -223,12 +307,15 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
             mounted_slices,
             spawned_entities,
         } => {
-            assert_eq!(mounted_slices, WORKSPACE_SLICE_IDS);
+            assert_eq!(mounted_slices, workspace_ids);
             EnclaveActors::from_spawned(&spawned_entities)
         }
         other => panic!("expected EnclaveStarted, got {other:?}"),
     };
     assert_eq!(session.screen(), AppScreen::InGameHud);
+    let prefabs = session.prefab_registry().clone();
+    let palette = session.material_palette().clone();
+    assert!(prefabs.element_count() > 0);
     assert_eq!(session.render_consumer().renderable_count(), 3);
     assert_eq!(
         session
@@ -1503,10 +1590,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         "deterministic re-encode must match exact autosave byte length"
     );
     assert_eq!(reloaded_save.entities.records.len(), 207);
-    assert_eq!(
-        reloaded_save.slice_snapshots.len(),
-        WORKSPACE_SLICE_IDS.len()
-    );
+    assert_eq!(reloaded_save.slice_snapshots.len(), workspace_ids.len());
     // Restoring into a fresh Simulation with unmounted slices must preserve all slice
     // snapshots as dormant tombstones and retain opaque Tier 3 KV bytes across save/load.
     let mut reloaded_sim = Simulation::new(SimulationConfig::default());
@@ -1517,7 +1601,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(reloaded_sim.voxels().solid_voxel_count(), 101);
     assert_eq!(
         reloaded_sim.dormant_slice_snapshots().len(),
-        WORKSPACE_SLICE_IDS.len(),
+        workspace_ids.len(),
         "unmounted slices must remain preserved in dormant_slice_snapshots"
     );
     assert_eq!(
@@ -1576,7 +1660,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(dormant_decoded.encode(), dormant_bytes_a);
     assert_eq!(
         dormant_decoded.dormant_slice_snapshots.len(),
-        WORKSPACE_SLICE_IDS.len()
+        workspace_ids.len()
     );
     let _ = fs::remove_file(&autosave_path);
 
@@ -1631,10 +1715,10 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     assert_eq!(stress_hud.solid_voxel_count, 101);
     assert_eq!(
         stress_hud.perf_analyzer.slices.len(),
-        WORKSPACE_SLICE_IDS.len(),
-        "Perf Analyzer HUD must report timing rows for all 8 mounted slices"
+        workspace_ids.len(),
+        "Perf Analyzer HUD must report timing rows for all mounted slices"
     );
-    for slice_id in WORKSPACE_SLICE_IDS {
+    for &slice_id in &workspace_ids {
         assert!(
             stress_hud
                 .perf_analyzer
@@ -1711,21 +1795,22 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // Primary regression gate: 100% deterministic, host-independent work-per-tick caps.
     // Catches O(N^2) loops, bus storms, KV write amplification, or accidental full-chunk
     // snapshot regressions with zero CPU-speed flakiness across any CI runner.
-    // (Budget accounts for 19 mounted slices including 42 per-pawn anatomy HP stats and
-    // disassembly skill/XP/implant stats across 206 stress pawns.)
+    // Full WASI journey with 207 entities measured 148M peak and 23M mean fuel.
+    // Require real guest execution and leave headroom for compiler codegen changes.
+    assert!(perf.work.wasm_fuel_consumed.mean > 0);
     let work_budget = DeterministicWorkBudget {
         max_events_dispatched: Some(4_500),
         max_commands_applied: Some(1_600),
         max_kv_writes: Some(800),
         max_kv_bytes_written: Some(320_000),
         max_render_delta_bytes: Some(220_000),
-        max_wasm_fuel_consumed: Some(0),
+        max_wasm_fuel_consumed: Some(200_000_000),
         mean_events_dispatched: Some(750),
         mean_commands_applied: Some(350),
         mean_kv_writes: Some(500),
         mean_kv_bytes_written: Some(200_000),
         mean_render_delta_bytes: Some(40_000),
-        mean_wasm_fuel_consumed: Some(0),
+        mean_wasm_fuel_consumed: Some(32_000_000),
     };
     perf.check_work_budget(&work_budget)
         .unwrap_or_else(|violation| {
@@ -1741,8 +1826,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // runners never flake on CPU contention; tight regression catching lives in `work_budget`.
     let stress_budget = if cfg!(debug_assertions) {
         PerfBudget {
-            max_p95_tick_us: 250_000,
-            max_single_tick_us: 1_000_000,
+            // Debug WASI host callbacks across 200+ pawns measured 1.27s p95.
+            max_p95_tick_us: 2_500_000,
+            max_single_tick_us: 4_000_000,
             slice_soft_warn_us: SLICE_SOFT_WARN_US,
         }
     } else {
@@ -1768,7 +1854,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
 
     assert_eq!(session.screen(), AppScreen::Exited);
     assert_eq!(exit_report.final_screen, AppScreen::Exited);
-    assert_eq!(exit_report.active_slices, WORKSPACE_SLICE_IDS);
+    assert_eq!(exit_report.active_slices, workspace_ids);
     assert_eq!(exit_report.solid_voxel_count, 101);
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
@@ -1780,9 +1866,9 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     let reparsed_lock = SlicesLock::parse_toml(&exit_report.slices_lock_toml)
         .expect("persisted slices_lock.toml must parse cleanly");
     assert_eq!(reparsed_lock, exit_report.slices_lock);
-    assert_eq!(reparsed_lock.entries.len(), WORKSPACE_SLICE_IDS.len() + 1);
+    assert_eq!(reparsed_lock.entries.len(), workspace_ids.len() + 1);
 
-    for slice_id in WORKSPACE_SLICE_IDS {
+    for &slice_id in &workspace_ids {
         let entry = reparsed_lock
             .get(slice_id)
             .unwrap_or_else(|| panic!("SlicesLock missing {slice_id}"));
@@ -1790,6 +1876,7 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         assert_eq!(entry.sha256.len(), 64);
     }
 
+    assert!(!reparsed_lock.get("slice-skipped").unwrap().enabled);
     let priv_entry = reparsed_lock
         .get("slice-cloud-telemetry")
         .expect("SlicesLock persisted opted-in privileged slice");
@@ -3393,7 +3480,8 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
     // -------------------------------------------------------------------------
     {
         use app_chromaturm::scene::{
-            STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS, build_tower_25d_scene,
+            STREET_REVEAL_MAX, STREET_REVEAL_MIN, TOWER_EXIT_DOOR_POS,
+            build_tower_25d_scene_with_catalog,
         };
         use chromaturm_shell::renderer::CameraPreset;
         use chromaturm_shell::renderer::picking::{
@@ -3403,7 +3491,13 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         use lib_worldgen_contract::WORLDGEN_FOG_VISIBILITY_KEY;
         use slice_doors::{DoorsSlice, MAT_DOOR_BULKHEAD};
 
-        let mut door_scene = build_tower_25d_scene(24, CameraPreset::SideMacro, true);
+        let mut door_scene = build_tower_25d_scene_with_catalog(
+            24,
+            CameraPreset::SideMacro,
+            true,
+            benchmark_catalog("tower", true),
+        )
+        .unwrap();
         let exit_door = door_scene
             .exit_door
             .expect("starter tower must spawn exterior exit door");
@@ -3689,8 +3783,6 @@ fallbacks = ["tag:outdoor_prop", "core:prop_static"]
         assert_eq!(elbow_att.zone, SocketZone::ElbowOuter);
 
         let mut rig_mesh = DynamicVoxelMesh::default();
-        let prefabs = app_chromaturm::catalog::build_prefab_registry();
-        let palette = app_chromaturm::catalog::build_material_palette();
         let emit = append_procedural_pawn_rig(
             &mut rig_mesh,
             Vec3f::ZERO,

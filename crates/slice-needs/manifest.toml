@@ -1,3 +1,5 @@
+mount_order = 30
+compact = true
 id = "slice-needs"
 version = "0.1.0"
 description = "Sims-style colonist needs (hunger, sleep, entertainment, mood) and 2D expression driver"

@@ -1,6 +1,6 @@
 //! Chromaturm Thin Binary Composition Root (`chromaturm`).
 //!
-//! Wires `core-sim` + `core-shell` + `lib-render-desc` + native dev-mode vertical slices.
+//! Wires `core-sim` + `core-shell` + `lib-render-desc` + discovered WASI components.
 //! Consumes voxel chunks exclusively through `RenderDeltaConsumer::chunks()` (never reading
 //! `Simulation::voxels()` directly).
 //!
@@ -13,25 +13,22 @@
 //!   --auto-close-frames <u32>   Number of frames to render before clean exit (default: 1)
 //!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16, or 24 with --tower-25d)
 //!   --camera <tactical|closeup|side-macro|side-room> Camera framing preset (default: tactical, or side-macro with --tower-25d)
-//!   --acid-rain                 Mount `slice-acid-rain` and run live AcidDownpour via Event Bus
+//!   --acid-rain                 Run live AcidDownpour via Event Bus
 //!   --stress-200                Launch 200+ pawn multi-story cyberpunk enclave & print PerfSnapshot
 //!   --tower-25d                 Launch 4-story 2.5D side-view cross-section cyberpunk tower diorama
 //!   --pseudo-l10n               Deterministically expand HUD strings by ~40% to catch layout clipping
 
 use std::env;
-use std::fs;
 use std::ops::Sub;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process;
 
 use app_chromaturm::scene::{
     build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
 };
-use chromaturm_core::{SliceManifest, assess_slice_change};
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
-use chromaturm_shell::ui::SliceModalRow;
 use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
 
 const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-200] [--tower-25d] [--pseudo-l10n]";
@@ -216,8 +213,6 @@ fn main() {
 
     println!("=== Chromaturm Thin Wrapper (Step 2 v1 Real GPU wgpu + Software Renderer) ===");
 
-    inspect_workspace_slice_manifests();
-
     let scene = if opts.tower_25d {
         build_tower_25d_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     } else if opts.stress_200 {
@@ -225,6 +220,10 @@ fn main() {
     } else {
         build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     };
+    let scene = scene.unwrap_or_else(|err| {
+        eprintln!("error: scenario startup failed: {err}");
+        process::exit(1)
+    });
     println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
 
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();
@@ -433,57 +432,6 @@ fn print_scene_telemetry(
             slice.soft_overrun_count,
             slice.soft_warning,
         );
-    }
-}
-
-fn inspect_workspace_slice_manifests() {
-    let manifest_paths = [
-        "crates/slice-voxel-build/manifest.toml",
-        "crates/slice-movement/manifest.toml",
-        "crates/slice-needs/manifest.toml",
-        "crates/slice-faulty-vending/manifest.toml",
-        "crates/slice-acid-rain/manifest.toml",
-        "crates/slice-pawn-stats/manifest.toml",
-        "crates/slice-stat-baseline/manifest.toml",
-        "crates/slice-stat-mood/manifest.toml",
-        "crates/slice-stat-thirst/manifest.toml",
-        "crates/slice-nanomesh/manifest.toml",
-        "crates/slice-coffee/manifest.toml",
-        "crates/slice-anatomy/manifest.toml",
-        "crates/slice-inventory/manifest.toml",
-        "crates/slice-transport/manifest.toml",
-        "crates/slice-ui-base/manifest.toml",
-        "crates/slice-worldgen/manifest.toml",
-        "crates/slice-biomes-cyberpunk/manifest.toml",
-        "crates/slice-jobs/manifest.toml",
-        "crates/slice-disassembly/manifest.toml",
-        "crates/slice-common-sense/manifest.toml",
-        "crates/slice-provenance/manifest.toml",
-        "crates/slice-vending/manifest.toml",
-        "crates/slice-firmware/manifest.toml",
-        "crates/slice-doors/manifest.toml",
-        "crates/slice-factions/manifest.toml",
-        "crates/slice-foreground-transit/manifest.toml",
-    ];
-    for rel in manifest_paths {
-        let Ok(raw) = fs::read_to_string(Path::new(rel)) else {
-            continue;
-        };
-        match SliceManifest::parse_toml(&raw) {
-            Ok(manifest) => {
-                let assessment = assess_slice_change(&manifest, "dev-local-sha256", None);
-                let row = SliceModalRow::from_assessment(&assessment);
-                println!(
-                    "  [manifest] {} v{} -> default_checked={} ({:?}), elements={}",
-                    row.slice_id,
-                    manifest.version,
-                    row.checked,
-                    row.badge.unwrap_or("none"),
-                    manifest.elements.len(),
-                );
-            }
-            Err(err) => eprintln!("  [manifest] FAILED to parse {rel}: {err}"),
-        }
     }
 }
 

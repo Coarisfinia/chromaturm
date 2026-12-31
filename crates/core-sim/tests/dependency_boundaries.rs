@@ -17,7 +17,7 @@
 //!    remain forbidden in ALL sections.
 //! 4. `crates/app-*` (`app-chromaturm`):
 //!    Sole thin binary composition root wiring `core-sim` + `core-shell` + `lib-*` +
-//!    dev slice catalog, and hosting the single canonical E2E test.
+//!    WASI catalog, and hosting the single canonical E2E test.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -434,6 +434,17 @@ fn check_workspace_boundaries(
                 dep.package_name.as_str()
             };
 
+            if resolved_pkg.starts_with("slice-")
+                && (crate_info.layer == CrateLayer::Core
+                    || (crate_info.dir_name == "app-chromaturm" && dep.kind != DepKind::Dev))
+            {
+                violations.push(format!(
+                    "BOUNDARY VIOLATION in crates/{} {}: forbidden dependency on {resolved_pkg}",
+                    crate_info.dir_name,
+                    dep.kind.section_label()
+                ));
+                continue;
+            }
             let Some(target) = by_pkg_name.get(resolved_pkg) else {
                 continue;
             };
@@ -483,6 +494,13 @@ fn check_workspace_boundaries(
                         }
                     }
                 },
+                CrateLayer::App
+                    if crate_info.dir_name == "app-chromaturm"
+                        && target.layer == CrateLayer::Slice
+                        && dep.kind != DepKind::Dev =>
+                {
+                    Some("application must load components dynamically")
+                }
                 CrateLayer::App => None,
             };
 
@@ -725,15 +743,15 @@ slice-acid-rain.workspace = true
         &aliases,
     );
 
-    // Expected 13 exact violations (valid edges like core-shell -> core-sim, slice -> core-sim [dev],
-    // app -> all, slice/core -> lib-a must NOT trigger violations):
+    // Expected 14 exact violations (valid edges like core-shell -> core-sim, slice -> core-sim [dev],
+    // app -> core, slice/core -> lib-a must NOT trigger violations):
     // lib-a: core-sim, slice-acid-rain, app-chromaturm (3)
     // core-sim: core-shell, slice-acid-rain [dev], app-chromaturm [build] (3)
     // core-shell: slice-acid-rain [dev], app-chromaturm [build] (2)
     // slice-acid-rain: core-sim [normal], slice-needs [normal], core-shell [dev], core-sim [build], app-chromaturm [build] (5)
     assert_eq!(
         violations.len(),
-        13,
+        14,
         "got violations:\n{}",
         violations.join("\n")
     );
@@ -812,15 +830,15 @@ slice-acid-rain.workspace = true
                 && v.contains("[build-dependencies]")
                 && v.contains("app-chromaturm"))
     );
-    // Valid dev-dep slice-needs -> core-sim and app-chromaturm -> all must NOT appear as offending sources.
+    // Valid dev-dep slice-needs -> core-sim must NOT appear as offending sources.
     assert!(
         !violations
             .iter()
             .any(|v| v.contains("in crates/slice-needs"))
     );
     assert!(
-        !violations
+        violations
             .iter()
-            .any(|v| v.contains("in crates/app-chromaturm"))
+            .any(|v| v.contains("in crates/app-chromaturm") && v.contains("slice-acid-rain"))
     );
 }

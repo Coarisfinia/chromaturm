@@ -1,3 +1,4 @@
+mount_order = 80
 id = "slice-stat-mood"
 version = "0.1.0"
 description = "Registers pawn 'mood' stat with slice-pawn-stats and drives baseline facial expressions"

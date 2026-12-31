@@ -19,13 +19,13 @@ pub const SLICE_ID: &str = "slice-doors";
 pub const ELEMENT_EXTERIOR_DOOR: &str = "slice_doors:exterior_door";
 
 /// Material ID for a closed armored door bulkhead slab (blocks passage).
-pub const MAT_DOOR_BULKHEAD: MaterialId = 40;
+pub use lib_render_desc::slots::MAT_DOOR_BULKHEAD;
 
 /// Material ID for the closed-door amber/red lock indicator strip.
-pub const MAT_DOOR_LOCKED_GLOW: MaterialId = 41;
+pub use lib_render_desc::slots::MAT_DOOR_LOCKED_GLOW;
 
 /// Material ID for the open-door emerald/cyan clearance indicator strip.
-pub const MAT_DOOR_OPEN_GLOW: MaterialId = 42;
+pub use lib_render_desc::slots::MAT_DOOR_OPEN_GLOW;
 
 /// Returns slice-owned [`MaterialDef`] entries for interactive door rendering.
 pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
@@ -75,3 +75,5 @@ pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
 #[cfg(test)]
 #[path = "doors_tests.rs"]
 mod tests;
+
+mod content;

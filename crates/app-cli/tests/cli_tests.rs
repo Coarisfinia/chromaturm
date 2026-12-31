@@ -765,8 +765,8 @@ fn workspace_check_all_passes_cleanly() {
     assert!(all.passed, "run_check_all failed: {all:#?}");
     assert_eq!(
         all.suites.len(),
-        5,
-        "expected 5 guardrail suites in check-all"
+        6,
+        "expected 6 guardrail suites in check-all"
     );
 }
 

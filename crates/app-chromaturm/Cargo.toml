@@ -3,7 +3,7 @@ name = "app-chromaturm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Thin binary composition root wiring core-sim, core-shell, lib-*, and the native dev-mode slice catalog"
+description = "Thin binary composition root wiring core-sim, core-shell, lib-*, and discovered WASI components"
 
 [[bin]]
 name = "chromaturm"
@@ -12,35 +12,39 @@ path = "src/main.rs"
 [dependencies]
 chromaturm-core.workspace = true
 chromaturm-shell.workspace = true
+lib-scenario-contract.workspace = true
+toml = "1"
+serde = {version = "1", features = ["derive"]}
 lib-render-desc.workspace = true
-slice-voxel-build.workspace = true
-slice-movement.workspace = true
-slice-needs.workspace = true
-slice-faulty-vending.workspace = true
-slice-acid-rain.workspace = true
+lib-door-contract.workspace = true
+lib-transit-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[dev-dependencies]
+slice-stat-mood.workspace = true
+slice-stat-thirst.workspace = true
+slice-coffee.workspace = true
 lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
-lib-door-contract.workspace = true
 lib-factions-contract.workspace = true
 lib-firmware-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
 lib-provenance-contract.workspace = true
 lib-stat-contract.workspace = true
-lib-transit-contract.workspace = true
 lib-transport-contract.workspace = true
-lib-ui-contract.workspace = true
 lib-vending-contract.workspace = true
-lib-worldgen-contract.workspace = true
+slice-voxel-build.workspace = true
+slice-movement.workspace = true
+slice-needs.workspace = true
+slice-faulty-vending.workspace = true
+slice-acid-rain.workspace = true
 slice-pawn-stats.workspace = true
 slice-stat-baseline.workspace = true
-slice-stat-mood.workspace = true
-slice-stat-thirst.workspace = true
 slice-nanomesh.workspace = true
-slice-coffee.workspace = true
 slice-anatomy.workspace = true
 slice-inventory.workspace = true
-slice-transport.workspace = true
 slice-ui-base.workspace = true
 slice-worldgen.workspace = true
 slice-biomes-cyberpunk.workspace = true

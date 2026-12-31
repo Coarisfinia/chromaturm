@@ -262,6 +262,14 @@ impl DoorsSlice {
 }
 
 impl Slice for DoorsSlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        let mut out = lib_render_desc::Visuals {
+            materials: crate::material_defs(),
+            ..Default::default()
+        };
+        crate::content::register(&mut out.prefabs);
+        out
+    }
     fn id(&self) -> &'static str {
         SLICE_ID
     }

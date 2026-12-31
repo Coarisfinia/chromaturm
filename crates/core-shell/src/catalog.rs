@@ -18,7 +18,9 @@ use lib_render_desc::{MaterialPalette, VoxelPrefabRegistry, WeatherVisualState};
 use crate::ui::HudTelemetry;
 
 /// Factory creating a fresh [`Slice`] instance when approved in the Slice Changes Modal.
-pub type SliceFactory = Box<dyn Fn() -> Box<dyn Slice> + Send + Sync>;
+pub type SliceFactory = Box<
+    dyn Fn(&std::collections::BTreeSet<Capability>) -> Result<Box<dyn Slice>, String> + Send + Sync,
+>;
 
 /// Optional slice-defined build-designation builder translating a UI build click
 /// into a typed [`CoreCommand`] (e.g., [`CoreCommand::DispatchContract`] for `DesignateBuild`).
@@ -113,6 +115,7 @@ impl std::error::Error for CatalogLoadError {}
 #[derive(Default)]
 pub struct SliceCatalog {
     pub entries: Vec<SliceCatalogEntry>,
+    pub setup_guard: Option<chromaturm_core::wasm_host::SetupGuard>,
     pub materials: MaterialPalette,
     pub prefabs: VoxelPrefabRegistry,
     pub initial_spawns: Vec<SpawnEntityCmd>,
@@ -148,12 +151,27 @@ impl SliceCatalog {
         self.entries.push(entry);
     }
 
-    pub fn instantiate(&self, slice_id: &str) -> Option<Box<dyn Slice>> {
-        self.entries
+    pub fn mount_selected(
+        &self,
+        sim: &mut chromaturm_core::Simulation,
+        id: &str,
+        approvals: &std::collections::BTreeSet<Capability>,
+    ) -> Result<lib_render_desc::Visuals, String> {
+        let factory = self
+            .entries
             .iter()
-            .find(|entry| entry.manifest.id == slice_id)
+            .find(|e| e.manifest.id == id)
             .and_then(|entry| entry.factory.as_ref())
-            .map(|factory| factory())
+            .ok_or_else(|| format!("{id} unavailable: missing component"))?;
+        let guest = factory(approvals)?;
+        let visuals = guest.visuals();
+        sim.mount_slice(guest).map_err(|e| e.to_string())?;
+        Ok(visuals)
+    }
+
+    pub fn register_visuals(&mut self, visuals: lib_render_desc::Visuals) {
+        self.materials.extend(visuals.materials);
+        self.prefabs.merge(visuals.prefabs);
     }
 
     pub fn read_weather(&self, store: &dyn RawTypedStore) -> Option<WeatherVisualState> {

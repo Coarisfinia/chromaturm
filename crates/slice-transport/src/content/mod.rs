@@ -1,9 +1,9 @@
 use lib_render_desc::{MaterialDef, MaterialId, SurfacePattern};
 
 /// Material palette IDs owned by `slice-transport`.
-pub const MAT_ACRYLIC_GLASS: MaterialId = 11;
-pub const MAT_MAG_RAIL_GLOW: MaterialId = 12;
-pub const MAT_FREIGHT_HAZARD: MaterialId = 13;
+pub use lib_render_desc::slots::MAT_ACRYLIC_GLASS;
+pub use lib_render_desc::slots::MAT_FREIGHT_HAZARD;
+pub use lib_render_desc::slots::MAT_MAG_RAIL_GLOW;
 
 /// Canonical element ID for the 1-tile powered Mag-Rail / Bidirectional Grav-Pole spine.
 pub const ELEMENT_MAG_RAIL_SPINE: &str = "slice_transport:mag_rail_spine";
@@ -58,3 +58,5 @@ pub fn material_defs() -> Vec<(MaterialId, MaterialDef)> {
         ),
     ]
 }
+
+pub(crate) mod visuals;

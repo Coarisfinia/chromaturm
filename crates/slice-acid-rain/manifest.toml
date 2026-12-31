@@ -1,3 +1,5 @@
+mount_order = 50
+compact_weather = true
 id = "slice-acid-rain"
 version = "0.1.0"
 description = "Deterministic cyberpunk weather cycle (Clear -> NeonDrizzle -> AcidDownpour) with overhead voxel shelter checks"

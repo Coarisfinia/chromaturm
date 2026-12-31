@@ -54,6 +54,11 @@ impl NeedsSlice {
 }
 
 impl Slice for NeedsSlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        let mut out = lib_render_desc::Visuals::default();
+        crate::content::register(&mut out.prefabs);
+        out
+    }
     fn id(&self) -> &'static str {
         "slice-needs"
     }
@@ -261,3 +266,5 @@ impl Slice for NeedsSlice {
 #[cfg(test)]
 #[path = "needs_tests.rs"]
 mod tests;
+
+mod content;

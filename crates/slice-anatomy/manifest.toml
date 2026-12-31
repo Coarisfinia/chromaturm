@@ -1,3 +1,4 @@
+mount_order = 120
 id = "slice-anatomy"
 version = "0.1.0"
 description = "Hierarchical pawn anatomy tree: 42 strictly typed body-part, organ, holo faceplate, and digit durability HP stats with cascading missing state and collapsed Approach B HUD"

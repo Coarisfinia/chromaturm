@@ -1,3 +1,4 @@
+mount_order = 160
 id = "slice-worldgen"
 version = "0.1.0"
 description = "Data-driven deterministic procedural worldgen engine (multi-layer biomes, hybrid strata noise + modular room prefabs, 2.5D fog-of-war, lazy modified-chunk tracking)"

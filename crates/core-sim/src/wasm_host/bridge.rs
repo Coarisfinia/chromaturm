@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::net::SocketAddr;
-use std::task::Poll;
 
 use chromaturm_slice_sdk::wasi_protocol::{
     MAX_WIRE_FRAME_BYTES, StoreWireError, StoreWireRequest, StoreWireResponse, WorldQueryRequest,
@@ -29,6 +28,9 @@ pub(super) fn build_scoped_wasi_ctx(
     stdout: Option<DuplexStdout>,
 ) -> Result<WasiCtx, HostError> {
     let mut builder = WasiCtxBuilder::new();
+    if let Some(name) = &scope.scenario {
+        builder.env("CHROMATURM_SCENARIO", name);
+    }
 
     if let Some(stdin_stream) = stdin {
         builder.stdin(stdin_stream);
@@ -290,36 +292,4 @@ pub(super) fn dispatch_typed_store(
                 .map_err(StoreWireError::from),
         ),
     }
-}
-
-pub(super) async fn join2<A, B, FA, FB>(fa: FA, fb: FB) -> (A, B)
-where
-    FA: std::future::Future<Output = A>,
-    FB: std::future::Future<Output = B>,
-{
-    let mut fa = std::pin::pin!(fa);
-    let mut fb = std::pin::pin!(fb);
-    let mut out_a: Option<A> = None;
-    let mut out_b: Option<B> = None;
-    std::future::poll_fn(|cx| {
-        if out_a.is_none()
-            && let Poll::Ready(a) = fa.as_mut().poll(cx)
-        {
-            out_a = Some(a);
-        }
-        if out_b.is_none()
-            && let Poll::Ready(b) = fb.as_mut().poll(cx)
-        {
-            out_b = Some(b);
-        }
-        if out_a.is_some() && out_b.is_some() {
-            Poll::Ready((
-                out_a.take().expect("ready a"),
-                out_b.take().expect("ready b"),
-            ))
-        } else {
-            Poll::Pending
-        }
-    })
-    .await
 }

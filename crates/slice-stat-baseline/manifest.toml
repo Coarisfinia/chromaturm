@@ -1,3 +1,4 @@
+mount_order = 70
 id = "slice-stat-baseline"
 version = "0.1.0"
 description = "Authoritative owner of Chromaturm's 3-stat baseline triangle (Bandwidth, Tempo, Stability) registered with slice-pawn-stats"

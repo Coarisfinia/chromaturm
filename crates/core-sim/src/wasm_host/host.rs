@@ -19,6 +19,11 @@ use super::{
     WasiCapabilityScope, validate_wasm_header,
 };
 
+#[derive(Debug)]
+pub struct SetupGuard {
+    _token: Arc<()>,
+}
+
 struct CompiledComponentEntry {
     instance_pre: InstancePre<WasmSliceStoreData>,
 }
@@ -32,6 +37,7 @@ pub struct WasmtimeSliceHost {
     runtime: Arc<tokio::runtime::Runtime>,
     epoch_ticker: Arc<EpochTicker>,
     limits: SliceResourceLimits,
+    setup: Option<(std::sync::Weak<()>, SliceResourceLimits)>,
     compiled: Mutex<BTreeMap<(String, String), Arc<CompiledComponentEntry>>>,
     instantiated_scopes: Mutex<Vec<WasiCapabilityScope>>,
 }
@@ -58,6 +64,10 @@ impl WasmtimeSliceHost {
         config.wasm_component_model(true);
         config.wasm_component_model_async(true);
         config.consume_fuel(true);
+        config.cache(wasmtime::Cache::from_file(None).ok());
+        if cfg!(debug_assertions) {
+            config.cranelift_opt_level(wasmtime::OptLevel::None);
+        }
         config.epoch_interruption(true);
 
         let engine = Engine::new(&config).map_err(|err| HostError::InstantiationFailed {
@@ -89,9 +99,20 @@ impl WasmtimeSliceHost {
             runtime: Arc::new(runtime),
             epoch_ticker,
             limits,
+            setup: None,
             compiled: Mutex::new(BTreeMap::new()),
             instantiated_scopes: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Temporarily allow bulk initialization. Dropping the only guard restores
+    /// gameplay limits for all instances, including already running guests.
+    pub fn begin_setup(&mut self, limits: SliceResourceLimits) -> SetupGuard {
+        let guard = SetupGuard {
+            _token: Arc::new(()),
+        };
+        self.setup = Some((Arc::downgrade(&guard._token), limits));
+        guard
     }
 
     /// Returns the configured [`SliceResourceLimits`].
@@ -138,6 +159,8 @@ impl WasmtimeSliceHost {
             runtime: Arc::clone(&self.runtime),
             epoch_ticker: Arc::clone(&self.epoch_ticker),
             command_pre,
+            session: Default::default(),
+            setup: self.setup.clone(),
             scope: scope.clone(),
             limits,
         });

@@ -69,7 +69,17 @@ impl ShellAppSession {
             .map(|candidate| {
                 let prior = self.slices_lock.get(&candidate.manifest.id);
                 let assessment = assess_slice_change(&candidate.manifest, &candidate.sha256, prior);
-                SliceModalRow::from_assessment(&assessment)
+                let mut row = SliceModalRow::from_assessment(&assessment);
+                if self
+                    .catalog
+                    .entries
+                    .iter()
+                    .any(|e| e.manifest.id == row.slice_id && e.factory.is_none())
+                {
+                    row.checked = false;
+                    row.badge = Some("Unavailable");
+                }
+                row
             })
             .collect();
 
@@ -92,8 +102,26 @@ impl ShellAppSession {
     fn handle_confirm_slice_modal(&mut self) -> Result<ClickOutcome, SessionError> {
         self.require_screen("ConfirmSliceModal", AppScreen::SliceChangesModal)?;
 
-        let candidates = std::mem::take(&mut self.pending_candidates);
-        for candidate in &candidates {
+        // Validate availability before changing the lock or executing any guest.
+        for entry in &self.catalog.entries {
+            if entry.factory.is_none()
+                && self
+                    .slice_modal
+                    .row(&entry.manifest.id)
+                    .is_some_and(|row| row.checked)
+            {
+                return Err(SessionError::SliceMount {
+                    slice_id: entry.manifest.id.clone(),
+                    reason: "component unavailable".into(),
+                });
+            }
+        }
+        // Stage mounts and contributions together. A failed factory leaves
+        // the modal retryable, with neither partial permissions nor overrides.
+        let mut sim = chromaturm_core::Simulation::new(self.config.simulation);
+        let mut lock = self.slices_lock.clone();
+        let mut contributions = Vec::new();
+        for candidate in &self.pending_candidates {
             let enabled = self
                 .slice_modal
                 .row(&candidate.manifest.id)
@@ -108,22 +136,30 @@ impl ShellAppSession {
                     .unwrap_or_default()
             };
 
-            self.slices_lock.upsert(LockedSliceEntry {
+            if enabled {
+                contributions.push(
+                    self.catalog
+                        .mount_selected(&mut sim, &candidate.manifest.id, &approved_capabilities)
+                        .map_err(|reason| SessionError::SliceMount {
+                            slice_id: candidate.manifest.id.clone(),
+                            reason,
+                        })?,
+                );
+            }
+            lock.upsert(LockedSliceEntry {
                 id: candidate.manifest.id.clone(),
                 version: candidate.manifest.version.clone(),
                 sha256: candidate.sha256.clone(),
                 enabled,
                 approved_capabilities,
             });
+        }
 
-            if enabled && let Some(slice) = self.catalog.instantiate(&candidate.manifest.id) {
-                self.sim
-                    .mount_slice(slice)
-                    .map_err(|err| SessionError::SliceMount {
-                        slice_id: candidate.manifest.id.clone(),
-                        reason: err.to_string(),
-                    })?;
-            }
+        self.sim = sim;
+        self.slices_lock = lock;
+        self.pending_candidates.clear();
+        for visuals in contributions {
+            self.catalog.register_visuals(visuals);
         }
 
         // Seed initial actors provided by the catalog strictly via typed CoreCommands.
@@ -139,6 +175,7 @@ impl ShellAppSession {
             .iter()
             .map(|r| r.entity)
             .collect();
+        self.catalog.setup_guard.take();
         self.consumer.consume(spawn_delta);
         self.spawned_entities = spawned_entities.clone();
         self.screen = AppScreen::InGameHud;

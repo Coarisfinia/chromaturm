@@ -33,6 +33,10 @@ impl std::error::Error for SliceError {}
 /// behind a `wasm32-wasip3` WIT component adapter via Wasmtime, every slice
 /// uses this exact tick-batched, strongly typed boundary.
 pub trait Slice: Send + fmt::Debug {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        Default::default()
+    }
+
     /// Canonical slice identifier (e.g. `"slice-needs"`, `"slice-faulty-vending"`).
     fn id(&self) -> &'static str;
 

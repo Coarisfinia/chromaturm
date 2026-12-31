@@ -59,6 +59,11 @@ impl FaultyVendingSlice {
 }
 
 impl Slice for FaultyVendingSlice {
+    fn visuals(&self) -> lib_render_desc::Visuals {
+        let mut out = lib_render_desc::Visuals::default();
+        crate::content::register(&mut out.prefabs);
+        out
+    }
     fn id(&self) -> &'static str {
         "slice-faulty-vending"
     }
@@ -220,3 +225,5 @@ mod tests {
         ));
     }
 }
+
+mod content;
