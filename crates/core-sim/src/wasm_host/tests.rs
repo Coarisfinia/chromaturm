@@ -244,3 +244,18 @@ fn rejects_dot_and_empty_capability_roots_preventing_wildcard_host_fs_bypass() {
         .is_err()
     );
 }
+
+#[test]
+fn linear_memory_sums_multiple_memories_and_rolls_back_failed_growth() {
+    let mut limiter = SliceResourceLimiter::new(SliceResourceLimits::default());
+    assert!(limiter.memory_growing(0, 65536, None).unwrap());
+    assert!(limiter.memory_growing(0, 131072, None).unwrap());
+    assert!(limiter.memory_growing(65536, 131072, None).unwrap());
+    assert_eq!(limiter.current_memory_bytes(), 262144);
+    limiter
+        .memory_grow_failed(wasmtime::Error::msg("allocation failed"))
+        .unwrap();
+    assert_eq!(limiter.current_memory_bytes(), 196608);
+    assert!(!limiter.memory_growing(65536, 131072, Some(65536)).unwrap());
+    assert_eq!(limiter.current_memory_bytes(), 196608);
+}

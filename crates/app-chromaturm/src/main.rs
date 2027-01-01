@@ -194,6 +194,7 @@ where
         if opts.windowed
             || opts.tower_25d
             || opts.stress_200
+            || opts.cutaway_y_explicit
             || opts.camera_explicit
             || opts.acid_rain
         {
@@ -357,6 +358,9 @@ fn main() {
             warm_frames.len()
         );
         if last_stats.active_lights < 64
+            || last_stats.dynamic_entities < 600
+            || last_stats.visible_faces == 0
+            || last_stats.triangles_submitted == 0
             || (!cfg!(debug_assertions)
                 && median
                     > match opts.backend {
@@ -364,7 +368,7 @@ fn main() {
                         BackendChoice::Wgpu => 1000.,
                     })
         {
-            eprintln!("city frame budget or light count failed");
+            eprintln!("city frame budget or render workload failed");
             process::exit(1);
         }
     }

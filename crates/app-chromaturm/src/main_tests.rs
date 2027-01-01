@@ -58,6 +58,7 @@ fn cli_defaults_to_software_and_parses_wgpu_and_windowed_flags() {
 fn city_defaults_to_headless_wgpu_and_rejects_mixed_scenarios() {
     let opts = parse(&["--stress-city"]).unwrap();
     assert!(opts.stress_city && !opts.windowed);
+    assert!(parse(&["--stress-city", "--cutaway-y", "-1"]).is_err());
     assert_eq!(opts.backend, BackendChoice::Wgpu);
     for other in ["--stress-200", "--tower-25d", "--windowed", "--acid-rain"] {
         assert!(parse(&["--stress-city", other]).is_err());

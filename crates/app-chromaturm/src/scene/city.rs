@@ -117,17 +117,24 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
     let mut remesh = Vec::new();
     let mut times = Vec::new();
     sim.reset_perf();
-    let mut moving = std::collections::BTreeSet::new();
+    let outbound: std::collections::BTreeMap<_, _> = pawns
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, lane(i).0 < WIDTH / 2))
+        .collect();
+    let mut progress = std::collections::BTreeMap::<EntityId, [usize; 2]>::new();
+    let leg = samples / 2;
+    let edit_interval = leg.min(10);
     for step in 0..samples {
-        if step == 50 {
+        if step == leg {
             commute(&mut Setup(&mut sim, &mut consumer), &pawns, true);
         }
-        if step % 10 == 0 {
+        if step % edit_interval == 0 {
             for x in 0..WIDTH {
                 for z in (6..WIDTH).step_by(PITCH as usize) {
                     sim.enqueue_command(CoreCommand::SetVoxel(SetVoxelCmd {
                         pos: VoxelPos::new(x, 0, z),
-                        material: if step % 20 == 0 {
+                        material: if step % (2 * edit_interval) == 0 {
                             MAT_NEON_CYAN
                         } else {
                             MAT_NEON_AMBER
@@ -139,13 +146,19 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
         let start = Instant::now();
         let delta = sim.sim_tick();
         times.push(start.elapsed().as_nanos());
-        moving.extend(
-            delta
-                .transform_updates
-                .iter()
-                .filter(|t| t.previous != t.current)
-                .map(|t| t.entity),
-        );
+        // Count distinct ticks of travel in the commanded direction on each leg.
+        let returning = step >= leg;
+        let mut moved = std::collections::BTreeSet::new();
+        for update in &delta.transform_updates {
+            let Some(&east) = outbound.get(&update.entity) else {
+                continue;
+            };
+            let dx = update.current.position.x - update.previous.position.x;
+            let expected = if east != returning { dx > 0. } else { dx < 0. };
+            if expected && moved.insert(update.entity) {
+                progress.entry(update.entity).or_default()[usize::from(returning)] += 1;
+            }
+        }
         consumer.consume(delta);
         for coord in consumer.drain_remesh_queue() {
             let start = Instant::now();
@@ -160,8 +173,8 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
     let fuel = perf.work.wasm_fuel_consumed;
     times.sort_unstable();
     remesh.sort_unstable();
-    if remesh.is_empty() {
-        return Err("no dirty city chunks".into());
+    if remesh.len() < 2 * dirty_chunks_remeshed.len() || remesh.is_empty() {
+        return Err("incomplete city remesh workload".into());
     }
     let buildings = (0..BLOCKS)
         .flat_map(|x| (0..BLOCKS).map(move |z| (x, z)))
@@ -177,7 +190,9 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
     let active = pawns
         .iter()
         .filter(|id| {
-            moving.contains(*id)
+            progress
+                .get(*id)
+                .is_some_and(|ticks| ticks.iter().all(|&n| n >= leg.div_ceil(2)))
                 && consumer
                     .renderable(**id)
                     .is_some_and(|r| r.tags.iter().any(|t| t == TAG_ACTOR_PAWN))
@@ -285,11 +300,11 @@ mod tests {
 
     #[test]
     fn city_mounts_and_runs_the_full_population() {
-        let scene = run(16, 2).unwrap();
+        let scene = run(16, 6).unwrap();
         assert!(scene.sim.active_slice_ids().len() >= 500);
         assert_eq!(scene.sim.active_data_only_slice_ids().len(), 20);
         assert!(scene.consumer.renderable_count() >= 600);
         assert_eq!(scene.accent_lights.len(), 64);
-        assert_eq!(scene.sim.perf_snapshot().sample_count, 2);
+        assert_eq!(scene.sim.perf_snapshot().sample_count, 6);
     }
 }
