@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chromaturm_slice_sdk::{EntityId, RawTypedStore, TickOutput, TypedStore};
+use chromaturm_slice_sdk::{EntityId, RawTypedStore, SchemaTyped, TickOutput, TypedKeyHeader};
 use lib_stat_contract::{
     StatChangedEvent, StatDefinition, StatEntrySnapshot, StatId, StatTableSnapshot,
     StatThresholdCrossedEvent, StatThresholdKind, entity_stat_snapshot_key,
@@ -139,11 +139,18 @@ impl PawnStatsSlice {
         &self,
         entity: EntityId,
         table: &BTreeMap<StatId, StatInstance>,
-        store: &mut dyn RawTypedStore,
+        writes: &mut Vec<(TypedKeyHeader, Vec<u8>)>,
     ) {
         let mut entries = Vec::with_capacity(table.len());
+        // The tables normally share a sorted key set. Fall back for partial restored tables.
+        let mut defs = self.definitions.iter();
         for (&stat_id, inst) in table {
-            if let Some(def) = self.definitions.get(&stat_id) {
+            if let Some(def) = defs
+                .next()
+                .filter(|(id, _)| **id == stat_id)
+                .map(|(_, def)| def)
+                .or_else(|| self.definitions.get(&stat_id))
+            {
                 let effective_value = inst.effective_value(def);
                 entries.push(StatEntrySnapshot {
                     stat_id,
@@ -155,7 +162,10 @@ impl PawnStatsSlice {
             }
         }
         let snapshot = StatTableSnapshot { entries };
-        let _ = store.set(entity_stat_snapshot_key(entity), &snapshot);
+        writes.push((
+            entity_stat_snapshot_key(entity).to_header(),
+            snapshot.encode(),
+        ));
     }
 
     pub(crate) fn publish_snapshots(
@@ -163,17 +173,19 @@ impl PawnStatsSlice {
         dirty_entities: &BTreeSet<EntityId>,
         store: &mut dyn RawTypedStore,
     ) {
+        let mut writes = Vec::new();
         if self.dirty_all_snapshots {
             for (&entity, table) in &self.entities {
-                self.publish_entity_snapshot(entity, table, store);
+                self.publish_entity_snapshot(entity, table, &mut writes);
             }
             self.dirty_all_snapshots = false;
         } else {
             for &entity in dirty_entities {
                 if let Some(table) = self.entities.get(&entity) {
-                    self.publish_entity_snapshot(entity, table, store);
+                    self.publish_entity_snapshot(entity, table, &mut writes);
                 }
             }
         }
+        store.publish_raw(writes);
     }
 }

@@ -294,6 +294,69 @@ impl<R: Read, W: Write> WorldQuery for QueryBridge<'_, R, W> {
         }
     }
 
+    fn positions(&self, ids: &[EntityId], sky: bool) -> Vec<(EntityId, Vec3)> {
+        let mut result = Vec::new();
+        for batch in ids.chunks(65536) {
+            if let Some(WorldQueryResponse::Positions(values)) = self
+                .cell
+                .borrow_mut()
+                .call_query(WorldQueryRequest::Positions(batch.to_vec(), sky))
+            {
+                result.extend(values);
+            }
+        }
+        result
+    }
+    fn entities_in_chunks(&self, c: &[crate::ChunkCoord]) -> Vec<EntityId> {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::Chunks(c.to_vec()))
+        {
+            Some(WorldQueryResponse::Entities(v)) => v,
+            _ => Default::default(),
+        }
+    }
+    fn entities_in_radius_with_tag(&self, p: Vec3, r: f32, t: &str) -> Vec<EntityId> {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::Tagged(p, r, t.to_owned()))
+        {
+            Some(WorldQueryResponse::Entities(v)) => v,
+            _ => Default::default(),
+        }
+    }
+    fn chunk_version(&self, c: crate::ChunkCoord) -> u64 {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::Version(c))
+        {
+            Some(WorldQueryResponse::Version(v)) => v,
+            _ => Default::default(),
+        }
+    }
+    fn has_line_of_sight(&self, a: Vec3, b: Vec3) -> bool {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::Los(a, b))
+        {
+            Some(WorldQueryResponse::Bool(v)) => v,
+            _ => Default::default(),
+        }
+    }
+    fn entities_in_fov(&self, a: Vec3, b: Vec3, r: f32, m: f32) -> Vec<EntityId> {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::Fov(a, b, r, m))
+        {
+            Some(WorldQueryResponse::Entities(v)) => v,
+            _ => Default::default(),
+        }
+    }
     fn is_reserved(&self, target: EntityId) -> Option<EntityId> {
         match self
             .cell
@@ -307,6 +370,46 @@ impl<R: Read, W: Write> WorldQuery for QueryBridge<'_, R, W> {
 }
 
 impl<R: Read, W: Write> RawTypedStore for BridgeStore<'_, '_, R, W> {
+    fn publish_raw(&mut self, entries: Vec<(TypedKeyHeader, Vec<u8>)>) {
+        let mut pending = Vec::new();
+        let mut bytes = 6;
+        for (k, v) in entries {
+            let size = 24 + k.namespace.len() + v.len();
+            if !pending.is_empty() && bytes + size > 128 * 1024 {
+                self.bridge
+                    .cell
+                    .borrow_mut()
+                    .call_store(StoreWireRequest::Publish(std::mem::take(&mut pending)));
+                bytes = 6;
+            }
+            bytes += size;
+            pending.push((k, v));
+        }
+        if !pending.is_empty() {
+            self.bridge
+                .cell
+                .borrow_mut()
+                .call_store(StoreWireRequest::Publish(pending));
+        }
+    }
+    fn projections(&self, keys: &[TypedKeyHeader]) -> Vec<Option<Vec<u8>>> {
+        let mut result = Vec::with_capacity(keys.len());
+        for batch in keys.chunks(128) {
+            let response = self
+                .bridge
+                .cell
+                .borrow_mut()
+                .call_store(StoreWireRequest::Projections(batch.to_vec()));
+            if let Some(StoreWireResponse::Projections(values)) = response
+                && values.len() == batch.len()
+            {
+                result.extend(values);
+            } else {
+                result.extend(batch.iter().map(|k| self.get_raw(k).ok().flatten()));
+            }
+        }
+        result
+    }
     fn get_raw(&self, key: &TypedKeyHeader) -> Result<Option<Vec<u8>>, StoreError> {
         match self
             .bridge

@@ -175,6 +175,7 @@ impl Simulation {
         );
         self.reservations = snapshot.reservations.clone();
         self.voxels.restore_from_chunks(&snapshot.voxel_chunks);
+        self.rebuild_spatial();
 
         let kv_entries = snapshot
             .typed_store

@@ -192,6 +192,7 @@ impl Slice for NeedsSlice {
 
         // Project baseline expression slots (persistent low priority) & publish read-only Tier 3 state.
         let slice_id = self.id();
+        let mut writes = Vec::with_capacity(self.profiles.len());
         let force_resync = self.expression_resync_pending && saw_tick_started;
         for (&entity, profile) in &mut self.profiles {
             let next_expr = profile.derived_expression();
@@ -205,8 +206,9 @@ impl Slice for NeedsSlice {
                     slice_id,
                 )));
             }
-            let _ = store.set(entity_needs_key(entity), profile);
+            writes.push((entity_needs_key(entity).to_header(), profile.encode()));
         }
+        store.publish_raw(writes);
         if force_resync {
             self.expression_resync_pending = false;
         }

@@ -60,7 +60,7 @@ To avoid untyped blackboards (`HashMap<String, Vec<u8>>` or `serde_json::Value`)
 ### Tier 1: Core Schema & Read-Only World Queries (WIT-Defined)
 The `lib-slice-sdk` crate defines foundational types in **WIT (WebAssembly Interface Types)**, compiling down to 100% strongly typed Rust structs and enums:
 * **Core Tables (Domain-Agnostic):** Owned by `core-sim` (`EntityId`, `VoxelPos`, `Transform`, `RenderMeshId`, typed element tags, atomic resource reservations, and prioritized expression slots with `(priority, ttl_ticks, source_slice)`). Gameplay-specific stats (such as pawn needs) belong to `slice-needs` (Tier 2/3) rather than duplicating state in Core.
-* **Read-Only `world-query` Host Interface:** Slices query authoritative Core state directly (`get_voxel`, `column_top_y`, `entity_transform`, `entity_has_tag`, `entities_with_tag`, `entities_in_radius`) plus host-accelerated spatial/pathfinding services (`find_path`) and atomic exclusive resource leases (`try_reserve(target, claimant, ttl_ticks) -> bool`). Slices never shadow Core's voxel grid or use substring hacks on element IDs, so mid-game hot-mounted slices immediately see the live world.
+* **Read-only world queries.** The host indexes live entities by chunk. `entities_in_chunks`, `entities_in_radius`, and `entities_in_radius_with_tag` return unique IDs in entity order. `positions` can filter a batch by open sky. Host voxel traversal powers `has_line_of_sight` and `entities_in_fov`. Compare `chunk_version` for every chunk a query touches, including intervening sight lines. Voxel edits and position changes invalidate affected chunks. Discard cached results on lifecycle changes that can replace tags and on loading a save.
 * **Core Events & Commands:** Strict Rust `enum` types (WIT `variant` types). No stringly-typed event names.
 
 ### Tier 2: Slice-Owned Internal State
@@ -102,7 +102,7 @@ Rather than hard static WIT imports (which break optional/hot-swappable slices w
 To keep the WASM boundary fast without chatty FFI overhead while keeping causal chains crisp at 20–30 Hz:
 
 1. **Tick-Start Snapshot & Stage Swap:** Apply any queued tick-barrier slice mounts/unmounts atomically, freeze `TypedStore` reads for the tick, and deliver `TickStarted` plus any cross-tick events.
-2. **Phase 1 — Commands & Reservations:** Active slices process the tick batch (`on_tick`) and emit typed `CoreCommand` values, atomic `try_reserve` leases, and Tier 4 `DispatchContract` commands. Core applies them in deterministic load order.
+2. **Phase 1 — Commands and reservations.** WASI guests receive matching events and commands. Subscribe to `TickStarted` to poll every tick. The host skips empty batches and applies shell commands before guest output.
 3. **Phase 2 — Bounded Intra-Tick Reactions (depth ≤ 3):** Newly emitted reactive events (e.g., `ItemDispensed` → `FaultyVending` → `NeedChanged` → `NeedsSlice`) route through subscribed slices within the same tick up to a fixed safety depth cap (remaining overflow queues cleanly for Tick $N+1$).
 4. **Phase 3 — Presentation & `RenderDelta`:** Resolve prioritized `(priority, ttl_ticks)` expressions, emit a single typed `RenderDelta` carrying COW dirty chunk snapshots (`Option<Arc<VoxelChunk>>`), and commit staged `TypedStore` writes.
 
@@ -246,7 +246,7 @@ Chromaturm separates deterministic simulation, uncapped presentation, and heavy 
 +-----------------------------------+   +---------------------------------------+
 ```
 
-* **Sim Thread (1 thread, deterministic 20–30 Hz):** Owns authoritative Core tables, the Central Event Bus, and the Phase 1/2/3 tick loop. Because slices only observe frozen tick-start `TypedStore` reads and read-only `WorldQuery` state during Phase 1, independent slices can optionally fan out across worker threads in the future and merge their `TickOutput` command/event batches back in deterministic slice load order before Core applies commands.
+* **Simulation thread.** The simulation owns the world and applies commands between waves. Each wave shares a read-only world view and the same frozen `TypedStore` reads for the entire tick. Independent WASI guests run on up to four threads and merge commands and events in slice ID order. A wave with native hooks, overlapping namespaces, network access, or explicit host file access runs in mount order. Each write still passes through the namespace and schema checks.
 * **Render & UI Thread (`core-shell` `wgpu` + `egui`, 60–144 FPS):** Completely decoupled from `Simulation::sim_tick()` via immutable COW `RenderDelta` streams (`Option<Arc<VoxelChunk>>`) and immutable `UiTree` snapshots. Interpolates transforms between Tick $N-1$ and Tick $N$ and sends user input back strictly as typed `CoreCommand` values with zero lock contention.
 * **Background Worker Pool:** Consumes immutable COW snapshots (`Arc<VoxelChunk>`, `Snapshot`) off the critical path for CPU chunk remeshing & vertex AO, batch pathfinding against frozen chunk snapshots, async Wasmtime Cranelift compilation, and async COW autosave serialization & compression.
 

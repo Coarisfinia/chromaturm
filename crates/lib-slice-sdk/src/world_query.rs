@@ -4,7 +4,7 @@
 //! Slices query authoritative Core spatial, voxel, tag, and reservation state
 //! directly instead of mirroring voxel grids or using element-ID substring hacks.
 
-use crate::types::{EntityId, Transform, Vec3, VoxelMaterialId, VoxelPos};
+use crate::types::{ChunkCoord, EntityId, Transform, Vec3, VoxelMaterialId, VoxelPos};
 
 /// Read-only view of authoritative Thin Core world state passed to [`crate::Slice::on_tick`].
 pub trait WorldQuery {
@@ -26,6 +26,75 @@ pub trait WorldQuery {
     /// Returns all live entities whose position lies within `radius` world units of `center`
     /// in deterministic order.
     fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId>;
+
+    /// Live positions in input order. Optionally require an unobstructed column above the entity.
+    fn positions(&self, ids: &[EntityId], open_sky: bool) -> Vec<(EntityId, Vec3)> {
+        ids.iter()
+            .filter_map(|&id| {
+                let p = self.entity_transform(id)?.position;
+                if open_sky
+                    && self
+                        .column_top_y(p.x.floor() as i32, p.z.floor() as i32)
+                        .is_some_and(|y| y > p.y.floor() as i32)
+                {
+                    return None;
+                }
+                Some((id, p))
+            })
+            .collect()
+    }
+    /// Sorted unique live entities in the supplied chunk union.
+    fn entities_in_chunks(&self, _chunks: &[ChunkCoord]) -> Vec<EntityId> {
+        Vec::new()
+    }
+
+    /// A single host call, including the semantic filter.
+    fn entities_in_radius_with_tag(&self, center: Vec3, radius: f32, tag: &str) -> Vec<EntityId> {
+        self.entities_in_radius(center, radius)
+            .into_iter()
+            .filter(|&id| self.entity_has_tag(id, tag))
+            .collect()
+    }
+
+    /// Cache token local to this world. Compare only for equality.
+    fn chunk_version(&self, _chunk: ChunkCoord) -> u64 {
+        0
+    }
+
+    /// Ignore the origin cell, include the destination. Invalid rays or more than
+    /// 4096 voxel transitions fail closed.
+    fn has_line_of_sight(&self, _from: Vec3, _to: Vec3) -> bool {
+        false
+    }
+
+    /// Visible entities in an inclusive cone. The direction need not be normalized.
+    /// The cutoff is the cosine of the half angle, in [-1,1]. Excludes the origin.
+    fn entities_in_fov(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        radius: f32,
+        min_cos: f32,
+    ) -> Vec<EntityId> {
+        let length = direction.distance(Vec3::ZERO);
+        if !length.is_finite() || length == 0. || !(-1.0..=1.0).contains(&min_cos) {
+            return vec![];
+        }
+        self.entities_in_radius(origin, radius)
+            .into_iter()
+            .filter(|&id| {
+                let Some(t) = self.entity_transform(id) else {
+                    return false;
+                };
+                let p = t.position;
+                let dist = p.distance(origin);
+                let dot = (p.x - origin.x) * direction.x
+                    + (p.y - origin.y) * direction.y
+                    + (p.z - origin.z) * direction.z;
+                dist > 0. && dot >= min_cos * length * dist && self.has_line_of_sight(origin, p)
+            })
+            .collect()
+    }
 
     /// Returns the current claimant [`EntityId`] holding an active reservation lease on `target`,
     /// or `None` if `target` is unreserved (or its lease has expired).

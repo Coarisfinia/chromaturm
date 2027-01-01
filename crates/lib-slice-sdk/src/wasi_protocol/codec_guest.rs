@@ -119,6 +119,47 @@ impl GuestToHost {
                         enc.vec3(*center);
                         enc.f32(*radius);
                     }
+                    WorldQueryRequest::Positions(ids, sky) => {
+                        enc.u8(12);
+                        enc.bool(*sky);
+                        enc.u32(ids.len() as u32);
+                        for id in ids {
+                            enc.entity(*id);
+                        }
+                    }
+                    WorldQueryRequest::Chunks(cs) => {
+                        enc.u8(7);
+                        enc.u32(cs.len() as u32);
+                        for c in cs {
+                            enc.i32(c.x);
+                            enc.i32(c.y);
+                            enc.i32(c.z);
+                        }
+                    }
+                    WorldQueryRequest::Tagged(p, r, t) => {
+                        enc.u8(8);
+                        enc.vec3(*p);
+                        enc.f32(*r);
+                        enc.str(t);
+                    }
+                    WorldQueryRequest::Version(c) => {
+                        enc.u8(9);
+                        enc.i32(c.x);
+                        enc.i32(c.y);
+                        enc.i32(c.z);
+                    }
+                    WorldQueryRequest::Los(a, b) => {
+                        enc.u8(10);
+                        enc.vec3(*a);
+                        enc.vec3(*b);
+                    }
+                    WorldQueryRequest::Fov(a, b, r, m) => {
+                        enc.u8(11);
+                        enc.vec3(*a);
+                        enc.vec3(*b);
+                        enc.f32(*r);
+                        enc.f32(*m);
+                    }
                     WorldQueryRequest::IsReserved(target) => {
                         enc.u8(6);
                         enc.entity(*target);
@@ -128,6 +169,21 @@ impl GuestToHost {
             Self::StoreRequest(req) => {
                 enc.u8(7);
                 match req {
+                    StoreWireRequest::Publish(items) => {
+                        enc.u8(5);
+                        enc.u32(items.len() as u32);
+                        for (k, v) in items {
+                            enc.key_header(k);
+                            enc.bytes(v);
+                        }
+                    }
+                    StoreWireRequest::Projections(keys) => {
+                        enc.u8(6);
+                        enc.u32(keys.len() as u32);
+                        for k in keys {
+                            enc.key_header(k);
+                        }
+                    }
                     StoreWireRequest::GetRaw(k) => {
                         enc.u8(0);
                         enc.key_header(k);
@@ -245,6 +301,18 @@ impl GuestToHost {
             5 => Self::OnUnloadAck,
             6 => {
                 let req = match dec.u8()? {
+                    12 => {
+                        let sky = dec.bool()?;
+                        let mut ids = Vec::new();
+                        let n = dec.u32()?;
+                        if n > 65536 {
+                            return Err(CodecError::InvalidValue("position batch too large"));
+                        }
+                        for _ in 0..n {
+                            ids.push(dec.entity()?);
+                        }
+                        WorldQueryRequest::Positions(ids, sky)
+                    }
                     0 => WorldQueryRequest::GetVoxel(dec.voxel_pos()?),
                     1 => WorldQueryRequest::ColumnTopY {
                         x: dec.i32()?,
@@ -261,12 +329,45 @@ impl GuestToHost {
                         radius: dec.f32()?,
                     },
                     6 => WorldQueryRequest::IsReserved(dec.entity()?),
+                    7 => {
+                        let mut cs = Vec::new();
+                        for _ in 0..dec.u32()? {
+                            cs.push(crate::ChunkCoord::new(dec.i32()?, dec.i32()?, dec.i32()?));
+                        }
+                        WorldQueryRequest::Chunks(cs)
+                    }
+                    8 => WorldQueryRequest::Tagged(dec.vec3()?, dec.f32()?, dec.string()?),
+                    9 => WorldQueryRequest::Version(crate::ChunkCoord::new(
+                        dec.i32()?,
+                        dec.i32()?,
+                        dec.i32()?,
+                    )),
+                    10 => WorldQueryRequest::Los(dec.vec3()?, dec.vec3()?),
+                    11 => WorldQueryRequest::Fov(dec.vec3()?, dec.vec3()?, dec.f32()?, dec.f32()?),
                     _ => return Err(CodecError::InvalidValue("invalid WorldQueryRequest tag")),
                 };
                 Self::QueryRequest(req)
             }
             7 => {
                 let req = match dec.u8()? {
+                    5 => {
+                        let mut items = Vec::new();
+                        for _ in 0..dec.u32()? {
+                            items.push((dec.key_header()?, dec.bytes()?));
+                        }
+                        StoreWireRequest::Publish(items)
+                    }
+                    6 => {
+                        let count = dec.u32()?;
+                        if count > 128 {
+                            return Err(CodecError::InvalidValue("too many projections"));
+                        }
+                        let mut keys = Vec::new();
+                        for _ in 0..count {
+                            keys.push(dec.key_header()?);
+                        }
+                        StoreWireRequest::Projections(keys)
+                    }
                     0 => StoreWireRequest::GetRaw(dec.key_header()?),
                     1 => StoreWireRequest::SetRaw {
                         key: dec.key_header()?,

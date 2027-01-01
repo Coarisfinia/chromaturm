@@ -45,6 +45,18 @@ impl HostToGuest {
             Self::QueryResponse(resp) => {
                 enc.u8(6);
                 match resp {
+                    WorldQueryResponse::Positions(items) => {
+                        enc.u8(7);
+                        enc.u32(items.len() as u32);
+                        for (id, p) in items {
+                            enc.entity(*id);
+                            enc.vec3(*p);
+                        }
+                    }
+                    WorldQueryResponse::Version(v) => {
+                        enc.u8(6);
+                        enc.u64(*v);
+                    }
                     WorldQueryResponse::Voxel(m) => {
                         enc.u8(0);
                         enc.u16(*m);
@@ -95,6 +107,16 @@ impl HostToGuest {
             Self::StoreResponse(resp) => {
                 enc.u8(7);
                 match resp {
+                    StoreWireResponse::Projections(values) => {
+                        enc.u8(4);
+                        enc.u32(values.len() as u32);
+                        for v in values {
+                            enc.bool(v.is_some());
+                            if let Some(v) = v {
+                                enc.bytes(v);
+                            }
+                        }
+                    }
                     StoreWireResponse::OptBytes(res) => {
                         enc.u8(0);
                         match res {
@@ -196,6 +218,14 @@ impl HostToGuest {
             },
             6 => {
                 let resp = match dec.u8()? {
+                    6 => WorldQueryResponse::Version(dec.u64()?),
+                    7 => {
+                        let mut items = Vec::new();
+                        for _ in 0..dec.u32()? {
+                            items.push((dec.entity()?, dec.vec3()?));
+                        }
+                        WorldQueryResponse::Positions(items)
+                    }
                     0 => WorldQueryResponse::Voxel(dec.u16()?),
                     1 => WorldQueryResponse::OptI32(if dec.bool()? {
                         Some(dec.i32()?)
@@ -264,6 +294,17 @@ impl HostToGuest {
                         } else {
                             StoreWireResponse::OptRawSchema(Err(dec.store_wire_error()?))
                         }
+                    }
+                    4 => {
+                        let mut items = Vec::new();
+                        for _ in 0..dec.u32()? {
+                            items.push(if dec.bool()? {
+                                Some(dec.bytes()?)
+                            } else {
+                                None
+                            });
+                        }
+                        StoreWireResponse::Projections(items)
                     }
                     _ => return Err(CodecError::InvalidValue("invalid StoreWireResponse tag")),
                 };

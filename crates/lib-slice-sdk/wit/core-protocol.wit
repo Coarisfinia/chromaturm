@@ -313,13 +313,19 @@ interface bus {
 
 /// Read-only world query host interface (Tier 1 Core state without slice mirroring).
 interface world-query {
-    use types.{entity-id, transform, vec3, voxel-material-id, voxel-pos};
+    use types.{chunk-coord, entity-id, transform, vec3, voxel-material-id, voxel-pos};
 
     get-voxel: func(pos: voxel-pos) -> voxel-material-id;
     column-top-y: func(x: s32, z: s32) -> option<s32>;
     entity-transform: func(entity: entity-id) -> option<transform>;
     entity-has-tag: func(entity: entity-id, tag: string) -> bool;
     entities-with-tag: func(tag: string) -> list<entity-id>;
+    positions: func(ids: list<entity-id>, open-sky: bool) -> list<tuple<entity-id, vec3>>;
+    entities-in-chunks: func(chunks: list<chunk-coord>) -> list<entity-id>;
+    entities-in-radius-with-tag: func(center: vec3, radius: f32, tag: string) -> list<entity-id>;
+    chunk-version: func(chunk: chunk-coord) -> u64;
+    has-line-of-sight: func(from: vec3, to: vec3) -> bool;
+    entities-in-fov: func(origin: vec3, direction: vec3, radius: f32, min-cos: f32) -> list<entity-id>;
     entities-in-radius: func(center: vec3, radius: f32) -> list<entity-id>;
     is-reserved: func(target: entity-id) -> option<entity-id>;
 }

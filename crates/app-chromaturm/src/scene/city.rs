@@ -168,6 +168,10 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
             }
         }
     }
+    let disabled = sim.disabled_slice_ids();
+    if !disabled.is_empty() {
+        return Err(format!("disabled city guests {disabled:?}").into());
+    }
     let perf = sim.perf_snapshot();
     let memory: u64 = perf.slices.iter().map(|s| s.memory_bytes).sum();
     let fuel = perf.work.wasm_fuel_consumed;
@@ -221,6 +225,12 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
         rank(&remesh, 95),
         rank(&remesh, 100)
     );
+    for s in perf.slices.iter().take(30) {
+        println!(
+            "city guest={} p95_us={} max_us={} fuel={}",
+            s.slice_id, s.p95_us, s.max_us, s.fuel_used
+        );
+    }
     let mut probes = 0;
     for id in sim
         .active_slice_ids()
@@ -240,11 +250,9 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
     }) {
         return Err("missing city probe UI update".into());
     }
-    if let Some(dead) = perf
-        .slices
-        .iter()
-        .find(|s| s.fuel_used == 0 || s.memory_bytes == 0)
-    {
+    if let Some(dead) = perf.slices.iter().find(|s| {
+        s.memory_bytes == 0 || (s.fuel_used == 0 && s.slice_id.starts_with("city_probe_"))
+    }) {
         return Err(format!("inactive guest {}", dead.slice_id).into());
     }
     if buildings < 100
@@ -258,9 +266,9 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
     {
         return Err("city workload incomplete".into());
     }
-    if fuel.max > 500_000_000
-        || memory > 1_073_741_824
-        || (!cfg!(debug_assertions) && (rank(&times, 95) > 500. || rank(&remesh, 95) > 25.))
+    if fuel.max > 160_000_000
+        || memory > 700_000_000
+        || (!cfg!(debug_assertions) && (rank(&times, 95) > 125. || rank(&remesh, 95) > 18.))
     {
         return Err("city regression budget exceeded".into());
     }

@@ -201,6 +201,16 @@ fn live_wasip3_slices_discover_verify_compile_and_execute_on_tick_save_load() {
         mesh: None,
     }));
     let _delta0 = sim.sim_tick();
+    let perf = sim.perf_snapshot();
+    let fuel = |id| {
+        perf.slices
+            .iter()
+            .find(|s| s.slice_id == id)
+            .unwrap()
+            .fuel_used
+    };
+    assert_eq!(fuel("slice-faulty-vending"), 0);
+    assert!(fuel("slice-voxel-build") > 0);
     assert_eq!(
         sim.active_slice_ids(),
         vec!["slice-faulty-vending", "slice-voxel-build"]

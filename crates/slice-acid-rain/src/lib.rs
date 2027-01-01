@@ -204,13 +204,7 @@ impl Slice for AcidRainSlice {
                 phase_tick_index.is_multiple_of(self.config.spark_interval_ticks);
             let mood_delta = -self.config.exposed_mood_penalty;
 
-            for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
-                let Some(tf) = query.entity_transform(entity) else {
-                    continue;
-                };
-                if is_sheltered(query, tf.position) {
-                    continue;
-                }
+            for (entity, _) in query.positions(&query.entities_with_tag(TAG_ACTOR_PAWN), true) {
                 if mood_delta < 0.0 {
                     out.push_contract_command(&ModifyNeedCmd {
                         entity,
@@ -228,16 +222,12 @@ impl Slice for AcidRainSlice {
             }
 
             if emit_sparks_this_tick {
-                for entity in query.entities_with_tag(TAG_POWERED_ELECTRONIC) {
-                    let Some(tf) = query.entity_transform(entity) else {
-                        continue;
-                    };
-                    if is_sheltered(query, tf.position) {
-                        continue;
-                    }
+                for (_, position) in
+                    query.positions(&query.entities_with_tag(TAG_POWERED_ELECTRONIC), true)
+                {
                     let spark_intensity = 0.65 + self.next_unit_f32() * 0.35;
                     out.push_command(CoreCommand::EmitSpark(SparkEffectEvent {
-                        position: tf.position,
+                        position,
                         intensity: spark_intensity,
                     }));
                 }

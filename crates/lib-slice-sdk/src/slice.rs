@@ -44,6 +44,22 @@ pub trait Slice: Send + fmt::Debug {
     /// The Thin Core filters each tick's events to only these topics before invoking `on_tick`.
     fn subscriptions(&self) -> &[EventTopic];
 
+    /// Native hooks retain legacy polling. WASI guests opt in by subscribing
+    /// to TickStarted, which gives them a nonempty initial batch every tick.
+    fn poll_empty_tick(&self) -> bool {
+        true
+    }
+
+    /// Trapped guests remain mounted for checkpoint recovery.
+    fn disabled(&self) -> bool {
+        false
+    }
+
+    /// Only isolated guest instances may run concurrently in a wave.
+    fn independent_guest(&self) -> bool {
+        false
+    }
+
     /// Tier 4 slice-to-slice typed contract interfaces published by this slice.
     ///
     /// Declaring published contracts lets the Thin Core register and enforce each
