@@ -138,18 +138,17 @@ impl SimWorldView<'_> {
         }
         let mut cell = a.map(|v| v.floor() as i32);
         let end = b.map(|v| v.floor() as i32);
-        let mut step = [0; 3];
-        let mut next = [f64::INFINITY; 3];
-        let mut delta = next;
-        for i in 0..3 {
-            if cell[i] == end[i] {
-                continue;
+        // Recompute crossing times from the origin. Summing reciprocal
+        // distances drifts and can turn one corner crossing into two steps.
+        let step: [i32; 3] = std::array::from_fn(|i| if b[i] > a[i] { 1 } else { -1 });
+        let crossing = |i: usize, coord: i32| {
+            if coord == end[i] {
+                return f64::INFINITY;
             }
-            let d = b[i] - a[i];
-            step[i] = if d > 0. { 1 } else { -1 };
-            delta[i] = 1. / d.abs();
-            next[i] = (f64::from(cell[i]) + if d > 0. { 1. } else { 0. } - a[i]) / d;
-        }
+            let boundary = f64::from(coord) + if step[i] > 0 { 1. } else { 0. };
+            (boundary - a[i]) / (b[i] - a[i])
+        };
+        let mut next: [f64; 3] = std::array::from_fn(|i| crossing(i, cell[i]));
         // Advance tied axes together. A ray grazing a corner never enters the side cells.
         for _ in 0..=4096 {
             if cell == end {
@@ -159,11 +158,7 @@ impl SimWorldView<'_> {
             for i in 0..3 {
                 if next[i] == t {
                     cell[i] += step[i];
-                    next[i] = if cell[i] == end[i] {
-                        f64::INFINITY
-                    } else {
-                        next[i] + delta[i]
-                    };
+                    next[i] = crossing(i, cell[i]);
                 }
             }
             if self.get_voxel(VoxelPos::new(cell[0], cell[1], cell[2])) != 0 {

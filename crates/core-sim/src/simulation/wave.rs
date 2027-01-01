@@ -118,6 +118,7 @@ impl Simulation {
             j.slice.independent_guest() && owners.insert(canonical_slice_namespace(j.slice.id()))
         });
         let mut responses = if independent && jobs.len() >= 4 {
+            self.independent_waves = self.independent_waves.saturating_add(1);
             parallel(jobs, &world, &mut self.store)
         } else {
             jobs.into_iter()

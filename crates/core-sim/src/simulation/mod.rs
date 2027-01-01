@@ -107,6 +107,7 @@ pub struct Simulation {
     external_commands: Vec<CoreCommand>,
     /// Rolling per-tick & per-slice performance telemetry tracker (Milestone 4a).
     perf: PerfTracker,
+    independent_waves: u64,
     /// Last emitted `PawnRigSnapshot` FNV-1a hash per entity (diffed into `RenderDelta::rig_updates`).
     last_rig_hashes: BTreeMap<EntityId, u64>,
     /// Domain-agnostic background COW batch pathfinding worker pool.
@@ -187,6 +188,7 @@ impl Simulation {
             last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
             perf: PerfTracker::default(),
+            independent_waves: 0,
             last_rig_hashes: BTreeMap::new(),
             path_pool: AsyncPathPool::default(),
             pending_path_requests: Vec::new(),
@@ -281,6 +283,12 @@ impl Simulation {
     /// Clears rolling performance timing samples (e.g. after a one-time world setup burst).
     pub fn reset_perf(&mut self) {
         self.perf.reset();
+        self.independent_waves = 0;
+    }
+
+    /// Waves dispatched through the worker scheduler since the last telemetry reset.
+    pub fn independent_wave_count(&self) -> u64 {
+        self.independent_waves
     }
 
     /// Updates reported Wasmtime fuel & linear memory footprint for `slice_id`.

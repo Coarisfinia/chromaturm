@@ -168,6 +168,7 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
             }
         }
     }
+    println!("city independent_waves={}", sim.independent_wave_count());
     let disabled = sim.disabled_slice_ids();
     if !disabled.is_empty() {
         return Err(format!("disabled city guests {disabled:?}").into());
@@ -314,5 +315,6 @@ mod tests {
         assert!(scene.consumer.renderable_count() >= 600);
         assert_eq!(scene.accent_lights.len(), 64);
         assert_eq!(scene.sim.perf_snapshot().sample_count, 6);
+        assert!(scene.sim.independent_wave_count() >= 6);
     }
 }

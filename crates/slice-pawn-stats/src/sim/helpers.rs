@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chromaturm_slice_sdk::{EntityId, RawTypedStore, SchemaTyped, TickOutput, TypedKeyHeader};
+use chromaturm_slice_sdk::{EntityId, RawTypedStore, SchemaTyped, TickOutput};
 use lib_stat_contract::{
     StatChangedEvent, StatDefinition, StatEntrySnapshot, StatId, StatTableSnapshot,
     StatThresholdCrossedEvent, StatThresholdKind, entity_stat_snapshot_key,
@@ -135,12 +135,7 @@ impl PawnStatsSlice {
         removed_defs
     }
 
-    pub(crate) fn publish_entity_snapshot(
-        &self,
-        entity: EntityId,
-        table: &BTreeMap<StatId, StatInstance>,
-        writes: &mut Vec<(TypedKeyHeader, Vec<u8>)>,
-    ) {
+    fn encode_row(&self, table: &BTreeMap<StatId, StatInstance>) -> Vec<u8> {
         let mut entries = Vec::with_capacity(table.len());
         // The tables normally share a sorted key set. Fall back for partial restored tables.
         let mut defs = self.definitions.iter();
@@ -161,11 +156,33 @@ impl PawnStatsSlice {
                 });
             }
         }
-        let snapshot = StatTableSnapshot { entries };
-        writes.push((
-            entity_stat_snapshot_key(entity).to_header(),
-            snapshot.encode(),
-        ));
+        StatTableSnapshot { entries }.encode()
+    }
+
+    fn publish_rows<'a>(
+        &self,
+        rows: impl Iterator<Item = (&'a EntityId, &'a BTreeMap<StatId, StatInstance>)>,
+        store: &mut dyn RawTypedStore,
+    ) {
+        // Consecutive pawns often share all projected values. Reuse the last
+        // encoded row only within this batch, where definitions are frozen.
+        let mut previous = None;
+        let mut encoded = Vec::new();
+        let mut writes = Vec::new();
+        for (&entity, table) in rows {
+            if previous.is_none_or(|old| !same_projection(old, table)) {
+                encoded = self.encode_row(table);
+                previous = Some(table);
+            }
+            writes.push((
+                entity_stat_snapshot_key(entity).to_header(),
+                encoded.clone(),
+            ));
+            if writes.len() == 128 {
+                store.publish_raw(std::mem::take(&mut writes));
+            }
+        }
+        store.publish_raw(writes);
     }
 
     pub(crate) fn publish_snapshots(
@@ -173,19 +190,34 @@ impl PawnStatsSlice {
         dirty_entities: &BTreeSet<EntityId>,
         store: &mut dyn RawTypedStore,
     ) {
-        let mut writes = Vec::new();
         if self.dirty_all_snapshots {
-            for (&entity, table) in &self.entities {
-                self.publish_entity_snapshot(entity, table, &mut writes);
-            }
+            self.publish_rows(self.entities.iter(), store);
             self.dirty_all_snapshots = false;
         } else {
-            for &entity in dirty_entities {
-                if let Some(table) = self.entities.get(&entity) {
-                    self.publish_entity_snapshot(entity, table, &mut writes);
-                }
-            }
+            self.publish_rows(
+                dirty_entities
+                    .iter()
+                    .filter_map(|id| self.entities.get_key_value(id)),
+                store,
+            );
         }
-        store.publish_raw(writes);
     }
+}
+
+// Compare every input to the projection in sum order, including signed zeros.
+// Owner strings and remaining lifetimes are not fields of StatEntrySnapshot.
+fn same_projection(a: &BTreeMap<StatId, StatInstance>, b: &BTreeMap<StatId, StatInstance>) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|((ka, x), (kb, y))| {
+            ka == kb
+                && x.base_value.to_bits() == y.base_value.to_bits()
+                && x.modifiers.len() == y.modifiers.len()
+                && x.modifiers
+                    .values()
+                    .zip(y.modifiers.values())
+                    .all(|(m, n)| {
+                        m.flat_delta.to_bits() == n.flat_delta.to_bits()
+                            && m.max_delta.to_bits() == n.max_delta.to_bits()
+                    })
+        })
 }

@@ -76,8 +76,9 @@ pub trait WorldQuery {
         radius: f32,
         min_cos: f32,
     ) -> Vec<EntityId> {
-        let length = direction.distance(Vec3::ZERO);
-        if !length.is_finite() || length == 0. || !(-1.0..=1.0).contains(&min_cos) {
+        let [x, y, z] = [direction.x, direction.y, direction.z].map(f64::from);
+        let length_squared = x * x + y * y + z * z;
+        if !length_squared.is_finite() || length_squared == 0. || !(-1.0..=1.0).contains(&min_cos) {
             return vec![];
         }
         self.entities_in_radius(origin, radius)
@@ -87,11 +88,21 @@ pub trait WorldQuery {
                     return false;
                 };
                 let p = t.position;
-                let dist = p.distance(origin);
-                let dot = (p.x - origin.x) * direction.x
-                    + (p.y - origin.y) * direction.y
-                    + (p.z - origin.z) * direction.z;
-                dist > 0. && dot >= min_cos * length * dist && self.has_line_of_sight(origin, p)
+                let dx = f64::from(p.x) - f64::from(origin.x);
+                let dy = f64::from(p.y) - f64::from(origin.y);
+                let dz = f64::from(p.z) - f64::from(origin.z);
+                let distance_squared = dx * dx + dy * dy + dz * dz;
+                let dot = dx * x + dy * y + dz * z;
+                let cutoff = f64::from(min_cos);
+                let limit = cutoff * cutoff * length_squared * distance_squared;
+                // Squaring avoids rounding a pair of square roots. The inequality
+                // reverses on the negative side of an obtuse cone.
+                let inside = if cutoff >= 0. {
+                    dot >= 0. && dot * dot >= limit
+                } else {
+                    dot >= 0. || dot * dot <= limit
+                };
+                distance_squared > 0. && inside && self.has_line_of_sight(origin, p)
             })
             .collect()
     }

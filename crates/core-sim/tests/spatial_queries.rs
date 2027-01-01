@@ -253,3 +253,36 @@ fn independent_commands_merge_by_id_and_reads_are_frozen() {
         }
     }
 }
+
+#[test]
+fn dda_ties_are_symmetric_after_several_unequal_steps() {
+    let mut sim = Simulation::default();
+    let end = Vec3::new(7.5, 1.5, 0.5);
+    wall(&mut sim, VoxelPos::new(4, 0, 0), 1);
+    assert!(sim.has_line_of_sight(ORIGIN, end));
+    assert!(sim.has_line_of_sight(end, ORIGIN));
+    wall(&mut sim, VoxelPos::new(4, 1, 0), 1);
+    assert!(!sim.has_line_of_sight(ORIGIN, end));
+    assert!(!sim.has_line_of_sight(end, ORIGIN));
+}
+
+#[test]
+fn fov_includes_collinear_target_at_exact_cutoff() {
+    let mut sim = Simulation::default();
+    let direction = Vec3::new(1., 2., 3.);
+    for sign in [1., -1.] {
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "core:actor_pawn".into(),
+            transform: Transform::from_xyz(sign, 2. * sign, 3. * sign),
+            mesh: None,
+        }));
+    }
+    sim.sim_tick();
+    let ids = sim.entity_ids();
+    assert_eq!(sim.entities_in_fov(Vec3::ZERO, direction, 4., 1.), ids[..1]);
+    assert_eq!(
+        sim.entities_in_fov(Vec3::ZERO, direction, 4., -0.8),
+        ids[..1]
+    );
+    assert_eq!(sim.entities_in_fov(Vec3::ZERO, direction, 4., -1.), ids);
+}
