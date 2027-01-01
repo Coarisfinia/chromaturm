@@ -104,6 +104,7 @@ pub enum GuestToHost {
 /// Read-only `WorldQuery` callback sent by a guest during `on_tick`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldQueryRequest {
+    EntityMetadata(EntityId),
     ElementMetadata(String),
     NamingPool(String),
     GetVoxel(VoxelPos),

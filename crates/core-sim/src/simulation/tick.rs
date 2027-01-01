@@ -40,7 +40,7 @@ impl Simulation {
         for op in pending {
             match op {
                 PendingSliceOp::Mount(slice) => {
-                    let _ = self.apply_mount_slice(slice);
+                    let _ = self.mount_slice(slice);
                 }
                 PendingSliceOp::Unmount(slice_id) => {
                     self.apply_unmount_slice(&slice_id);

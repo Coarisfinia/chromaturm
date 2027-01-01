@@ -29,6 +29,12 @@ pub struct NamingCatalog {
 
 /// Read-only view of authoritative Thin Core world state passed to [`crate::Slice::on_tick`].
 pub trait WorldQuery {
+    /// Metadata for the currently active element after fallback resolution.
+    fn entity_metadata(&self, _entity: EntityId) -> ElementMetadata {
+        ElementMetadata::default()
+    }
+
+    /// Registered metadata for an exact ID, including items without a live instance.
     fn element_metadata(&self, _id: &str) -> ElementMetadata {
         ElementMetadata::default()
     }

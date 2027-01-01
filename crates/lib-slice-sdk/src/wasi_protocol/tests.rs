@@ -59,6 +59,7 @@ fn spatial_queries_and_projection_batches_preserve_order_and_types() {
     let id = EntityId::new(1, 2);
     let k = TypedKeyHeader::new("owner", 12, 34);
     for req in [
+        WorldQueryRequest::EntityMetadata(id),
         WorldQueryRequest::ElementMetadata("example:cloud".into()),
         WorldQueryRequest::NamingPool("storm".into()),
         WorldQueryRequest::Chunks(vec![c, c]),

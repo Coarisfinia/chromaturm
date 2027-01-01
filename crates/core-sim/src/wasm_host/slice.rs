@@ -90,19 +90,7 @@ impl WasmtimeSlice {
                 .collect()
         };
 
-        // Manifest tags take precedence in declaration order. Preserve guest-only elements.
-        for element in &manifest.elements {
-            let reg = element.to_element_registration();
-            if let Some(old) = meta
-                .registered_elements
-                .iter_mut()
-                .find(|e| e.element_id == reg.element_id)
-            {
-                old.tags = reg.tags;
-            } else {
-                meta.registered_elements.push(reg);
-            }
-        }
+        manifest.apply_elements(&mut meta.registered_elements);
         Ok(Self {
             naming: manifest.naming_catalog(),
             id: intern_static_str(expected_slice_id),

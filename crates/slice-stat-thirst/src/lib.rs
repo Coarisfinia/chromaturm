@@ -256,16 +256,7 @@ mod tests {
         ] {
             let m = SliceManifest::parse_toml(source).unwrap();
             sim.stage_queue()
-                .stage_swap(vec![StagedSliceOp::MountDataOnly {
-                    naming: m.naming_catalog(),
-                    slice_id: m.id,
-                    sha256: String::new(),
-                    elements: m
-                        .elements
-                        .iter()
-                        .map(|e| e.to_element_registration())
-                        .collect(),
-                }]);
+                .stage_swap(vec![StagedSliceOp::data_only(&m, String::new())]);
         }
         sim.sim_tick();
         assert!(is_drink_item(&sim, ELEMENT_SYNTH_WATER));

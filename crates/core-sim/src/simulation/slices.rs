@@ -25,6 +25,7 @@ impl Simulation {
                     slice_id,
                     sha256: _,
                     scope,
+                    manifest,
                     slice,
                 } => {
                     if slice.id() != slice_id {
@@ -34,7 +35,7 @@ impl Simulation {
                         ));
                         continue;
                     }
-                    match self.apply_mount_slice(slice) {
+                    match self.mount_with_manifest(slice, manifest.as_deref()) {
                         Ok(()) => {
                             self.active_scopes.insert(slice_id.clone(), scope);
                             report.mounted.push(slice_id);
@@ -162,11 +163,16 @@ impl Simulation {
         }
     }
 
-    pub(super) fn apply_mount_slice(
+    /// Install manifest-only content from native factories as well as executable components.
+    pub fn mount_with_manifest(
         &mut self,
         mut slice: Box<dyn Slice>,
+        manifest: Option<&crate::SliceManifest>,
     ) -> Result<(), SliceError> {
         let slice_id = slice.id().to_string();
+        if manifest.is_some_and(|m| m.id != slice_id) {
+            return Err(SliceError::new("manifest and slice ID mismatch"));
+        }
 
         let replaced = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
             let old = self.slices.remove(pos);
@@ -225,10 +231,16 @@ impl Simulation {
             None
         };
 
-        let elements = slice.registered_elements();
+        let mut elements = slice.registered_elements();
+        let mut naming = slice.naming_catalog();
+        if let Some(m) = manifest {
+            m.apply_elements(&mut elements);
+            let extra = m.naming_catalog();
+            naming.bindings.extend(extra.bindings);
+            naming.pools.extend(extra.pools);
+        }
         self.fallbacks.register_slice(&slice_id, elements);
-        self.fallbacks
-            .install_naming(&slice_id, slice.naming_catalog());
+        self.fallbacks.install_naming(&slice_id, naming);
         if let Some(pos) = insert_pos {
             self.slices.insert(pos, slice);
         } else {

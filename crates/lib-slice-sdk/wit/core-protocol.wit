@@ -320,6 +320,7 @@ interface world-query {
     entity-transform: func(entity: entity-id) -> option<transform>;
     record element-info { naming-pool: option<string>, tags: list<string> }
     record name-parts { prefixes: list<string>, roots: list<string>, suffixes: list<string> }
+    entity-metadata: func(entity: entity-id) -> element-info;
     element-metadata: func(id: string) -> element-info;
     naming-pool: func(name: string) -> option<name-parts>;
     entity-has-tag: func(entity: entity-id, tag: string) -> bool;

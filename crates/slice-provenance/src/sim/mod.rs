@@ -141,9 +141,9 @@ impl ProvenanceSlice {
                     saw_tick_started = true;
                 }
                 CoreEvent::EntitySpawned(spawned) => {
-                    self.names.entry(spawned.entity).or_insert_with(|| {
-                        resolve_name(query, self.seed, spawned.entity, &spawned.element_id)
-                    });
+                    self.names
+                        .entry(spawned.entity)
+                        .or_insert_with(|| resolve_name(query, self.seed, spawned.entity));
                     ui_dirty = true;
                 }
                 CoreEvent::EntityDespawned(id) => {
@@ -200,8 +200,8 @@ impl ProvenanceSlice {
         // Ensure all live pawns spawned before slice mount receive a deterministic name.
         let live_pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
         for &pawn in &live_pawns {
-            if !self.names.contains_key(&pawn) {
-                self.ensure_named(pawn, pool::PAWN, None);
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.names.entry(pawn) {
+                slot.insert(resolve_name(query, self.seed, pawn));
                 ui_dirty = true;
             }
         }

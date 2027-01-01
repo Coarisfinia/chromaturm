@@ -57,7 +57,7 @@ pub struct RemovalWarning {
 }
 
 /// Central registry tracking live slice elements, semantic tags, and known fallback chains.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FallbackRegistry {
     naming: BTreeMap<String, chromaturm_slice_sdk::NamingCatalog>,
     /// Currently mounted slice -> registered elements.

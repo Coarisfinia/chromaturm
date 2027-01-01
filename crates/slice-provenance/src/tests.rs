@@ -282,9 +282,9 @@ id = "slice-tempest"
 version = "1"
 [[elements]]
 id = "tempest:sky"
-tags = ["fridge"]
+tags = ["actor_pawn","fridge"]
 naming_pool = "deity"
-fallbacks = ["core:prop_static"]
+fallbacks = ["core:actor_pawn"]
 [[elements]]
 id = "tempest:box"
 naming_pool = "missing"
@@ -304,16 +304,7 @@ roots = ["Frost"]
     let mount = |sim: &mut Simulation, source: &str| {
         let m = SliceManifest::parse_toml(source).unwrap();
         sim.stage_queue()
-            .stage_swap(vec![StagedSliceOp::MountDataOnly {
-                naming: m.naming_catalog(),
-                slice_id: m.id,
-                sha256: String::new(),
-                elements: m
-                    .elements
-                    .iter()
-                    .map(|e| e.to_element_registration())
-                    .collect(),
-            }]);
+            .stage_swap(vec![StagedSliceOp::data_only(&m, String::new())]);
     };
     let spawn = |sim: &mut Simulation, id: &str| {
         sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -354,4 +345,18 @@ roots = ["Frost"]
     }]);
     sim.sim_tick();
     assert!(sim.naming_pool("fridge").is_none());
+    spawn(&mut sim, "sky");
+    sim.sim_tick();
+    assert_eq!(read(&sim).names[&sim.entity_ids()[4]].0, pool::PAWN);
+
+    let mut late = Simulation::new(SimulationConfig::default());
+    mount(&mut late, MOD);
+    spawn(&mut late, "sky");
+    late.sim_tick();
+    late.mount_slice(Box::new(ProvenanceSlice::new())).unwrap();
+    late.sim_tick();
+    assert_eq!(
+        read(&late).display_name(late.entity_ids()[0]),
+        Some("Thunder Zeus III")
+    );
 }

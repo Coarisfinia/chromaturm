@@ -139,6 +139,23 @@ pub struct SliceManifest {
 }
 
 impl SliceManifest {
+    /// Prefer manifest order and retain supplemental tags supplied by the guest.
+    pub(crate) fn apply_elements(&self, elements: &mut Vec<ElementRegistration>) {
+        for element in &self.elements {
+            let mut reg = element.to_element_registration();
+            if let Some(old) = elements.iter_mut().find(|e| e.element_id == reg.element_id) {
+                for tag in &old.tags {
+                    if !reg.tags.contains(tag) {
+                        reg.tags.push(tag.clone());
+                    }
+                }
+                old.tags = reg.tags;
+            } else {
+                elements.push(reg);
+            }
+        }
+    }
+
     pub fn naming_catalog(&self) -> chromaturm_slice_sdk::NamingCatalog {
         chromaturm_slice_sdk::NamingCatalog {
             bindings: self

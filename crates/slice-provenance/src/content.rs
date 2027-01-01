@@ -31,9 +31,8 @@ pub fn resolve_name(
     query: &dyn chromaturm_slice_sdk::WorldQuery,
     seed: u64,
     entity: EntityId,
-    element: &str,
 ) -> (String, String) {
-    let meta = query.element_metadata(element);
+    let meta = query.entity_metadata(entity);
     for key in meta.naming_pool.into_iter().chain(meta.tags) {
         if let Some(name) = query
             .naming_pool(&key)

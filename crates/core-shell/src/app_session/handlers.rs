@@ -74,7 +74,7 @@ impl ShellAppSession {
                     .catalog
                     .entries
                     .iter()
-                    .any(|e| e.manifest.id == row.slice_id && e.factory.is_none())
+                    .any(|e| e.manifest.id == row.slice_id && !e.available())
                 {
                     row.checked = false;
                     row.badge = Some("Unavailable");
@@ -104,7 +104,7 @@ impl ShellAppSession {
 
         // Validate availability before changing the lock or executing any guest.
         for entry in &self.catalog.entries {
-            if entry.factory.is_none()
+            if !entry.available()
                 && self
                     .slice_modal
                     .row(&entry.manifest.id)

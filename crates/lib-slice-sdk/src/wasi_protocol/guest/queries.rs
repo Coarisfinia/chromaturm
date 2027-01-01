@@ -33,6 +33,16 @@ impl<R: Read, W: Write> WorldQuery for QueryBridge<'_, R, W> {
         }
     }
 
+    fn entity_metadata(&self, entity: EntityId) -> crate::ElementMetadata {
+        match self
+            .cell
+            .borrow_mut()
+            .call_query(WorldQueryRequest::EntityMetadata(entity))
+        {
+            Some(WorldQueryResponse::ElementMetadata(meta)) => meta,
+            _ => Default::default(),
+        }
+    }
     fn element_metadata(&self, id: &str) -> crate::ElementMetadata {
         match self
             .cell
