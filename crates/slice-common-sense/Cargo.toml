@@ -10,6 +10,7 @@ name = "slice_common_sense"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-common-sense-contract.workspace = true
 lib-inventory-contract.workspace = true

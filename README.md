@@ -22,12 +22,19 @@ Install the guest target once with `rustup target add wasm32-wasip3`. Run
 for a headless capture. The first launch builds the workspace guests and compiles
 them with Wasmtime. Subsequent launches reuse Cargo and Wasmtime caches.
 
+Choose **English** or **Deutsch** in the tower HUD to switch languages.
+Set `CHROMATURM_LOCALE=de` for a German capture. The language pack covers
+the top bar, panel titles, door controls, and selected section headings.
+Other text remains in English.
+
 Set `CHROMATURM_SLICES` to a staged `slices/` directory to use packaged
 components without invoking Cargo. Workspace discovery orders manifests by
 `mount_order` and then by ID. The compact rooftop and stress scenes select
 providers using the `compact` and `compact_weather` manifest flags.
 
 Run `cargo run --locked -p app-cli -- check-all` to check the workspace.
+The `check-i18n` suite validates locale files and compares named arguments
+with their English definitions.
 The `check-no-slice-lists` suite rejects concrete component references in hosts
 and hardcoded component lists throughout production Rust.
 

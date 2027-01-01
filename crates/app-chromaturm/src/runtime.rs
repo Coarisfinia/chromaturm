@@ -182,6 +182,15 @@ fn assemble(
                 let artifact = host
                     .compile_slice(&manifest, Some(&bytes), &hash)
                     .map_err(|e| e.to_string())?;
+                // Display passes process the full HUD on demand, outside the 4 ms
+                // simulation budget. Keep fuel, memory, and capability limits intact.
+                if manifest.projection_only {
+                    let limits = host.limits().with_epoch_timeout_ms(50);
+                    return host
+                        .instantiate_wasm_slice_with_limits(&artifact, scope, limits)
+                        .map(|guest| Box::new(guest) as Box<dyn chromaturm_core::Slice>)
+                        .map_err(|e| e.to_string());
+                }
                 host.instantiate_slice(&artifact, scope)
                     .map_err(|e| e.to_string())
             }));

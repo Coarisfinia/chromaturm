@@ -98,7 +98,7 @@ pub fn project_transit_panel(snap: &TransitSummarySnapshot) -> RegisterUiPanelCm
     RegisterUiPanelCmd::new(UiPanel {
         panel_id: TRANSIT_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "TRANSIT".into(),
+        title: lib_i18n_contract::LocalizedText::key("foreground-transit.title").wire(),
         dock: UiDock::Right,
         order: 2,
         nodes,

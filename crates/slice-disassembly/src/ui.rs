@@ -87,7 +87,7 @@ pub fn project_disassembly_panel(snap: &DisassemblySummarySnapshot) -> RegisterU
     let panel = UiPanel {
         panel_id: DISASSEMBLY_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "FIELD CRAFT".into(),
+        title: lib_i18n_contract::LocalizedText::key("disassembly.title").wire(),
         dock: UiDock::Right,
         order: 6,
         nodes,

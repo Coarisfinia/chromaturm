@@ -254,3 +254,34 @@ pub use guest::{run_slice_guest, run_slice_guest_io};
 
 #[cfg(test)]
 mod tests;
+
+/// Public UTF-8 assets ordered by (mount ID, relative asset path). Only available
+/// during display projection, via the same typed store bridge on both hosts.
+#[derive(Clone, Debug, Default)]
+pub struct MountedAssets(pub std::collections::BTreeMap<(String, String), String>);
+pub const MOUNTED_ASSETS: crate::TypedKey<MountedAssets> = crate::TypedKey::new("core", 1);
+
+impl crate::SchemaTyped for MountedAssets {
+    const SCHEMA_NAME: &'static str = "chromaturm:mounted-assets/v1";
+    fn encode(&self) -> Vec<u8> {
+        let mut enc = encoder::Encoder::new();
+        enc.u32(self.0.len() as u32);
+        for ((owner, path), text) in &self.0 {
+            enc.str(owner);
+            enc.str(path);
+            enc.str(text);
+        }
+        enc.into_vec()
+    }
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut dec = decoder::Decoder::new(bytes);
+        let mut assets = Self::default();
+        for _ in 0..dec.u32()? {
+            assets
+                .0
+                .insert((dec.string()?, dec.string()?), dec.string()?);
+        }
+        dec.finish()?;
+        Ok(assets)
+    }
+}

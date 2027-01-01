@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::process;
 
 use app_chromaturm::scene::{
-    build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
+    build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene, project_hud,
 };
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
@@ -270,7 +270,8 @@ fn main() {
                 front_cutaway_z: scene.consumer.front_cutaway_z(),
                 dynamic_mesh: Some(&dynamic_mesh),
                 weather: scene.weather,
-                ui_tree: scene.ui_tree.as_ref(),
+                ui_tree: scene.ui_tree.clone(),
+                project: &mut |cmd| project_hud(&mut scene.sim, Some(cmd)).ok().flatten(),
             },
         ) {
             Ok(report) => report,

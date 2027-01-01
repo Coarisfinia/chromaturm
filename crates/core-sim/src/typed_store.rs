@@ -48,6 +48,14 @@ impl InMemoryTypedStore {
         Self::default()
     }
 
+    pub(crate) fn clear_owner(&mut self, id: &str) {
+        let canonical = canonical_slice_namespace(id);
+        self.committed
+            .retain(|(namespace, _), _| namespace != id && namespace != &canonical);
+        self.staged
+            .retain(|(namespace, _), _| namespace != id && namespace != &canonical);
+    }
+
     pub fn len(&self) -> usize {
         self.committed.len()
     }

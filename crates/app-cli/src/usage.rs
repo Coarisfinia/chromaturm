@@ -43,10 +43,12 @@ Subcommands:
   check-files [--workspace-root <dir>] [--json]
       Verify every workspace file matches the strict default-deny allowlist.
 
+  check-i18n [--workspace-root <dir>] [--json]
+      Validate locale catalogs and named arguments.
   check-no-slice-lists [--workspace-root <dir>] [--json]
       Reject hardcoded component lists and concrete dependencies in hosts.
   check-all [--workspace-root <dir>] [--json]
-      Run check-assets, check-determinism, check-ui-hygiene, check-supply-chain, check-no-slice-lists, and check-files.
+      Run check-assets, check-determinism, check-ui-hygiene, check-supply-chain, check-no-slice-lists, check-i18n, and check-files.
 
   build-slices-wasi [--out <dir>] [--release | --debug] [--offline] [--dry-run] [--workspace-root <dir>]
       Build WASI 0.3 slice components and stage the runtime slice layout.

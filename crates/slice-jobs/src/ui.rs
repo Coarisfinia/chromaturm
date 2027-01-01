@@ -97,7 +97,7 @@ pub fn project_jobs_panel(snap: &JobsSummarySnapshot) -> RegisterUiPanelCmd {
     let panel = UiPanel {
         panel_id: JOBS_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "JOBS".into(),
+        title: lib_i18n_contract::LocalizedText::key("jobs.title").wire(),
         dock: UiDock::Right,
         order: 5,
         nodes,

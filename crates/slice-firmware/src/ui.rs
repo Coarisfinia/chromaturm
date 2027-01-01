@@ -109,7 +109,7 @@ pub fn project_firmware_panel(snap: &FirmwareSummarySnapshot) -> RegisterUiPanel
     let panel = UiPanel {
         panel_id: FIRMWARE_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "SIGNAL / FIRMWARE".into(),
+        title: lib_i18n_contract::LocalizedText::key("firmware.title").wire(),
         dock: UiDock::Right,
         order: 10,
         nodes,

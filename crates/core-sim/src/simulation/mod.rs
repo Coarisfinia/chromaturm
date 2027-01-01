@@ -88,6 +88,10 @@ pub struct Simulation {
     reservations: BTreeMap<EntityId, ReservationLease>,
     /// Active slices stored in deterministic load order.
     slices: Vec<Box<dyn Slice>>,
+    projectors: BTreeMap<String, Box<dyn Slice>>,
+    display: InMemoryTypedStore,
+    projection_frame: u64,
+    assets: chromaturm_slice_sdk::wasi_protocol::MountedAssets,
     /// Data-only slices mounted with manifest-declared element registrations.
     data_only_elements: BTreeMap<String, Vec<ElementRegistration>>,
     /// Enforced WASI capability scopes for mounted slices staged via [`SliceStageQueue`].
@@ -188,6 +192,10 @@ impl Simulation {
             fallbacks: FallbackRegistry::new(),
             reservations: BTreeMap::new(),
             slices: Vec::new(),
+            projectors: Default::default(),
+            display: Default::default(),
+            projection_frame: 0,
+            assets: Default::default(),
             data_only_elements: BTreeMap::new(),
             active_scopes: BTreeMap::new(),
             stage_queue: SliceStageQueue::new(),
@@ -426,6 +434,7 @@ impl Simulation {
     }
 }
 
+mod projection;
 mod save_load;
 mod slices;
 mod spatial;

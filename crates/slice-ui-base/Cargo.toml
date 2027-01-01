@@ -13,6 +13,7 @@ name = "slice_ui_base"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-ui-contract.workspace = true
 

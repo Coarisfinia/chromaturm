@@ -234,6 +234,7 @@ pub fn run_check_all(workspace_root: &Path) -> Result<CheckAllReport, String> {
         check_assets(workspace_root)?,
         check_determinism(workspace_root)?,
         check_ui_hygiene(workspace_root)?,
+        crate::i18n::check_i18n(workspace_root)?,
         crate::slice_lists::check_no_slice_lists(workspace_root)?,
         check_supply_chain(workspace_root)?,
         check_files(workspace_root)?,

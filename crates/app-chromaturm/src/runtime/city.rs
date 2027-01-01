@@ -86,7 +86,11 @@ pub(crate) fn city_catalog(sim: &mut Simulation) -> Result<SliceCatalog, Error> 
         return Err("unset CHROMATURM_SLICES to benchmark all workspace components".into());
     }
     let mut real = packages()?;
-    let count = COMPONENTS.saturating_sub(real.len()).max(1);
+    let executable = real
+        .iter()
+        .filter(|p| p.wasm_path.is_some() && !p.manifest.projection_only)
+        .count();
+    let count = COMPONENTS.saturating_sub(executable).max(1);
     let dir = stage(count, &probe_binary()?)?;
     let mut data = Vec::new();
     for pkg in slice_loader::discover_slices(&dir.0)? {
@@ -101,7 +105,7 @@ pub(crate) fn city_catalog(sim: &mut Simulation) -> Result<SliceCatalog, Error> 
     let limits = SliceResourceLimits::default()
         .with_fuel_per_tick(100_000_000)
         .with_epoch_timeout_ms(1000);
-    let expected = real.len();
+    let expected = executable + count;
     let catalog = assemble(real, "city", false, WasmtimeSliceHost::with_limits(limits)?)?;
     let mut catalog = mount(sim, catalog)?;
     if sim.active_slice_ids().len() != expected || expected < COMPONENTS {

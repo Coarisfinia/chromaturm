@@ -22,7 +22,6 @@ use lib_ui_contract::{
 };
 
 pub const SLICE_ID: &str = "slice-ui-base";
-pub const DEFAULT_TOP_BAR_TITLE: &str = "CHROMATURM // SECTOR 09 ENCLAVE";
 
 const SNAPSHOT_VERSION: u32 = 2;
 
@@ -45,7 +44,7 @@ impl Default for UiBaseSlice {
 
 impl UiBaseSlice {
     pub fn new() -> Self {
-        Self::with_title(DEFAULT_TOP_BAR_TITLE)
+        Self::with_title(lib_i18n_contract::LocalizedText::key("hud.title").wire())
     }
 
     pub fn with_title(title: impl Into<String>) -> Self {
@@ -83,6 +82,14 @@ impl UiBaseSlice {
 
         UiTree {
             top_bar_title: self.top_bar_title.clone(),
+            focus_label: self
+                .selected_pawn
+                .map(|pawn| {
+                    lib_i18n_contract::LocalizedText::key("hud.focus")
+                        .arg("pawn", pawn.index)
+                        .wire()
+                })
+                .unwrap_or_default(),
             selected_pawn: self.selected_pawn,
             panels,
             expanded_ids: self.expanded_ids.clone(),
@@ -127,7 +134,21 @@ impl UiBaseSlice {
 
         let tree = self.compose_ui_tree();
         if self.last_published_tree.as_ref() != Some(&tree) {
-            let _ = store.set(UI_TREE_KEY, &tree);
+            // The HUD is derived. Retire only the known v2 slot from older saves,
+            // then rebuild it from the restored panel and focus state.
+            if let Err(error) = store.set(UI_TREE_KEY, &tree) {
+                let mut legacy = UI_TREE_KEY.to_header();
+                legacy.schema_hash =
+                    chromaturm_slice_sdk::fnv1a_64_str("chromaturm:lib_ui_contract/ui_tree:v2");
+                if !matches!(
+                    error,
+                    chromaturm_slice_sdk::StoreError::SchemaMismatch { .. }
+                ) || store.remove_raw(&legacy) != Ok(true)
+                    || store.set(UI_TREE_KEY, &tree).is_err()
+                {
+                    return;
+                }
+            }
             out.push_contract_event(&UiTreeUpdatedEvent {
                 tick,
                 panel_count: u32::try_from(tree.panels.len()).unwrap_or(u32::MAX),
@@ -329,7 +350,11 @@ impl Slice for UiBaseSlice {
             .finish()
             .map_err(|e| SliceError::new(format!("trailing bytes in snapshot: {e}")))?;
 
-        self.top_bar_title = top_bar_title;
+        self.top_bar_title = if top_bar_title == "CHROMATURM // SECTOR 09 ENCLAVE" {
+            lib_i18n_contract::LocalizedText::key("hud.title").wire()
+        } else {
+            top_bar_title
+        };
         self.selected_pawn = selected_pawn;
         self.expanded_ids = expanded_ids;
         self.panels = panels;

@@ -626,10 +626,12 @@ fn list_slices_discovers_workspace_slices() {
     assert!(ids.contains(&"slice-doors"), "got {ids:?}");
     assert!(ids.contains(&"slice-factions"), "got {ids:?}");
     assert!(ids.contains(&"slice-foreground-transit"), "got {ids:?}");
+    assert!(ids.contains(&"slice-i18n"));
+    assert!(ids.contains(&"slice-locale-de"));
     assert_eq!(
         slices.len(),
-        26,
-        "expected 26 workspace slices, got {ids:?}"
+        28,
+        "expected 28 workspace slices, got {ids:?}"
     );
     let coffee = slices.iter().find(|s| s.id == "slice-coffee").unwrap();
     assert_eq!(
@@ -765,8 +767,8 @@ fn workspace_check_all_passes_cleanly() {
     assert!(all.passed, "run_check_all failed: {all:#?}");
     assert_eq!(
         all.suites.len(),
-        6,
-        "expected 6 guardrail suites in check-all"
+        7,
+        "expected 7 guardrail suites in check-all"
     );
 }
 

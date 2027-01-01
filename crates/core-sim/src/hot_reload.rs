@@ -105,6 +105,7 @@ pub enum StagedSliceOp {
         sha256: String,
         elements: Vec<ElementRegistration>,
         naming: chromaturm_slice_sdk::NamingCatalog,
+        text_assets: std::collections::BTreeMap<String, String>,
     },
     /// Unmount a removed or disabled slice, preserving non-destructive tombstones.
     Unmount { slice_id: String },
@@ -122,6 +123,7 @@ impl StagedSliceOp {
                 .map(|e| e.to_element_registration())
                 .collect(),
             naming: manifest.naming_catalog(),
+            text_assets: manifest.text_assets.clone(),
         }
     }
 }
@@ -375,6 +377,8 @@ mod tests {
             ],
             elements: Vec::new(),
             naming_pools: Default::default(),
+            projection_only: false,
+            text_assets: Default::default(),
         };
 
         let mut approved = BTreeSet::new();
@@ -430,6 +434,8 @@ mod tests {
                 capabilities: vec![Capability::FsIsolated],
                 elements: Vec::new(),
                 naming_pools: Default::default(),
+                projection_only: false,
+                text_assets: Default::default(),
             };
             let lock = LockedSliceEntry {
                 id: bad_id.into(),

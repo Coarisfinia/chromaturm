@@ -83,7 +83,9 @@ pub fn project_pawn_stats_panel(
             continue;
         };
         if !baseline_present {
-            nodes.push(UiNode::SectionHeader("CORE BASELINE (0-30+)".into()));
+            nodes.push(UiNode::SectionHeader(
+                lib_i18n_contract::LocalizedText::key("pawn-stats.core").wire(),
+            ));
             baseline_present = true;
         }
         nodes.push(build_stat_row(def, inst, default_tone));
@@ -108,7 +110,9 @@ pub fn project_pawn_stats_panel(
     });
 
     if !vital_stats.is_empty() {
-        nodes.push(UiNode::SectionHeader("VITALS & NEEDS".into()));
+        nodes.push(UiNode::SectionHeader(
+            lib_i18n_contract::LocalizedText::key("pawn-stats.vitals").wire(),
+        ));
         for (def, inst) in vital_stats {
             let default_tone = if def.tags.iter().any(|t| t == "vital") {
                 UiTone::Green
@@ -122,14 +126,16 @@ pub fn project_pawn_stats_panel(
     // 3. Unified `CONDITIONS & AUGMENTS` Source Cards.
     let cards = source_cards::build_source_cards(definitions, table);
     if !cards.is_empty() {
-        nodes.push(UiNode::SectionHeader("CONDITIONS & AUGMENTS".into()));
+        nodes.push(UiNode::SectionHeader(
+            lib_i18n_contract::LocalizedText::key("pawn-stats.conditions").wire(),
+        ));
         nodes.extend(cards);
     }
 
     let panel = UiPanel {
         panel_id: PAWN_STATS_PANEL_ID.into(),
         owner_slice: PAWN_STATS_OWNER_SLICE.into(),
-        title: "PAWN STATS".into(),
+        title: lib_i18n_contract::LocalizedText::key("pawn-stats.title").wire(),
         dock: UiDock::Right,
         order: 10,
         nodes,

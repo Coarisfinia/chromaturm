@@ -136,6 +136,8 @@ pub struct SliceManifest {
     pub capabilities: Vec<Capability>,
     pub elements: Vec<ManifestElement>,
     pub naming_pools: std::collections::BTreeMap<String, chromaturm_slice_sdk::NamingPool>,
+    pub projection_only: bool,
+    pub text_assets: std::collections::BTreeMap<String, String>,
 }
 
 impl SliceManifest {
@@ -182,6 +184,7 @@ impl SliceManifest {
         let mut version = None;
         let mut description = String::new();
         let mut wasm_entry = None;
+        let mut projection_only = false;
         let mut capabilities = Vec::new();
         let mut elements: Vec<ManifestElement> = Vec::new();
 
@@ -277,6 +280,9 @@ impl SliceManifest {
                     "version" => version = Some(parse_toml_string(value)?),
                     "description" => description = parse_toml_string(value)?,
                     "wasm" => wasm_entry = Some(parse_toml_string(value)?),
+                    "projection_only" => {
+                        projection_only = value.parse().map_err(|_| "invalid projection_only")?
+                    }
                     "capabilities" => {
                         let raw_caps = parse_toml_string_array(value)?;
                         for raw in raw_caps {
@@ -317,6 +323,8 @@ impl SliceManifest {
             wasm_entry,
             capabilities,
             naming_pools,
+            projection_only,
+            text_assets: Default::default(),
             elements,
         })
     }

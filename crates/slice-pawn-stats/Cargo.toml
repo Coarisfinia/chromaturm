@@ -13,6 +13,7 @@ name = "slice_pawn_stats"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-stat-contract.workspace = true
 lib-ui-contract.workspace = true

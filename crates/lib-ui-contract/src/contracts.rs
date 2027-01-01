@@ -13,6 +13,7 @@ use crate::{MAX_EXPANDED_IDS, MAX_PANELS, UiPanel};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiTree {
     pub top_bar_title: String,
+    pub focus_label: String,
     pub selected_pawn: Option<EntityId>,
     pub panels: Vec<UiPanel>,
     /// Accordion item IDs currently unfolded in-place.
@@ -20,11 +21,12 @@ pub struct UiTree {
 }
 
 impl SchemaTyped for UiTree {
-    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_tree:v2";
+    const SCHEMA_NAME: &'static str = "chromaturm:lib_ui_contract/ui_tree:v3";
 
     fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(256);
         write_str(&mut out, &self.top_bar_title);
+        write_str(&mut out, &self.focus_label);
         write_opt_entity(&mut out, self.selected_pawn);
         write_u32_len(&mut out, self.panels.len());
         for panel in &self.panels {
@@ -40,6 +42,7 @@ impl SchemaTyped for UiTree {
     fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut reader = UiByteReader::new(bytes);
         let top_bar_title = reader.read_text()?;
+        let focus_label = reader.read_text()?;
         let selected_pawn = reader.read_opt_entity()?;
         let panel_count = reader.read_u32()? as usize;
         if panel_count > MAX_PANELS {
@@ -64,6 +67,7 @@ impl SchemaTyped for UiTree {
         reader.finish()?;
         Ok(Self {
             top_bar_title,
+            focus_label,
             selected_pawn,
             panels,
             expanded_ids,

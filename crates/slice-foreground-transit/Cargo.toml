@@ -10,6 +10,7 @@ name = "slice_foreground_transit"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-factions-contract.workspace = true
 lib-transit-contract.workspace = true

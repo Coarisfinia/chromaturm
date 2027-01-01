@@ -10,6 +10,7 @@ name = "slice_jobs"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-jobs-contract.workspace = true
 lib-transport-contract.workspace = true

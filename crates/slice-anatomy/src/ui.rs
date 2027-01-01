@@ -118,7 +118,7 @@ pub fn project_anatomy_panel(_pawn: EntityId, snap: &StatTableSnapshot) -> Regis
     let panel = UiPanel {
         panel_id: ANATOMY_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "ANATOMY".into(),
+        title: lib_i18n_contract::LocalizedText::key("anatomy.title").wire(),
         dock: UiDock::Left,
         order: 10,
         nodes,

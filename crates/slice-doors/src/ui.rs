@@ -7,6 +7,10 @@ use lib_ui_contract::{
 };
 
 use crate::SLICE_ID;
+use lib_i18n_contract::LocalizedText;
+fn text(id: &str) -> String {
+    LocalizedText::key(id).wire()
+}
 
 pub const DOORS_PANEL_ID: &str = "doors";
 
@@ -14,44 +18,56 @@ pub const DOORS_PANEL_ID: &str = "doors";
 pub fn project_doors_panel(snap: &DoorsSummarySnapshot) -> RegisterUiPanelCmd {
     let mut nodes = Vec::new();
     nodes.push(UiNode::KeyValue {
-        key: "Bulkheads".into(),
-        value: format!(
-            "{} open · {} closed · {} fog cleared",
-            snap.open_doors, snap.closed_doors, snap.zones_revealed
-        ),
+        key: text("doors.bulkheads"),
+        value: LocalizedText::key("doors.count")
+            .arg("open", snap.open_doors)
+            .arg("closed", snap.closed_doors)
+            .arg("cleared", snap.zones_revealed)
+            .wire(),
     });
 
     for door in snap.doors.iter().take(4) {
         let (badge, tone) = match (door.state, door.pending_desired_state) {
-            (_, Some(DoorState::Open)) => ("OPENING", UiTone::Cyan),
-            (_, Some(DoorState::Closed)) => ("CLOSING", UiTone::Amber),
-            (DoorState::Open, None) => ("OPEN", UiTone::Green),
-            (DoorState::Closed, None) => ("CLOSED", UiTone::Amber),
+            (_, Some(DoorState::Open)) => ("doors.opening", UiTone::Cyan),
+            (_, Some(DoorState::Closed)) => ("doors.closing", UiTone::Amber),
+            (DoorState::Open, None) => ("doors.open", UiTone::Green),
+            (DoorState::Closed, None) => ("doors.closed", UiTone::Amber),
         };
-        let mut chips = vec![UiChip::new(door.state.label(), tone)];
+        let mut chips = vec![UiChip::new(
+            text(if door.state.is_closed() {
+                "doors.closed"
+            } else {
+                "doors.open"
+            }),
+            tone,
+        )];
         if door.linked_reveal_zone.is_some() {
             if door.exterior_revealed {
-                chips.push(UiChip::new("STREET CLEAR", UiTone::Green));
+                chips.push(UiChip::new(text("doors.clear"), UiTone::Green));
             } else {
-                chips.push(UiChip::new("FOGGED", UiTone::Magenta));
+                chips.push(UiChip::new(text("doors.fog"), UiTone::Magenta));
             }
         }
         let summary = if door.linked_reveal_zone.is_some() && !door.exterior_revealed {
-            "Right-click door with selected pawn to open and reveal exterior street".into()
+            text("doors.help")
         } else if door.state.is_closed() {
-            "Closed bulkhead blocks movement and occludes fog".into()
+            text("doors.blocked")
         } else {
-            "Open bulkhead allows passage onto exterior street".into()
+            text("doors.passage")
         };
         let detail = UiAccordionDetail {
             summary,
-            math_line: format!(
-                "Grid ({}, {}, {}) · Height {} tiles",
-                door.pos.x, door.pos.y, door.pos.z, door.height_voxels
-            ),
+            math_line: LocalizedText::key("doors.grid")
+                .arg("x", door.pos.x)
+                .arg("y", door.pos.y)
+                .arg("z", door.pos.z)
+                .arg("height", door.height_voxels)
+                .wire(),
             ceiling_line: match door.pending_order_pawn {
-                Some(p) => format!("Pending order: pawn #{}", p.index),
-                None => "No pending toggle order".into(),
+                Some(p) => LocalizedText::key("doors.pending")
+                    .arg("pawn", p.index)
+                    .wire(),
+                None => text("doors.none"),
             },
             modifiers: Vec::new(),
             influences: Vec::new(),
@@ -63,7 +79,7 @@ pub fn project_doors_panel(snap: &DoorsSummarySnapshot) -> RegisterUiPanelCmd {
             source_slice: SLICE_ID.into(),
             accent_tag: tone,
             kind: UiSourceCardKind::PassiveAugment {
-                badge: badge.into(),
+                badge: text(badge),
                 damaged_hp: None,
             },
             chips,
@@ -74,7 +90,7 @@ pub fn project_doors_panel(snap: &DoorsSummarySnapshot) -> RegisterUiPanelCmd {
     RegisterUiPanelCmd::new(UiPanel {
         panel_id: DOORS_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "DOORS".into(),
+        title: text("doors.title"),
         dock: UiDock::Right,
         order: 6,
         nodes,

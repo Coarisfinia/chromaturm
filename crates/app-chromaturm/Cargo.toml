@@ -10,6 +10,7 @@ name = "chromaturm"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-core.workspace = true
 chromaturm-shell.workspace = true
 lib-scenario-contract.workspace = true

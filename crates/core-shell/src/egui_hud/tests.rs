@@ -36,6 +36,7 @@ fn draw_ui_tree_renders_expanded_accordion_and_conditional_equipment_hp() {
 
     let make_tree = |damaged_hp: Option<(f32, f32)>| UiTree {
         top_bar_title: "CHROMATURM // TEST".into(),
+        focus_label: String::new(),
         selected_pawn: Some(EntityId::new(1, 1)),
         expanded_ids: expanded_ids.clone(),
         panels: vec![UiPanel {
@@ -110,6 +111,7 @@ fn pseudo_l10n_expands_deterministically_and_renders_cleanly_in_all_docks() {
     let ctx = egui::Context::default();
     let tree = UiTree {
         top_bar_title: "CHROMATURM // SECTOR 09 ENCLAVE".into(),
+        focus_label: String::new(),
         selected_pawn: Some(EntityId::new(7, 1)),
         expanded_ids: BTreeSet::new(),
         panels: vec![
@@ -168,4 +170,67 @@ fn pseudo_l10n_expands_deterministically_and_renders_cleanly_in_all_docks() {
     });
     assert!(!normal.shapes.is_empty());
     assert!(!pseudo.shapes.is_empty());
+}
+
+#[test]
+fn top_bar_button_forwards_exact_projection_envelope_on_click() {
+    let ctx = egui::Context::default();
+    let action = UiAction::Project(chromaturm_core::ContractCommandEnvelope::new(
+        "test:display/choice",
+        42,
+        vec![1],
+    ));
+    let tree = UiTree {
+        top_bar_title: "Test".into(),
+        panels: vec![UiPanel {
+            panel_id: "choice".into(),
+            owner_slice: "test".into(),
+            title: "Choose".into(),
+            dock: UiDock::TopBar,
+            order: 0,
+            nodes: vec![UiNode::Button {
+                label: "Größe".into(),
+                action: action.clone(),
+            }],
+        }],
+        ..Default::default()
+    };
+    let mut actions = vec![];
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 720.),
+                )),
+                ..Default::default()
+            },
+            |ctx| actions = draw_ui_tree(ctx, &tree),
+        )
+    };
+    let _ = frame(vec![]);
+    let output = frame(vec![]);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Größe" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("button text");
+    for pressed in [true, false] {
+        let _ = frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]);
+    }
+    assert_eq!(actions, vec![action]);
 }

@@ -104,6 +104,7 @@ dependencies = [
  "lib-door-contract",
  "lib-factions-contract",
  "lib-firmware-contract",
+ "lib-i18n-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-provenance-contract",
@@ -150,6 +151,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "lib-crypto",
+ "lib-i18n-contract",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -1697,6 +1699,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-i18n-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "lib-inventory-contract"
 version = "0.1.0"
 dependencies = [
@@ -2955,6 +2967,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-i18n-contract",
  "lib-render-desc",
  "lib-stat-contract",
  "lib-ui-contract",
@@ -2985,6 +2998,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-common-sense-contract",
+ "lib-i18n-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-render-desc",
@@ -2999,6 +3013,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-disassembly-contract",
+ "lib-i18n-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-render-desc",
@@ -3013,6 +3028,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-door-contract",
+ "lib-i18n-contract",
  "lib-jobs-contract",
  "lib-render-desc",
  "lib-ui-contract",
@@ -3026,6 +3042,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-factions-contract",
+ "lib-i18n-contract",
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
@@ -3048,6 +3065,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-firmware-contract",
+ "lib-i18n-contract",
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
@@ -3062,9 +3080,20 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-factions-contract",
+ "lib-i18n-contract",
  "lib-transit-contract",
  "lib-ui-contract",
  "lib-vending-contract",
+]
+
+[[package]]
+name = "slice-i18n"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-i18n-contract",
+ "lib-ui-contract",
 ]
 
 [[package]]
@@ -3073,6 +3102,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-i18n-contract",
  "lib-inventory-contract",
  "lib-render-desc",
  "lib-stat-contract",
@@ -3086,6 +3116,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-i18n-contract",
  "lib-jobs-contract",
  "lib-transport-contract",
  "lib-ui-contract",
@@ -3127,6 +3158,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-i18n-contract",
  "lib-stat-contract",
  "lib-ui-contract",
 ]
@@ -3138,6 +3170,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-disassembly-contract",
+ "lib-i18n-contract",
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
@@ -3187,6 +3220,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
+ "lib-i18n-contract",
  "lib-ui-contract",
 ]
 
@@ -3197,6 +3231,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-disassembly-contract",
+ "lib-i18n-contract",
  "lib-inventory-contract",
  "lib-provenance-contract",
  "lib-stat-contract",

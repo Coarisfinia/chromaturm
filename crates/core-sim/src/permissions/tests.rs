@@ -10,6 +10,8 @@ fn sample_manifest(caps: Vec<Capability>) -> SliceManifest {
         capabilities: caps,
         elements: Vec::new(),
         naming_pools: Default::default(),
+        projection_only: false,
+        text_assets: Default::default(),
     }
 }
 

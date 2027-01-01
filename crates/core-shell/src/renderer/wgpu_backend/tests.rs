@@ -248,6 +248,7 @@ fn offscreen_egui_hud_retains_font_atlas_after_surface_render() {
 
     let tree = UiTree {
         top_bar_title: "CHROMATURM // REGRESSION TEST".into(),
+        focus_label: String::new(),
         selected_pawn: None,
         panels: vec![UiPanel {
             panel_id: "test-panel".into(),

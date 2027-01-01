@@ -104,7 +104,7 @@ pub fn project_common_sense_panel(snap: &CommonSenseSummarySnapshot) -> Register
     let panel = UiPanel {
         panel_id: COMMON_SENSE_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "COMMON SENSE".into(),
+        title: lib_i18n_contract::LocalizedText::key("common-sense.title").wire(),
         dock: UiDock::Right,
         order: 7,
         nodes,

@@ -190,11 +190,6 @@ fn live_staging_data_only_slice_copies_nested_assets_without_rustup() {
     let root = temp_dir("data_only_live");
     let slice = root.join("crates/slice-assets");
     fs::create_dir_all(slice.join("assets/nested")).unwrap();
-    fs::write(
-        slice.join("Cargo.toml"),
-        "[package]\nname = \"slice-assets\"\n",
-    )
-    .unwrap();
     fs::write(slice.join("manifest.toml"), "id = \"assets_only\"\n").unwrap();
     fs::write(slice.join("assets/nested/info.txt"), "hello").unwrap();
 

@@ -298,6 +298,18 @@ capabilities = ["fs:isolated"]
         }
     );
     workspace_ids.push("slice-cloud-telemetry");
+    // Display guests and data packs participate in approval, but never tick or save.
+    let gameplay_ids: Vec<_> = workspace_ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            session.catalog().entries.iter().any(|entry| {
+                entry.manifest.id == *id
+                    && entry.factory.is_some()
+                    && !entry.manifest.projection_only
+            })
+        })
+        .collect();
     let started = session
         .click(UiClick::ConfirmSliceModal)
         .expect("confirming Slice Changes Modal enters InGameHud");
@@ -306,7 +318,7 @@ capabilities = ["fs:isolated"]
             mounted_slices,
             spawned_entities,
         } => {
-            assert_eq!(mounted_slices, workspace_ids);
+            assert_eq!(mounted_slices, gameplay_ids);
             EnclaveActors::from_spawned(&spawned_entities)
         }
         other => panic!("expected EnclaveStarted, got {other:?}"),
@@ -1589,7 +1601,7 @@ capabilities = ["fs:isolated"]
         "deterministic re-encode must match exact autosave byte length"
     );
     assert_eq!(reloaded_save.entities.records.len(), 207);
-    assert_eq!(reloaded_save.slice_snapshots.len(), workspace_ids.len());
+    assert_eq!(reloaded_save.slice_snapshots.len(), gameplay_ids.len());
     // Restoring into a fresh Simulation with unmounted slices must preserve all slice
     // snapshots as dormant tombstones and retain opaque Tier 3 KV bytes across save/load.
     let mut reloaded_sim = Simulation::new(SimulationConfig::default());
@@ -1600,7 +1612,7 @@ capabilities = ["fs:isolated"]
     assert_eq!(reloaded_sim.voxels().solid_voxel_count(), 101);
     assert_eq!(
         reloaded_sim.dormant_slice_snapshots().len(),
-        workspace_ids.len(),
+        gameplay_ids.len(),
         "unmounted slices must remain preserved in dormant_slice_snapshots"
     );
     assert_eq!(
@@ -1659,7 +1671,7 @@ capabilities = ["fs:isolated"]
     assert_eq!(dormant_decoded.encode(), dormant_bytes_a);
     assert_eq!(
         dormant_decoded.dormant_slice_snapshots.len(),
-        workspace_ids.len()
+        gameplay_ids.len()
     );
     let _ = fs::remove_file(&autosave_path);
 
@@ -1714,10 +1726,10 @@ capabilities = ["fs:isolated"]
     assert_eq!(stress_hud.solid_voxel_count, 101);
     assert_eq!(
         stress_hud.perf_analyzer.slices.len(),
-        workspace_ids.len(),
+        gameplay_ids.len(),
         "Perf Analyzer HUD must report timing rows for all mounted slices"
     );
-    for &slice_id in &workspace_ids {
+    for &slice_id in &gameplay_ids {
         assert!(
             stress_hud
                 .perf_analyzer
@@ -1853,7 +1865,7 @@ capabilities = ["fs:isolated"]
 
     assert_eq!(session.screen(), AppScreen::Exited);
     assert_eq!(exit_report.final_screen, AppScreen::Exited);
-    assert_eq!(exit_report.active_slices, workspace_ids);
+    assert_eq!(exit_report.active_slices, gameplay_ids);
     assert_eq!(exit_report.solid_voxel_count, 101);
     assert_eq!(exit_report.renderable_count, 207);
     assert_eq!(exit_report.final_cutaway_y, 2);
