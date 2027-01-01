@@ -45,8 +45,9 @@ packages. The probes receive tick events and update private typed counters.
 One projects a live HUD panel. The simulation moves 300 pawns through 100
 multi-story blocks with 300 props and edits 1,000 voxels every tenth tick.
 
-The CLI reports 100 measured simulation ticks after initialization, mean and peak cumulative per-tick guest
-fuel, guest linear memory, individual dirty chunk mesh times and turnaround
+After initialization, the CLI measures 100 simulation ticks.
+It reports mean fuel use per tick, peak fuel use per tick, and linear memory across all guests.
+It also reports individual dirty chunk mesh times and turnaround
 for batches of 300 paths and 300 abstract faction bases. Linear memory is
 logical guest allocation and excludes JIT code and other host allocations.
 Frame timing includes encoding and synchronous frame transfers to the CPU, with the first frame
