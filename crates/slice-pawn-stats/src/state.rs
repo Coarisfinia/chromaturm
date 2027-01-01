@@ -69,6 +69,8 @@ pub struct PawnStatsSlice {
     /// Forces a full Tier 3 snapshot republish on the next tick (e.g. after `load()` or
     /// stat definition add/remove).
     pub(crate) dirty_all_snapshots: bool,
+    /// Recompute static values on the tick following a load or definition change.
+    pub(crate) recheck_bounds: bool,
 }
 
 impl PawnStatsSlice {
@@ -262,6 +264,7 @@ impl PawnStatsSlice {
         self.last_emitted_ui_hash = None;
         self.last_focused_pawn = None;
         self.dirty_all_snapshots = true;
+        self.recheck_bounds = true;
         Ok(())
     }
 }

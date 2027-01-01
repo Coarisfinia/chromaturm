@@ -63,73 +63,13 @@ enum PendingSliceOp {
 /// Borrowed read-only [`WorldQuery`] projection of Core tables for slice `on_tick` calls.
 struct SimWorldView<'a> {
     // All slices in a wave see the same registry. Recreate this view after commands.
-    by_tag: std::cell::RefCell<BTreeMap<String, Vec<EntityId>>>,
+    by_tag: std::sync::Mutex<BTreeMap<String, Vec<EntityId>>>,
+    spatial: &'a spatial::SpatialIndex,
     entities: &'a EntityRegistry,
     voxels: &'a VoxelGrid,
     fallbacks: &'a FallbackRegistry,
     reservations: &'a BTreeMap<EntityId, ReservationLease>,
     current_tick: u64,
-}
-
-impl WorldQuery for SimWorldView<'_> {
-    fn get_voxel(&self, pos: VoxelPos) -> VoxelMaterialId {
-        self.voxels.get(pos)
-    }
-
-    fn column_top_y(&self, x: i32, z: i32) -> Option<i32> {
-        self.voxels.column_top_y(x, z)
-    }
-
-    fn entity_transform(&self, entity: EntityId) -> Option<Transform> {
-        self.entities.get(entity).map(|record| record.transform)
-    }
-
-    fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
-        self.entities
-            .get(entity)
-            .is_some_and(|record| self.fallbacks.has_tag(&record.active_element_id, tag))
-    }
-
-    fn entities_with_tag(&self, tag: &str) -> Vec<EntityId> {
-        let mut cache = self.by_tag.borrow_mut();
-        if let Some(ids) = cache.get(tag) {
-            return ids.clone();
-        }
-        let ids: Vec<_> = self
-            .entities
-            .iter()
-            .filter(|record| self.fallbacks.has_tag(&record.active_element_id, tag))
-            .map(|record| record.id)
-            .collect();
-        // Bound host memory even for guests issuing many distinct queries.
-        if cache.len() < 32 && tag.len() <= 128 && !ids.is_empty() {
-            cache.insert(tag.to_owned(), ids.clone());
-        }
-        ids
-    }
-
-    fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId> {
-        if !radius.is_finite() || radius < 0.0 {
-            return Vec::new();
-        }
-        self.entities
-            .iter()
-            .filter(|record| record.transform.position.distance(center) <= radius)
-            .map(|record| record.id)
-            .collect()
-    }
-
-    fn is_reserved(&self, target: EntityId) -> Option<EntityId> {
-        if !self.entities.is_alive(target) {
-            return None;
-        }
-        self.reservations
-            .get(&target)
-            .filter(|lease| {
-                lease.expires_at_tick > self.current_tick && self.entities.is_alive(lease.claimant)
-            })
-            .map(|lease| lease.claimant)
-    }
 }
 
 /// Deterministic headless Thin Core simulation.
@@ -138,6 +78,7 @@ pub struct Simulation {
     config: SimulationConfig,
     tick: u64,
     accumulator: f64,
+    spatial: spatial::SpatialIndex,
     entities: EntityRegistry,
     voxels: VoxelGrid,
     bus: EventBus,
@@ -166,6 +107,7 @@ pub struct Simulation {
     external_commands: Vec<CoreCommand>,
     /// Rolling per-tick & per-slice performance telemetry tracker (Milestone 4a).
     perf: PerfTracker,
+    independent_waves: u64,
     /// Last emitted `PawnRigSnapshot` FNV-1a hash per entity (diffed into `RenderDelta::rig_updates`).
     last_rig_hashes: BTreeMap<EntityId, u64>,
     /// Domain-agnostic background COW batch pathfinding worker pool.
@@ -209,6 +151,15 @@ impl WorldQuery for Simulation {
             .entities_in_radius(center, radius)
     }
 
+    fn entities_in_chunks(&self, chunks: &[crate::ChunkCoord]) -> Vec<EntityId> {
+        self.world_view(self.tick).in_chunks(chunks)
+    }
+    fn chunk_version(&self, c: crate::ChunkCoord) -> u64 {
+        self.world_view(self.tick).version(c)
+    }
+    fn has_line_of_sight(&self, from: Vec3, to: Vec3) -> bool {
+        self.world_view(self.tick).visible(from, to)
+    }
     fn is_reserved(&self, target: EntityId) -> Option<EntityId> {
         self.world_view(self.tick).is_reserved(target)
     }
@@ -220,6 +171,7 @@ impl Simulation {
             config,
             tick: 0,
             accumulator: 0.0,
+            spatial: Default::default(),
             entities: EntityRegistry::new(),
             voxels: VoxelGrid::new(),
             bus: EventBus::new(),
@@ -236,6 +188,7 @@ impl Simulation {
             last_contract_errors: Vec::new(),
             external_commands: Vec::new(),
             perf: PerfTracker::default(),
+            independent_waves: 0,
             last_rig_hashes: BTreeMap::new(),
             path_pool: AsyncPathPool::default(),
             pending_path_requests: Vec::new(),
@@ -246,6 +199,7 @@ impl Simulation {
     fn world_view(&self, current_tick: u64) -> SimWorldView<'_> {
         SimWorldView {
             by_tag: Default::default(),
+            spatial: &self.spatial,
             entities: &self.entities,
             voxels: &self.voxels,
             fallbacks: &self.fallbacks,
@@ -329,6 +283,12 @@ impl Simulation {
     /// Clears rolling performance timing samples (e.g. after a one-time world setup burst).
     pub fn reset_perf(&mut self) {
         self.perf.reset();
+        self.independent_waves = 0;
+    }
+
+    /// Waves dispatched through the worker scheduler since the last telemetry reset.
+    pub fn independent_wave_count(&self) -> u64 {
+        self.independent_waves
     }
 
     /// Updates reported Wasmtime fuel & linear memory footprint for `slice_id`.
@@ -360,6 +320,13 @@ impl Simulation {
         self.enqueue_command(CoreCommand::dispatch_contract(command));
     }
 
+    pub fn disabled_slice_ids(&self) -> Vec<&'static str> {
+        self.slices
+            .iter()
+            .filter(|s| s.disabled())
+            .map(|s| s.id())
+            .collect()
+    }
     pub fn active_slice_ids(&self) -> Vec<&'static str> {
         self.slices.iter().map(|s| s.id()).collect()
     }
@@ -458,4 +425,6 @@ impl Simulation {
 
 mod save_load;
 mod slices;
+mod spatial;
 mod tick;
+mod wave;

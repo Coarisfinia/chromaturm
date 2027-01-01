@@ -268,6 +268,19 @@ impl Slice for WasmtimeSlice {
         self.id
     }
 
+    fn disabled(&self) -> bool {
+        self.is_disabled()
+    }
+    fn poll_empty_tick(&self) -> bool {
+        false
+    }
+    fn independent_guest(&self) -> bool {
+        let s = &self.ctx.scope;
+        s.host_read_paths.is_empty()
+            && s.host_write_paths.is_empty()
+            && !s.allow_network_full
+            && s.allowed_domains.is_empty()
+    }
     fn subscriptions(&self) -> &[EventTopic] {
         &self.subscriptions
     }

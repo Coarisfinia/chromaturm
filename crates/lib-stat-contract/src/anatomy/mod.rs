@@ -319,7 +319,16 @@ impl BodyPartId {
 
     /// Deterministic compile-time [`StatId`] for this body part's durability HP stat.
     pub const fn stat_id(self) -> StatId {
-        StatId::from_canonical_name(self.canonical_name())
+        const IDS: [StatId; BodyPartId::COUNT] = {
+            let mut ids = [StatId(0); BodyPartId::COUNT];
+            let mut i = 0;
+            while i < BodyPartId::COUNT {
+                ids[i] = StatId::from_canonical_name(BodyPartId::ALL[i].canonical_name());
+                i += 1;
+            }
+            ids
+        };
+        IDS[self as usize]
     }
 
     /// Player-facing HUD display name.

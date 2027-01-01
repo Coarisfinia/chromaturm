@@ -84,7 +84,10 @@ impl WasmtimeSliceHost {
             }
         })?;
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        // Give timers and I/O a dedicated driver. Parallel block_on callers
+        // otherwise contend for the single current-thread runtime driver.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .map_err(|err| HostError::InstantiationFailed {

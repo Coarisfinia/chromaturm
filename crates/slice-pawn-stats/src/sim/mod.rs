@@ -195,9 +195,18 @@ impl PawnStatsSlice {
 
         // 2. Tick TTL modifiers & apply per-tick decay once per simulation tick.
         if saw_tick_started {
+            let recheck = std::mem::take(&mut self.recheck_bounds);
+            let decaying: BTreeSet<_> = self
+                .definitions
+                .iter()
+                .filter_map(|(&k, d)| (d.decay_per_tick != 0.).then_some(k))
+                .collect();
             for (&entity, table) in &mut self.entities {
                 let mut entity_changed = false;
                 for (&stat_id, inst) in table.iter_mut() {
+                    if !recheck && inst.modifiers.is_empty() && !decaying.contains(&stat_id) {
+                        continue;
+                    }
                     let Some(def) = self.definitions.get(&stat_id) else {
                         continue;
                     };
@@ -243,6 +252,7 @@ impl PawnStatsSlice {
 
         // 3. Process RegisterStatCmd (reject hash collisions, ownership hijacking, and enforce cap).
         if has_register {
+            let mut pawns = None;
             for RegisterStatCmd(def) in decode_contract_commands::<RegisterStatCmd>(events)
                 .into_iter()
                 .flatten()
@@ -263,9 +273,13 @@ impl PawnStatsSlice {
                     continue;
                 }
                 self.definitions.insert(stat_id, def.clone());
+                self.recheck_bounds = true;
 
                 // Ensure all live pawns (including any not yet seen on tick 0) get initialized.
-                for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+                for &entity in pawns
+                    .get_or_insert_with(|| query.entities_with_tag(TAG_ACTOR_PAWN))
+                    .iter()
+                {
                     self.entities.entry(entity).or_default();
                 }
                 for table in self.entities.values_mut() {

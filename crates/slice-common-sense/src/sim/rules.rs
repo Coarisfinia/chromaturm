@@ -38,14 +38,15 @@ impl CommonSenseSlice {
         for rule in matching_rules {
             let (chosen_entity, chosen_voxel) = if let Some(ref tag) = rule.required_target_tag {
                 let mut nearby: Vec<(u32, EntityId, VoxelPos)> = Vec::new();
-                for ent in query.entities_in_radius(search_center, rule.search_radius) {
+                for ent in query.entities_in_radius_with_tag(search_center, rule.search_radius, tag)
+                {
                     if ent == ev.pawn
                         || Some(ent) == ev.target_entity
                         || claimed_targets.contains(&ent)
                     {
                         continue;
                     }
-                    if !query.entity_has_tag(ent, tag) || query.is_reserved(ent).is_some() {
+                    if query.is_reserved(ent).is_some() {
                         continue;
                     }
                     let Some(tf) = query.entity_transform(ent) else {

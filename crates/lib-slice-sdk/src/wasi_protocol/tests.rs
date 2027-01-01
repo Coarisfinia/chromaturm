@@ -52,3 +52,38 @@ fn host_and_guest_wire_messages_roundtrip_losslessly() {
         guest_resp
     );
 }
+
+#[test]
+fn spatial_queries_and_projection_batches_preserve_order_and_types() {
+    let c = crate::ChunkCoord::new(-1, 4, 0);
+    let id = EntityId::new(1, 2);
+    let k = TypedKeyHeader::new("owner", 12, 34);
+    for req in [
+        WorldQueryRequest::Chunks(vec![c, c]),
+        WorldQueryRequest::Version(c),
+        WorldQueryRequest::Tagged(Vec3::ONE, 5., "tag".into()),
+        WorldQueryRequest::Los(Vec3::ZERO, Vec3::ONE),
+        WorldQueryRequest::Fov(Vec3::ZERO, Vec3::ONE, 15., 0.75),
+        WorldQueryRequest::Positions(vec![id], true),
+    ] {
+        let msg = GuestToHost::QueryRequest(req);
+        assert_eq!(GuestToHost::decode(&msg.encode()).unwrap(), msg);
+    }
+    for msg in [
+        GuestToHost::StoreRequest(StoreWireRequest::Publish(vec![(k.clone(), vec![1, 2])])),
+        GuestToHost::StoreRequest(StoreWireRequest::Projections(vec![k])),
+    ] {
+        assert_eq!(GuestToHost::decode(&msg.encode()).unwrap(), msg);
+    }
+    for msg in [
+        HostToGuest::QueryResponse(WorldQueryResponse::Version(u64::MAX)),
+        HostToGuest::QueryResponse(WorldQueryResponse::Positions(vec![(id, Vec3::ONE)])),
+        HostToGuest::StoreResponse(StoreWireResponse::Projections(vec![
+            None,
+            Some(vec![0, 1]),
+            Some(vec![]),
+        ])),
+    ] {
+        assert_eq!(HostToGuest::decode(&msg.encode()).unwrap(), msg);
+    }
+}

@@ -12,9 +12,13 @@ use crate::render_delta::{
     ExpressionDelta, LightDelta, PawnRigDelta, RenderDelta, RenderableSpawn, TransformDelta,
 };
 
-use super::{
-    MAX_REACTIVE_SUBPASS_DEPTH, PendingSliceOp, ReservationLease, SimWorldView, Simulation,
-};
+use super::{MAX_REACTIVE_SUBPASS_DEPTH, PendingSliceOp, ReservationLease, Simulation};
+
+pub(super) fn profile_invocation<T>(run: impl FnOnce() -> T) -> (T, u128) {
+    let start = Instant::now();
+    let result = run();
+    (result, start.elapsed().as_nanos())
+}
 
 impl Simulation {
     /// Executes exactly one deterministic simulation tick with bounded intra-tick
@@ -71,7 +75,6 @@ impl Simulation {
         let mut subpass_count: usize = 0;
         let mut events_dispatched: u64 = 0;
         let mut commands_applied: u64 = 0;
-        let mut wasm_fuel_consumed: u64 = 0;
 
         // =====================================================================
         // Phase 1: Initial tick batch + external/slice commands & reservations
@@ -86,42 +89,13 @@ impl Simulation {
             });
         }
 
-        let world_view = SimWorldView {
-            by_tag: Default::default(),
-            entities: &self.entities,
-            voxels: &self.voxels,
-            fallbacks: &self.fallbacks,
-            reservations: &self.reservations,
-            current_tick,
-        };
-        let mut topics = crate::bus::TopicCache::default();
-        for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
-            let batch = topics.filter(&mut self.bus, None, slice.as_ref());
-            events_dispatched = events_dispatched.saturating_add(batch.len() as u64);
-
-            let mut scoped = self.store.scoped(slice.id());
-            let slice_start = Instant::now();
-            let output = slice.on_tick(current_tick, &batch, &world_view, &mut scoped);
-            slice_tick_ns[slice_idx] =
-                slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
-            let fuel = slice.last_tick_fuel_consumed();
-            if fuel > 0 {
-                slice_tick_fuel[slice_idx] = slice_tick_fuel[slice_idx].saturating_add(fuel);
-                wasm_fuel_consumed = wasm_fuel_consumed.saturating_add(fuel);
-            }
-            if !output.commands.is_empty() {
-                command_batches.push(CommandBatch {
-                    slice_id: slice.id().to_string(),
-                    commands: output.commands,
-                });
-            }
-            for ev in output.events {
-                if let Some(valid) = self.bus.validate_event(ev) {
-                    reactive_events.push(valid);
-                }
-            }
-        }
-
+        events_dispatched += self.invoke_wave(
+            None,
+            &mut command_batches,
+            &mut reactive_events,
+            &mut slice_tick_ns,
+            &mut slice_tick_fuel,
+        );
         for batch in command_batches {
             for cmd in batch.commands {
                 commands_applied = commands_applied.saturating_add(1);
@@ -147,45 +121,13 @@ impl Simulation {
             let mut subpass_batches: Vec<CommandBatch> = Vec::new();
             let mut next_wave: Vec<CoreEvent> = Vec::new();
 
-            let world_view = SimWorldView {
-                by_tag: Default::default(),
-                entities: &self.entities,
-                voxels: &self.voxels,
-                fallbacks: &self.fallbacks,
-                reservations: &self.reservations,
-                current_tick,
-            };
-            let mut topics = crate::bus::TopicCache::default();
-            for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
-                let filtered = topics.filter(&mut self.bus, Some(&wave), slice.as_ref());
-                if filtered.is_empty() {
-                    continue;
-                }
-                events_dispatched = events_dispatched.saturating_add(filtered.len() as u64);
-
-                let mut scoped = self.store.scoped(slice.id());
-                let slice_start = Instant::now();
-                let output = slice.on_tick(current_tick, &filtered, &world_view, &mut scoped);
-                slice_tick_ns[slice_idx] =
-                    slice_tick_ns[slice_idx].saturating_add(slice_start.elapsed().as_nanos());
-                let fuel = slice.last_tick_fuel_consumed();
-                if fuel > 0 {
-                    slice_tick_fuel[slice_idx] = slice_tick_fuel[slice_idx].saturating_add(fuel);
-                    wasm_fuel_consumed = wasm_fuel_consumed.saturating_add(fuel);
-                }
-                if !output.commands.is_empty() {
-                    subpass_batches.push(CommandBatch {
-                        slice_id: slice.id().to_string(),
-                        commands: output.commands,
-                    });
-                }
-                for ev in output.events {
-                    if let Some(valid) = self.bus.validate_event(ev) {
-                        next_wave.push(valid);
-                    }
-                }
-            }
-
+            events_dispatched += self.invoke_wave(
+                Some(&wave),
+                &mut subpass_batches,
+                &mut next_wave,
+                &mut slice_tick_ns,
+                &mut slice_tick_fuel,
+            );
             for batch in subpass_batches {
                 for cmd in batch.commands {
                     commands_applied = commands_applied.saturating_add(1);
@@ -279,7 +221,7 @@ impl Simulation {
             kv_writes: kv_stats.writes,
             kv_bytes_written: kv_stats.bytes_written,
             render_delta_bytes: delta.estimated_serialized_bytes(),
-            wasm_fuel_consumed,
+            wasm_fuel_consumed: slice_tick_fuel.iter().copied().fold(0, u64::saturating_add),
         };
         let slice_samples: Vec<(&str, u64)> = self
             .slices
@@ -332,6 +274,8 @@ impl Simulation {
                     cmd.transform,
                     cmd.mesh,
                 );
+                self.spatial
+                    .update(entity, None, Some(cmd.transform.position));
                 delta.spawned_renderables.push(RenderableSpawn {
                     entity,
                     element_id: cmd.element_id.clone(),
@@ -348,7 +292,8 @@ impl Simulation {
                 }));
             }
             CoreCommand::DespawnEntity(id) => {
-                if self.entities.despawn(id).is_some() {
+                if let Some(old) = self.entities.despawn(id) {
+                    self.spatial.update(id, Some(old.transform.position), None);
                     self.reservations
                         .retain(|&target, lease| target != id && lease.claimant != id);
                     delta.despawned_entities.push(id);
@@ -358,6 +303,8 @@ impl Simulation {
             CoreCommand::SetVoxel(cmd) => {
                 let (old_material, changed) = self.voxels.set(cmd.pos, cmd.material);
                 if changed {
+                    self.spatial
+                        .bump(crate::world_to_chunk_and_local(cmd.pos).0);
                     emitted_events.push(CoreEvent::VoxelChanged(VoxelChangedEvent {
                         pos: cmd.pos,
                         old_material,
@@ -368,6 +315,11 @@ impl Simulation {
             CoreCommand::MoveEntity(cmd) => {
                 if let Some(record) = self.entities.get_mut(cmd.entity) {
                     let from = record.transform;
+                    self.spatial.update(
+                        cmd.entity,
+                        Some(from.position),
+                        Some(cmd.transform.position),
+                    );
                     record.prev_transform = from;
                     record.transform = cmd.transform;
                     delta.transform_updates.push(TransformDelta {

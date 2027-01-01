@@ -262,6 +262,18 @@ pub(super) fn dispatch_world_query(
         WorldQueryRequest::EntitiesInRadius { center, radius } => {
             WorldQueryResponse::Entities(query.entities_in_radius(center, radius))
         }
+        WorldQueryRequest::Positions(ids, sky) => {
+            WorldQueryResponse::Positions(query.positions(&ids, sky))
+        }
+        WorldQueryRequest::Chunks(c) => WorldQueryResponse::Entities(query.entities_in_chunks(&c)),
+        WorldQueryRequest::Tagged(p, r, t) => {
+            WorldQueryResponse::Entities(query.entities_in_radius_with_tag(p, r, &t))
+        }
+        WorldQueryRequest::Version(c) => WorldQueryResponse::Version(query.chunk_version(c)),
+        WorldQueryRequest::Los(a, b) => WorldQueryResponse::Bool(query.has_line_of_sight(a, b)),
+        WorldQueryRequest::Fov(a, b, r, m) => {
+            WorldQueryResponse::Entities(query.entities_in_fov(a, b, r, m))
+        }
         WorldQueryRequest::IsReserved(target) => {
             WorldQueryResponse::OptEntity(query.is_reserved(target))
         }
@@ -273,6 +285,23 @@ pub(super) fn dispatch_typed_store(
     req: StoreWireRequest,
 ) -> StoreWireResponse {
     match req {
+        StoreWireRequest::Publish(items) => {
+            store.publish_raw(items);
+            StoreWireResponse::Unit(Ok(()))
+        }
+        StoreWireRequest::Projections(keys) => {
+            let mut values = Vec::new();
+            let mut size = 6;
+            for key in keys {
+                let value = store.get_raw(&key).ok().flatten();
+                size += 5 + value.as_ref().map_or(0, Vec::len);
+                if size > MAX_WIRE_FRAME_BYTES {
+                    return StoreWireResponse::Unit(Err(StoreWireError::PermissionDenied));
+                }
+                values.push(value);
+            }
+            StoreWireResponse::Projections(values)
+        }
         StoreWireRequest::GetRaw(key) => {
             StoreWireResponse::OptBytes(store.get_raw(&key).map_err(StoreWireError::from))
         }

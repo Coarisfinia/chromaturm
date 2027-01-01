@@ -111,6 +111,12 @@ pub enum WorldQueryRequest {
     EntitiesWithTag(String),
     EntitiesInRadius { center: Vec3, radius: f32 },
     IsReserved(EntityId),
+    Positions(Vec<EntityId>, bool),
+    Chunks(Vec<crate::ChunkCoord>),
+    Tagged(Vec3, f32, String),
+    Version(crate::ChunkCoord),
+    Los(Vec3, Vec3),
+    Fov(Vec3, Vec3, f32, f32),
 }
 
 /// Host response to a [`WorldQueryRequest`].
@@ -122,11 +128,15 @@ pub enum WorldQueryResponse {
     Bool(bool),
     Entities(Vec<EntityId>),
     OptEntity(Option<EntityId>),
+    Positions(Vec<(EntityId, Vec3)>),
+    Version(u64),
 }
 
 /// Tier 3 `RawTypedStore` callback sent by a guest during `on_load` or `on_tick`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreWireRequest {
+    Publish(Vec<(TypedKeyHeader, Vec<u8>)>),
+    Projections(Vec<TypedKeyHeader>),
     GetRaw(TypedKeyHeader),
     SetRaw { key: TypedKeyHeader, value: Vec<u8> },
     RemoveRaw(TypedKeyHeader),
@@ -137,6 +147,7 @@ pub enum StoreWireRequest {
 /// Host response to a [`StoreWireRequest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreWireResponse {
+    Projections(Vec<Option<Vec<u8>>>),
     OptBytes(Result<Option<Vec<u8>>, StoreWireError>),
     Unit(Result<(), StoreWireError>),
     Bool(Result<bool, StoreWireError>),

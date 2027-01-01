@@ -220,12 +220,15 @@ impl AnatomySlice {
 
         let live_pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
         if saw_tick_started {
-            self.applied
-                .retain(|&id, _| query.entity_transform(id).is_some());
-            self.attachments
-                .retain(|&id, _| query.entity_transform(id).is_some());
-            self.last_rig_hashes
-                .retain(|&id, _| query.entity_transform(id).is_some());
+            self.applied.retain(|&id, _| {
+                live_pawns.binary_search(&id).is_ok() || query.entity_transform(id).is_some()
+            });
+            self.attachments.retain(|&id, _| {
+                live_pawns.binary_search(&id).is_ok() || query.entity_transform(id).is_some()
+            });
+            self.last_rig_hashes.retain(|&id, _| {
+                live_pawns.binary_search(&id).is_ok() || query.entity_transform(id).is_some()
+            });
             for &pawn in &live_pawns {
                 if !self.applied.contains_key(&pawn) || !self.last_rig_hashes.contains_key(&pawn) {
                     dirty_pawns.insert(pawn);
@@ -234,8 +237,10 @@ impl AnatomySlice {
         }
 
         // Evaluate only dirty pawns (or newly discovered pawns) to stay O(changed) per sub-pass.
-        for &pawn in &dirty_pawns {
-            let Some(mut snap) = store.get(entity_stat_snapshot_key(pawn)).ok().flatten() else {
+        let snapshots =
+            store.read_projections(dirty_pawns.iter().copied().map(entity_stat_snapshot_key));
+        for (&pawn, snap) in dirty_pawns.iter().zip(snapshots) {
+            let Some(mut snap) = snap else {
                 continue;
             };
             // Wait until anatomy stats are registered in the pawn's snapshot.

@@ -271,34 +271,37 @@ impl Slice for MovementSlice {
 
         // Collect entity IDs first so we can allocate request IDs cleanly without borrow conflicts.
         let mover_ids: Vec<_> = self.movers.keys().copied().collect();
-        for entity in mover_ids {
-            let needs_req = if let Some(state) = self.movers.get_mut(&entity) {
-                if let Some(live_tf) = query.entity_transform(entity) {
-                    state.position = live_tf.position;
-                }
-                state.target.filter(|&target| {
-                    state.needs_repath
-                        && state.pending_path_request_id.is_none()
-                        && state.position.distance(target) > HORIZ_EPS
-                })
-            } else {
-                None
-            };
-            if let Some(target) = needs_req {
-                let req_id = self.allocate_path_request_id();
-                let stats_snap = store.get(entity_stat_snapshot_key(entity)).ok().flatten();
-                if let Some(state) = self.movers.get_mut(&entity) {
-                    state.pending_path_request_id = Some(req_id);
-                    state.needs_repath = false;
-                    out.push_command(CoreCommand::RequestAsyncPath(make_async_path_request(
-                        req_id,
-                        entity,
-                        state,
-                        target,
-                        stats_snap.as_ref(),
-                        network.as_ref(),
-                    )));
-                }
+        for (id, pos) in query.positions(&mover_ids, false) {
+            if let Some(state) = self.movers.get_mut(&id) {
+                state.position = pos;
+            }
+        }
+        let requests: Vec<_> = self
+            .movers
+            .iter()
+            .filter_map(|(&entity, state)| {
+                let target = state.target?;
+                (state.needs_repath
+                    && state.pending_path_request_id.is_none()
+                    && state.position.distance(target) > HORIZ_EPS)
+                    .then_some((entity, target))
+            })
+            .collect();
+        let stats =
+            store.read_projections(requests.iter().map(|(id, _)| entity_stat_snapshot_key(*id)));
+        for ((entity, target), stats_snap) in requests.into_iter().zip(stats) {
+            let req_id = self.allocate_path_request_id();
+            if let Some(state) = self.movers.get_mut(&entity) {
+                state.pending_path_request_id = Some(req_id);
+                state.needs_repath = false;
+                out.push_command(CoreCommand::RequestAsyncPath(make_async_path_request(
+                    req_id,
+                    entity,
+                    state,
+                    target,
+                    stats_snap.as_ref(),
+                    network.as_ref(),
+                )));
             }
         }
 

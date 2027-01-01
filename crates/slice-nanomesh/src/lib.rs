@@ -227,11 +227,12 @@ impl ContentEntry for NanomeshImplantEntry {
             self.registered = true;
         }
 
+        let pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
         self.active_pawns
-            .retain(|&id| query.entity_transform(id).is_some());
-
-        for pawn in query.entities_with_tag(TAG_ACTOR_PAWN) {
-            let Some(snap) = store.get(entity_stat_snapshot_key(pawn)).ok().flatten() else {
+            .retain(|&id| pawns.binary_search(&id).is_ok() || query.entity_transform(id).is_some());
+        let snapshots = store.read_projections(pawns.iter().copied().map(entity_stat_snapshot_key));
+        for (pawn, snap) in pawns.into_iter().zip(snapshots) {
+            let Some(snap) = snap else {
                 continue;
             };
             let is_active = snap.effective(NANOMESH_ACTIVE).unwrap_or(0.0) > 0.0;

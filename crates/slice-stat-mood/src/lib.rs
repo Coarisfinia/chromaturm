@@ -168,11 +168,12 @@ impl Slice for StatMoodSlice {
 
         // Prune dead entities & resync baseline expressions after mount/load.
         if saw_tick_started {
-            self.last_expressions
-                .retain(|&id, _| query.entity_transform(id).is_some());
+            let pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
+            self.last_expressions.retain(|&id, _| {
+                pawns.binary_search(&id).is_ok() || query.entity_transform(id).is_some()
+            });
 
             if self.expression_resync_pending {
-                let pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
                 let mut all_synced_from_live = true;
                 for entity in pawns {
                     let mood_val = store

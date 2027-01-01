@@ -168,6 +168,20 @@ pub fn canonical_slice_namespace(slice_id: &str) -> String {
 /// Any type implementing `RawTypedStore` (including `dyn RawTypedStore`) automatically
 /// implements [`TypedStore`].
 pub trait RawTypedStore {
+    /// Best-effort projections only. Each write still requires namespace and schema validation.
+    fn publish_raw(&mut self, entries: Vec<(TypedKeyHeader, Vec<u8>)>) {
+        for (key, value) in entries {
+            let _ = self.set_raw(&key, value);
+        }
+    }
+
+    /// Missing and incompatible projections both produce None, retaining input order.
+    fn projections(&self, keys: &[TypedKeyHeader]) -> Vec<Option<Vec<u8>>> {
+        keys.iter()
+            .map(|k| self.get_raw(k).ok().flatten())
+            .collect()
+    }
+
     fn get_raw(&self, key: &TypedKeyHeader) -> Result<Option<Vec<u8>>, StoreError>;
     fn set_raw(&mut self, key: &TypedKeyHeader, value: Vec<u8>) -> Result<(), StoreError>;
     fn remove_raw(&mut self, key: &TypedKeyHeader) -> Result<bool, StoreError>;
@@ -195,6 +209,17 @@ pub trait RawTypedStore {
 /// Reading or writing the wrong Rust type for an existing `(namespace, id)`
 /// fails immediately with [`StoreError::SchemaMismatch`].
 pub trait TypedStore: RawTypedStore {
+    fn read_projections<V: SchemaTyped>(
+        &self,
+        keys: impl Iterator<Item = TypedKey<V>>,
+    ) -> Vec<Option<V>> {
+        let keys: Vec<_> = keys.map(TypedKey::to_header).collect();
+        self.projections(&keys)
+            .into_iter()
+            .map(|bytes| V::decode(&bytes?).ok())
+            .collect()
+    }
+
     fn get<V: SchemaTyped>(&self, key: TypedKey<V>) -> Result<Option<V>, StoreError> {
         let header = key.to_header();
         match self.get_raw(&header)? {
