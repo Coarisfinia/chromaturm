@@ -32,11 +32,7 @@ pub(crate) fn draw(
             .collect();
         for (p, xy) in &points {
             if p.selected {
-                painter.circle_stroke(
-                    *xy,
-                    9.,
-                    Stroke::new(1.50_f32, Color32::from_rgb(74, 255, 209)),
-                );
+                painter.circle_stroke(*xy, 9., Stroke::new(1.50_f32, super::theme::NEON_GREEN));
             }
         }
         for arc in &view.signals {
@@ -45,7 +41,7 @@ pub(crate) fn draw(
             };
             let [r, g, b1] = arc.rgb;
             for (width, alpha) in [(12., 30), (6., 85), (2., 255)] {
-                let color = Color32::from_rgba_unmultiplied(r, g, b1, alpha);
+                let color = super::theme::signal_color([r, g, b1], alpha);
                 let path = (0..=24)
                     .map(|i| {
                         let t = i as f32 / 24.;
@@ -104,20 +100,32 @@ pub(crate) fn draw(
         };
         let cmd = if pointer.secondary_clicked() {
             let ray = screen_to_world_ray(camera, end.x, end.y, screen.width(), screen.height());
-            if ray.direction.z.abs() < 1e-5 {
+            let plane = if ray.direction.y.abs() > ray.direction.z.abs() {
+                let y = points
+                    .iter()
+                    .find(|(p, _)| p.selected)
+                    .map_or(camera.target.y, |(p, _)| p.position.y.floor());
+                (y - ray.origin.y) / ray.direction.y
+            } else if ray.direction.z.abs() > 1e-5 {
+                -ray.origin.z / ray.direction.z
+            } else {
                 continue;
-            }
-            let at = ray.at(-ray.origin.z / ray.direction.z);
+            };
+            let at = ray.at(plane);
             let target = hit(false);
             ViewportCmd::Context {
                 entity: target.map(|p| p.id),
-                position: target.map_or(Vec3::new(at.x, at.y, 0.), |p| p.position),
+                position: target.map_or(Vec3::new(at.x, at.y, at.z), |p| p.position),
             }
         } else {
             let rect = Rect::from_two_pos(start, end);
             let drag = start.distance(end) > 5.;
             if pointer.primary_down() && drag {
-                painter.rect_filled(rect, 0., Color32::from_rgba_unmultiplied(55, 240, 200, 40));
+                painter.rect_filled(
+                    rect,
+                    0.,
+                    super::theme::with_alpha(super::theme::NEON_GREEN, 40),
+                );
                 painter.rect_stroke(
                     rect,
                     0.,

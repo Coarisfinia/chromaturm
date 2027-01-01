@@ -75,13 +75,13 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
     }));
     // 7: Floor 1 Street-Level sheltered ramen-bar patron (calm cyan visor).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
+        element_id: "slice_combat:marksman".into(),
         transform: Transform::from_xyz(5.8, 5.0, 3.5),
         mesh: None,
     }));
     // 8: Floor 2 Left Apartment sheltered tenant (calm cyan visor).
     sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
-        element_id: "slice_movement:runner_pawn".into(),
+        element_id: "slice_combat:operator".into(),
         transform: Transform::from_xyz(7.2, 10.0, 3.1),
         mesh: None,
     }));
@@ -121,6 +121,11 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
         mesh: None,
     }));
 
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_combat:sentry".into(),
+        transform: Transform::from_xyz(24.5, 5., 2.5),
+        mesh: None,
+    }));
     if acid_rain {
         // Acid puddles on the exposed rooftop terrace.
         sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -210,7 +215,7 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
     equip_tower_showcase_gear(sim, runner_ramen);
     seed_tower_showcase_provenance(sim, runner_ramen);
     seed_tower_showcase_vending(sim, vender, rooftop_kiosk);
-    seed_tower_showcase_factions(sim, runner_ramen);
+    seed_tower_showcase_factions(sim, runner_ramen, ids[15]);
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

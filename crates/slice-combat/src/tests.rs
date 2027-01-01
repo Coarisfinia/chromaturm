@@ -31,7 +31,7 @@ impl WorldQuery for Room {
     fn entity_has_tag(&self, e: EntityId, t: &str) -> bool {
         match t {
             TAG_ACTOR_PAWN => e != DOOR,
-            "faction_npc" | "sleeping" => e == ENEMY,
+            "hostile" | "faction_npc" | "sleeping" => e == ENEMY,
             "ranged" | "skilled" => e == GUN,
             _ => false,
         }
@@ -133,5 +133,74 @@ fn opening_event_releases_staged_volley_after_restore() {
     };
     let out = restored.on_tick(3, &[CoreEvent::contract(&event)], &Room(true), &mut store);
     assert!(restored.disabled_pawn(ENEMY));
+    assert!(out.commands.iter().any(|cmd|matches!(cmd,CoreCommand::DispatchContract(e) if e.decode::<lib_transport_contract::SetMoveTarget>().is_ok_and(|m|m.entity==FRONT&&m.target.x>2.5))));
     assert!(out.commands.iter().any(|cmd|matches!(cmd,CoreCommand::DispatchContract(e) if e.decode::<RecordProvenanceCmd>().is_ok_and(|r|r.actor_id==Some(GUN)))));
+}
+
+#[test]
+fn neutral_garrison_does_not_trigger_assist() {
+    use lib_factions_contract::*;
+    let mut store = InMemoryTypedStore::new();
+    let mut c = CombatSlice::default();
+    let id = FactionId(7);
+    c.faction.insert(ENEMY, id.0);
+    store.begin_tick();
+    store
+        .set(
+            FACTIONS_SUMMARY_KEY,
+            &FactionsSummarySnapshot {
+                factions: vec![FactionRecordSnapshot {
+                    id,
+                    name: "Allies".into(),
+                    kind: FactionKind::Gang,
+                    opinion: 15,
+                    doctrine: RaidDoctrine::Peaceful,
+                    active_raid_count: 0,
+                    base_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.commit_tick();
+    c.on_tick(1, &[CoreEvent::TickStarted(1)], &Room(true), &mut store);
+    assert!(c.alert.is_none() && c.missions.is_empty());
+}
+
+#[test]
+fn confirmed_blind_blocks_attacks_until_patch() {
+    use lib_firmware_contract::{FirmwareInfectedEvent, FirmwareStrain};
+    let mut store = InMemoryTypedStore::new();
+    let mut c = CombatSlice::default();
+    let infection = FirmwareInfectedEvent {
+        target: GUN,
+        strain: FirmwareStrain::CorpJammer,
+        source_emitter: Some(ENEMY),
+        severity: 1,
+        via_repeater: false,
+    };
+    let order = CombatCmd::Order {
+        pawns: vec![GUN],
+        target: Target::Entity(ENEMY),
+        order: Order::Subdue,
+    };
+    c.on_tick(
+        1,
+        &[
+            CoreEvent::contract(&infection),
+            CoreEvent::contract_command(&order),
+        ],
+        &Room(true),
+        &mut store,
+    );
+    assert!(!c.disabled_pawn(ENEMY));
+    assert_eq!(c.signals.len(), 1);
+    let patch = FirmwarePatchedEvent {
+        target: GUN,
+        netrunner: FRONT,
+        cleared_strain: infection.strain,
+        immunity_until_tick: 20,
+    };
+    c.on_tick(2, &[CoreEvent::contract(&patch)], &Room(true), &mut store);
+    assert!(c.disabled_pawn(ENEMY));
 }

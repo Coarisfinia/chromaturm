@@ -15,12 +15,40 @@ impl Slice for CombatSlice {
     fn id(&self) -> &'static str {
         SLICE_ID
     }
-    fn subscriptions(&self) -> &[EventTopic] {
-        &[
-            EventTopic::TickStarted,
-            EventTopic::EntityLifecycle,
-            EventTopic::EntityMoved,
+    fn registered_elements(&self) -> Vec<ElementRegistration> {
+        [
+            (
+                "slice_combat:marksman",
+                "colonist_pawn",
+                &["humanoid", "ranged", "skilled"][..],
+            ),
+            (
+                "slice_combat:operator",
+                "colonist_pawn",
+                &["humanoid", "cyberdeck"][..],
+            ),
+            (
+                "slice_combat:sentry",
+                "faction_npc",
+                &["gang_thug", "sleeping"][..],
+            ),
         ]
+        .into_iter()
+        .map(|(id, group, tags)| {
+            let reg = ElementRegistration::new(
+                id,
+                FallbackChain::builder()
+                    .prefer_tag(group)
+                    .floor(CorePrimitive::ActorPawn),
+            )
+            .with_tag(TAG_ACTOR_PAWN)
+            .with_tag(group);
+            tags.iter().fold(reg, |r, &t| r.with_tag(t))
+        })
+        .collect()
+    }
+    fn subscriptions(&self) -> &[EventTopic] {
+        &[EventTopic::TickStarted, EventTopic::EntityLifecycle]
     }
     fn contract_subscriptions(&self) -> &[ContractTopic] {
         const S: &[ContractTopic] = &[
@@ -29,6 +57,7 @@ impl Slice for CombatSlice {
             ContractTopic::of::<ChromeGlitchEvent>(),
             ContractTopic::of::<ChromeOverclockedEvent>(),
             ContractTopic::of::<FirmwarePatchedEvent>(),
+            ContractTopic::of::<lib_firmware_contract::FirmwareInfectedEvent>(),
         ];
         S
     }

@@ -4,3 +4,18 @@ version = "0.1.0"
 description = "Room tactics and automatic engagement"
 wasm = "slice.wasm"
 capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_combat:marksman"
+tags = ["actor_pawn", "colonist_pawn", "humanoid", "ranged", "skilled"]
+fallbacks = ["tag:colonist_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_combat:operator"
+tags = ["actor_pawn", "colonist_pawn", "humanoid", "cyberdeck"]
+fallbacks = ["tag:colonist_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_combat:sentry"
+tags = ["actor_pawn", "faction_npc", "gang_thug", "sleeping"]
+fallbacks = ["tag:faction_npc", "core:actor_pawn"]

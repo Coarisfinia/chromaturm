@@ -234,3 +234,76 @@ fn top_bar_button_forwards_exact_projection_envelope_on_click() {
     }
     assert_eq!(actions, vec![action]);
 }
+
+#[test]
+fn marquee_projects_world_positions_and_ignores_nonselectable_points() {
+    use crate::renderer::{Camera, math::Vec3f};
+    use chromaturm_core::{EntityId, Vec3};
+    use lib_ui_contract::viewport::*;
+    let ctx = egui::Context::default();
+    let camera = Camera {
+        position: Vec3f::new(0., 0., 12.),
+        target: Vec3f::new(0., 0., 0.),
+        up: Vec3f::Y,
+        fov_y_degrees: 45.,
+        near: 0.1,
+        far: 100.,
+    };
+    let points = (0..3)
+        .map(|i| PickPoint {
+            id: EntityId::new(i, 1),
+            position: Vec3::new(i as f32 - 1., 0., 0.),
+            selectable: i != 1,
+            selected: false,
+        })
+        .collect();
+    let tree = UiTree {
+        panels: vec![UiPanel {
+            panel_id: "world".into(),
+            owner_slice: "test".into(),
+            title: "World".into(),
+            dock: UiDock::Context,
+            order: 0,
+            nodes: vec![UiNode::Viewport(Viewport {
+                points,
+                ..Default::default()
+            })],
+        }],
+        ..Default::default()
+    };
+    let mut actions = vec![];
+    for (pressed, pos) in [
+        (true, egui::pos2(200., 120.)),
+        (false, egui::pos2(440., 240.)),
+    ] {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640., 360.),
+                )),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| super::viewport::draw(ctx, &tree, &camera, &mut actions),
+        );
+    }
+    let UiAction::Dispatch(cmd) = &actions[0] else {
+        panic!("missing marquee command")
+    };
+    assert_eq!(
+        cmd.decode::<ViewportCmd>().unwrap(),
+        ViewportCmd::Select {
+            ids: vec![EntityId::new(0, 1), EntityId::new(2, 1)],
+            toggle: false
+        }
+    );
+}

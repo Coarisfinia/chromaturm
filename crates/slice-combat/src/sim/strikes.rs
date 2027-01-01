@@ -25,15 +25,19 @@ pub(super) fn role(f: &Frame<'_>, id: EntityId) -> Role {
     {
         return Role::Retreat;
     }
+    let tags = f.q.entity_metadata(id).tags;
     let inv = f.s.get(entity_inventory_snapshot_key(id)).ok().flatten();
     let has = |tag: &str| {
-        f.q.entity_has_tag(id, tag)
-            || inv.as_ref().is_some_and(|i| {
-                i.equipped
-                    .iter()
-                    .chain(&i.carried_in_hands)
-                    .any(|item| f.q.entity_has_tag(item.entity, tag))
-            })
+        (if tags.is_empty() {
+            f.q.entity_has_tag(id, tag)
+        } else {
+            tags.iter().any(|t| t == tag)
+        }) || inv.as_ref().is_some_and(|i| {
+            i.equipped
+                .iter()
+                .chain(&i.carried_in_hands)
+                .any(|item| f.q.entity_has_tag(item.entity, tag))
+        })
     };
     if has("cyberdeck") || has("netrunner") || effective_bandwidth(stats.as_ref()) >= 35. {
         Role::Deck
@@ -57,9 +61,28 @@ impl CombatSlice {
                 netrunner: id,
                 target,
             });
-            self.blind.insert(target, f.tick + 20);
-            self.signal(f, id, target, [0, 235, 255]);
+            self.signal(f, id, target, [255, 180, 35]);
             return;
+        }
+        if role == Role::Gun
+            && let Some(p) = pos(f.q, target)
+        {
+            let hard = f
+                .doors
+                .doors
+                .iter()
+                .any(|d| center(d.pos).distance(p) < 1.5);
+            let partial = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                .iter()
+                .any(|&(x, z)| {
+                    lib_render_desc::slots::permeable(f.q.get_voxel(cell(offset(p, x, 0., z))))
+                });
+            if hard || partial {
+                self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if (self.seed >> 32) % 100 < if hard { 60 } else { 30 } {
+                    return;
+                }
+            }
         }
         let lethal = order == Order::Lethal;
         self.seed = self

@@ -112,7 +112,11 @@ pub(super) fn configure_exit_door_and_initial_fog(
 
 /// Seeds the derelict outskirts tower breakout & emergent faction showcase (`slice-factions`)
 /// so the `--tower-25d` diorama displays the `FACTIONS` HUD panel and Elbow Blade implant.
-pub(super) fn seed_tower_showcase_factions(sim: &mut impl ScenarioHost, blade_holder: EntityId) {
+pub(super) fn seed_tower_showcase_factions(
+    sim: &mut impl ScenarioHost,
+    blade_holder: EntityId,
+    sentry: EntityId,
+) {
     let gang_id = FactionId::new(1);
     let gang_base_id = FactionBaseId::new(101);
     let corp_id = FactionId::new(2);
@@ -135,7 +139,7 @@ pub(super) fn seed_tower_showcase_factions(sim: &mut impl ScenarioHost, blade_ho
         ),
         initial_hydration: BaseHydrationState::AbstractDormant,
         garrison_ids: vec![
-            EntityId::from_u64(0xFA01),
+            sentry,
             EntityId::from_u64(0xFA02),
             EntityId::from_u64(0xFA03),
         ],

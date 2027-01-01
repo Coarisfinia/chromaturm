@@ -41,7 +41,17 @@ fn cover(
 ) -> Option<Vec3> {
     let q = f.q;
     let mut options = vec![];
-    for id in q.entities_in_radius(base, 9.) {
+    for id in [
+        "window",
+        "ruin_gap",
+        "shattered_slat",
+        "broken_grate",
+        "open_duct",
+    ]
+    .into_iter()
+    .flat_map(|tag| q.entities_in_radius_with_tag(base, 9., tag))
+    .collect::<BTreeSet<_>>()
+    {
         let tags = q.entity_metadata(id).tags;
         let has = |s: &str| tags.iter().any(|t| t == s);
         let Some(p) = pos(q, id) else { continue };
@@ -77,16 +87,32 @@ fn cover(
     })
 }
 impl CombatSlice {
+    fn hostile(&self, f: &Frame<'_>, id: EntityId) -> bool {
+        self.faction
+            .get(&id)
+            .and_then(|&fid| f.factions.faction(FactionId(fid)))
+            .map_or_else(
+                || {
+                    f.q.entity_has_tag(id, "hostile")
+                        || self
+                            .missions
+                            .iter()
+                            .any(|m| m.raid && m.squad.contains(&id))
+                },
+                |r| r.doctrine.is_hostile(),
+            )
+    }
     pub(super) fn scout(&mut self, f: &mut Frame<'_>) {
         let q = f.q;
         let mut active = BTreeSet::new();
         for enemy in q.entities_with_tag("faction_npc") {
-            if self.disabled.contains(&enemy) {
+            if self.disabled.contains(&enemy) || !self.hostile(f, enemy) {
                 continue;
             }
             let Some(t) = pos(q, enemy) else { continue };
             for id in q.entities_in_radius_with_tag(t, 10., TAG_ACTOR_PAWN) {
                 if !player(q, id)
+                    || self.blind.contains_key(&id)
                     || self.disabled.contains(&id)
                     || self.missions.iter().any(|m| m.squad.contains(&id))
                 {
@@ -113,7 +139,7 @@ impl CombatSlice {
                 if self.contacts.contains(&id) {
                     continue;
                 }
-                seen.retain(|&e| q.entity_has_tag(e, "faction_npc") && !self.disabled.contains(&e));
+                seen.retain(|&e| self.hostile(f, e) && !self.disabled.contains(&e));
                 let name = self
                     .faction
                     .get(&enemy)
@@ -176,6 +202,7 @@ impl CombatSlice {
                         player(q, e)
                     } else {
                         q.entity_has_tag(e, "faction_npc")
+                            && (explicit == Some(e) || self.hostile(f, e))
                     }
             })
             .filter(|&e| explicit.is_none() || door.is_some() || explicit == Some(e))
@@ -183,13 +210,18 @@ impl CombatSlice {
         if explicit.is_some() && door.is_none() && enemies.is_empty() {
             return false;
         }
+
         let mut team: Vec<_> = m.squad.iter().map(|&id| (role(f, id), id)).collect();
         team.sort();
+        let mixed = team.iter().any(|(r, _)| *r == Role::Melee);
         let mut used = BTreeSet::new();
         let mut opener = None;
         let mut ready = true;
         let mut volley = vec![];
         for (r, id) in team {
+            if self.blind.contains_key(&id) {
+                continue;
+            }
             let Some(p) = pos(q, id) else { continue };
             let sign = if p.x <= base.x { -1. } else { 1. };
             let mut goal = offset(base, sign, 0., 0.);
@@ -203,8 +235,9 @@ impl CombatSlice {
             let enemy = enemies
                 .iter()
                 .filter_map(|&e| Some((e, pos(q, e)?)))
-                .find(|&(_, t)| visible(f, p, t, r != Role::Melee));
+                .find(|&(_, t)| p.distance(t) <= 16. && visible(f, p, t, r != Role::Melee));
             if m.order == Order::TakePosition
+                && (m.raid || enemy.is_some_and(|(e, _)| self.hostile(f, e)))
                 && enemy.is_some_and(|(e, t)| {
                     !q.entity_has_tag(e, "sleeping")
                         && !self.blind.contains_key(&e)
@@ -215,24 +248,46 @@ impl CombatSlice {
             }
             if let Some((e, t)) = enemy
                 && m.order != Order::TakePosition
-                && closed.is_none()
+                && (closed.is_none() || (!mixed && r != Role::Melee))
             {
                 if r != Role::Melee || p.distance(t) <= 1.8 {
                     volley.push((id, e, r));
+                    if r != Role::Melee
+                        && let Some(post) = cover(f, base, sign, r, &used, t)
+                    {
+                        used.insert(cell(post));
+                        move_to(m, f, id, post);
+                    }
                     continue;
                 }
                 goal = offset(t, if p.x < t.x { -1. } else { 1. }, 0., 0.);
+            } else if r == Role::Melee
+                && door.is_some()
+                && closed.is_none()
+                && m.order != Order::TakePosition
+            {
+                goal = if let Some(near) = enemies.first().and_then(|&e| pos(q, e)) {
+                    offset(near, if p.x < near.x { -1. } else { 1. }, 0., 0.)
+                } else {
+                    aim
+                };
             } else if r != Role::Melee {
                 let target = enemies.first().and_then(|&e| pos(q, e)).unwrap_or(aim);
                 goal = cover(f, base, sign, r, &used, target).unwrap_or_else(|| {
                     offset(base, sign * 2., 0., if r == Role::Deck { 1. } else { 0. })
                 });
             }
-            while used.contains(&cell(goal)) {
+            for _ in 0..=m.squad.len() + 2 {
+                if !used.contains(&cell(goal)) && q.get_voxel(cell(goal)) == 0 {
+                    break;
+                }
                 if goal.x + sign == goal.x {
                     return false;
                 }
                 goal.x += sign
+            }
+            if used.contains(&cell(goal)) || q.get_voxel(cell(goal)) != 0 {
+                continue;
             }
             used.insert(cell(goal));
             ready &= p.distance(goal) < 1.1;
@@ -241,9 +296,14 @@ impl CombatSlice {
         if m.order == Order::TakePosition {
             return true;
         }
-        if let Some(d) = closed {
+        if let Some(d) = closed.filter(|_| volley.is_empty()) {
             if ready
-                && let Some(pawn) = opener.or_else(|| m.squad.first().copied())
+                && let Some(pawn) = opener.or_else(|| {
+                    m.squad
+                        .iter()
+                        .copied()
+                        .find(|id| !self.blind.contains_key(id) && role(f, *id) != Role::Retreat)
+                })
                 && m.requested != Some(pawn)
             {
                 f.out

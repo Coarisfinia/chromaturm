@@ -180,6 +180,17 @@ impl CombatSlice {
                 d.state = e.new_state
             }
         }
+        for e in decode_contract_events::<FirmwareInfectedEvent>(events)
+            .into_iter()
+            .flatten()
+        {
+            if e.strain == FirmwareStrain::CorpJammer {
+                self.blind.insert(e.target, tick + 20);
+            }
+            if let Some(source) = e.source_emitter {
+                self.signal(&f, source, e.target, [0, 235, 255]);
+            }
+        }
         for e in decode_contract_events::<FirmwarePatchedEvent>(events)
             .into_iter()
             .flatten()
@@ -199,12 +210,10 @@ impl CombatSlice {
         {
             self.signal(&f, e.entity, e.entity, [255, 55, 195]);
         }
-        if events.iter().any(|e| {
-            matches!(
-                e,
-                CoreEvent::TickStarted(_) | CoreEvent::EntityMoved(_) | CoreEvent::EntitySpawned(_)
-            )
-        }) {
+        if events
+            .iter()
+            .any(|e| matches!(e, CoreEvent::TickStarted(_) | CoreEvent::EntitySpawned(_)))
+        {
             self.scout(&mut f);
         }
         for mut m in std::mem::take(&mut self.missions) {

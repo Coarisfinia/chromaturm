@@ -119,6 +119,25 @@ impl chromaturm_core::Slice for TelemetryFixture {
     }
 }
 
+fn assert_guests_active(sim: &Simulation) {
+    let disabled = sim.disabled_slice_ids();
+    assert!(
+        disabled.is_empty(),
+        "WASI guests disabled by tick {}: {disabled:?}. See wasm-host errors for timeout, fuel, or trap details.",
+        sim.tick()
+    );
+}
+trait CheckedStep {
+    fn checked_step(&mut self, action: UiClick) -> Result<ClickOutcome, SessionError>;
+}
+impl CheckedStep for ShellAppSession {
+    fn checked_step(&mut self, action: UiClick) -> Result<ClickOutcome, SessionError> {
+        let result = self.click(action);
+        assert_guests_active(self.simulation());
+        result
+    }
+}
+
 fn benchmark_catalog(scenario: &str, rain: bool) -> chromaturm_shell::catalog::SliceCatalog {
     let limits = chromaturm_core::SliceResourceLimits::default()
         .with_fuel_per_tick(200_000_000)
@@ -372,7 +391,7 @@ capabilities = ["fs:isolated"]
     assert_eq!(session.render_consumer().solid_voxel_count(), 0);
 
     let build_step = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -411,7 +430,7 @@ capabilities = ["fs:isolated"]
         .expect("click Dispense Synth-Noodles");
 
     let dispense_step = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -493,7 +512,7 @@ capabilities = ["fs:isolated"]
     //    - Exposed Vending Machine sparks under acid rain
     // -------------------------------------------------------------------------
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 4,
             dt_seconds: 0.05,
         })
@@ -519,7 +538,7 @@ capabilities = ["fs:isolated"]
     );
 
     let downpour_step = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 4,
             dt_seconds: 0.05,
         })
@@ -710,7 +729,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("sever LeftIndexFinger");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -765,7 +784,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("damage HoloFaceplate");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -923,7 +942,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("queue vertical climb for intact Runner B");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -964,7 +983,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("boost Runner B Tempo");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1016,7 +1035,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("register powered Mag-Rail shaft");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 3,
             dt_seconds: 0.05,
         })
@@ -1049,7 +1068,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("send Runner B down unpowered Mag-Rail");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1093,7 +1112,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("send Runner B up via Pneumatic Tube");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1118,7 +1137,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("load HeavyFreight on Runner B");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1149,7 +1168,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("register powered Freight Lift");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1183,7 +1202,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("direct armless Runner A above shafts to verify climbing is blocked");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 2,
             dt_seconds: 0.05,
         })
@@ -1317,7 +1336,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("store ingot inside pack");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -1360,7 +1379,7 @@ capabilities = ["fs:isolated"]
         )))
         .expect("shrink inner ingot preserving EntityId");
     session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -1457,7 +1476,7 @@ capabilities = ["fs:isolated"]
 
     // Step 1 frame to spawn all 204 pawns and register them in slice-movement & slice-needs.
     let stress_spawn_step = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 1,
             dt_seconds: 0.05,
         })
@@ -1501,7 +1520,7 @@ capabilities = ["fs:isolated"]
     // Advance 10 ticks, trigger a mid-run async COW autosave on the 204+ pawn colony,
     // and continue advancing 10 more ticks while the background worker encodes & writes!
     let stress_step_a = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 10,
             dt_seconds: 0.05,
         })
@@ -1553,7 +1572,7 @@ capabilities = ["fs:isolated"]
 
     // Continue advancing 10 more ticks concurrently while the background thread writes to disk!
     let stress_step_b = match session
-        .click(UiClick::StepFrames {
+        .checked_step(UiClick::StepFrames {
             frames: 10,
             dt_seconds: 0.05,
         })
@@ -1858,6 +1877,7 @@ capabilities = ["fs:isolated"]
     // 8. Click Quit -> verify clean exit state, persisted `SlicesLock` snapshot,
     //    and zero errors
     // -------------------------------------------------------------------------
+    assert_guests_active(session.simulation());
     let exit_report = match session.click(UiClick::Quit).expect("clean Quit succeeds") {
         ClickOutcome::Exited(report) => report,
         other => panic!("expected Exited report, got {other:?}"),
@@ -3530,6 +3550,7 @@ capabilities = ["fs:isolated"]
                 });
             for _ in 0..4 {
                 door_scene.sim.sim_tick();
+                assert_guests_active(&door_scene.sim);
             }
             let tree = door_scene.sim.store().get(UI_TREE_KEY).unwrap().unwrap();
             assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.points.iter().filter(|p|p.selected).count()==2)));
@@ -3596,6 +3617,7 @@ capabilities = ["fs:isolated"]
         // Step simulation until pawn walks to exit door and opens it.
         for _ in 0..45 {
             let delta = door_scene.sim.sim_tick();
+            assert_guests_active(&door_scene.sim);
             door_scene.consumer.consume(delta);
             if door_scene
                 .sim
@@ -3654,6 +3676,7 @@ capabilities = ["fs:isolated"]
             .dispatch_contract_command(&OrderDoorToggleCmd::close(pawn, exit_door));
         for _ in 0..12 {
             let delta = door_scene.sim.sim_tick();
+            assert_guests_active(&door_scene.sim);
             door_scene.consumer.consume(delta);
             if door_scene
                 .sim
@@ -3690,6 +3713,7 @@ capabilities = ["fs:isolated"]
             .sim
             .dispatch_contract_command(&OrderDoorToggleCmd::open(pawn, bogus));
         door_scene.sim.sim_tick();
+        assert_guests_active(&door_scene.sim);
         let guarded = door_scene
             .sim
             .store()
@@ -3711,6 +3735,110 @@ capabilities = ["fs:isolated"]
             chromaturm_core::Slice::save(&restored_doors).expect("re-save"),
             door_blob
         );
+
+        // 16e. In this same tower, stage the blade holder and marksman, then
+        // choose the projected less-lethal action and verify the sentry survives.
+        {
+            use chromaturm_core::WorldQuery;
+            use lib_combat_contract::{CombatCmd, Order};
+            use lib_ui_contract::{UI_TREE_KEY, UiAction, UiNode, viewport::ViewportCmd};
+            let sim = &mut door_scene.sim;
+            let front = sim
+                .store()
+                .get(lib_factions_contract::FACTIONS_SUMMARY_KEY)
+                .unwrap()
+                .unwrap()
+                .elbow_blade_holder
+                .unwrap();
+            let pawn = sim.entities_with_tag("ranged")[0];
+            assert_ne!(front, pawn);
+            let sentry = sim.entities_with_tag("sleeping")[0];
+            let evidence = lib_provenance_contract::entity_provenance_key(sentry);
+            let stunned = |sim: &Simulation| {
+                sim.store().get(evidence).unwrap().is_some_and(|s| {
+                    s.entries.iter().any(|e| {
+                        e.actor_id == Some(pawn)
+                            && e.target_part == Some(lib_stat_contract::BodyPartId::Head)
+                    })
+                })
+            };
+            sim.dispatch_contract_command(&ViewportCmd::Select {
+                ids: vec![front, pawn],
+                toggle: false,
+            });
+            for order in [Order::TakePosition, Order::Subdue] {
+                sim.dispatch_contract_command(&ViewportCmd::Context {
+                    entity: Some(exit_door),
+                    position: sim.entity_transform(exit_door).unwrap().position,
+                });
+                for _ in 0..3 {
+                    door_scene.consumer.consume(sim.sim_tick());
+                    assert_guests_active(sim);
+                }
+                let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
+                let action = tree
+                    .panels
+                    .iter()
+                    .flat_map(|p| &p.nodes)
+                    .find_map(|node| {
+                        let UiNode::Button {
+                            action: UiAction::Dispatch(cmd),
+                            ..
+                        } = node
+                        else {
+                            return None;
+                        };
+                        match cmd.decode::<CombatCmd>().ok()? {
+                            CombatCmd::Order {
+                                order: o, pawns, ..
+                            } if o == order && pawns.len() == 2 => Some(cmd.clone()),
+                            _ => None,
+                        }
+                    })
+                    .expect("door context action for squad");
+                sim.enqueue_command(CoreCommand::DispatchContract(action));
+                for _ in 0..80 {
+                    door_scene.consumer.consume(sim.sim_tick());
+                    assert_guests_active(sim);
+                    if order == Order::TakePosition
+                        && sim
+                            .entity_transform(front)
+                            .unwrap()
+                            .position
+                            .distance(Vec3::new(20.5, 5., 2.5))
+                            < 1.1
+                        || stunned(sim)
+                    {
+                        break;
+                    }
+                }
+                let doors = sim.store().get(DOORS_SUMMARY_KEY).unwrap().unwrap();
+                if order == Order::TakePosition {
+                    assert!(doors.is_door_closed(exit_door) && !stunned(sim));
+                    assert!(
+                        sim.entity_transform(front)
+                            .unwrap()
+                            .position
+                            .distance(Vec3::new(20.5, 5., 2.5))
+                            < 1.1,
+                        "melee failed to stage: {:?}",
+                        sim.entity_transform(front)
+                    );
+                } else {
+                    assert!(
+                        doors.is_door_open(exit_door),
+                        "synchronized breach failed: {:?} {:?}",
+                        sim.entity_transform(front),
+                        sim.entity_transform(pawn)
+                    );
+                    assert!(
+                        stunned(sim) && sim.entity_transform(sentry).is_some(),
+                        "missing controlled strike: {:?}",
+                        sim.store().get(evidence)
+                    );
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

@@ -358,6 +358,10 @@ impl Slice for MovementSlice {
                     let ratio = state.speed_per_tick / dist;
                     state.position.lerp(active_target, ratio)
                 };
+                let cell = pathing::vec3_to_voxel;
+                if cell(next_pos) != cell(state.position) && query.get_voxel(cell(next_pos)) != 0 {
+                    continue;
+                }
                 state.position = next_pos;
                 state.mode = VerticalTravelMode::Walking;
                 state.active_shaft_id = None;

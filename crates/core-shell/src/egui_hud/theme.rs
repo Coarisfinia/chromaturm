@@ -171,3 +171,7 @@ pub fn pseudo_localize(text: &str) -> String {
     out.push(']');
     out
 }
+
+pub(crate) fn signal_color(rgb: [u8; 3], alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], alpha)
+}
