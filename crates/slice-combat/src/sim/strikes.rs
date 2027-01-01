@@ -119,14 +119,6 @@ impl CombatSlice {
                 part,
                 -part.max_hp(),
             ));
-            if let Some(&fid) = self.faction.get(&target) {
-                f.out.push_contract_command(&AdjustFactionOpinionCmd {
-                    faction_id: FactionId(fid),
-                    actor_id: Some(id),
-                    delta: if lethal { -50 } else { -25 },
-                    reason: detail.clone(),
-                });
-            }
         }
         let mut record = RecordProvenanceCmd::new(
             target,
@@ -141,6 +133,12 @@ impl CombatSlice {
         record.target_part = Some(part);
         f.out.push_contract_command(&record);
         self.disabled.insert(target);
+        f.out
+            .push_contract_event(&lib_intel_contract::Incapacitated {
+                pawn: target,
+                lethal,
+                faction: self.faction.get(&target).copied(),
+            });
         if lethal {
             f.out.push_command(CoreCommand::DespawnEntity(target))
         } else if let Some(p) = pos(f.q, target) {

@@ -305,8 +305,14 @@ impl UiNode {
                 out.push(tone.as_u8());
             }
             Self::Viewport(v) => {
-                out.push(6);
-                let bytes = postcard::to_allocvec(v).expect("serializable viewport");
+                let bytes = if v.accents.is_empty() && v.hints.is_empty() {
+                    out.push(6);
+                    postcard::to_allocvec(&(&v.points, &v.signals, v.context))
+                } else {
+                    out.push(7);
+                    postcard::to_allocvec(v)
+                }
+                .expect("serializable viewport");
                 write_u32_len(out, bytes.len());
                 out.extend(bytes);
             }
@@ -369,6 +375,17 @@ impl UiNode {
                 tone: UiTone::from_u8(reader.read_u8()?)?,
             }),
             6 => {
+                let len = reader.read_u32()? as usize;
+                let (points, signals, context) = postcard::from_bytes(reader.read_slice(len)?)
+                    .map_err(|_| CodecError::InvalidValue("legacy viewport"))?;
+                Ok(Self::Viewport(crate::viewport::Viewport {
+                    points,
+                    signals,
+                    context,
+                    ..Default::default()
+                }))
+            }
+            7 => {
                 let len = reader.read_u32()? as usize;
                 Ok(Self::Viewport(
                     postcard::from_bytes(reader.read_slice(len)?)

@@ -21,18 +21,33 @@ pub(crate) fn draw(
     let painter = ctx
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(ctx.available_rect());
-    for panel in tree.panels.iter().filter(|p| p.dock == UiDock::Context) {
-        let Some(UiNode::Viewport(view)) = panel.nodes.first() else {
-            continue;
-        };
-        let points: Vec<_> = view
-            .points
-            .iter()
-            .filter_map(|p| Some((p, project(p.position)?)))
-            .collect();
-        for (p, xy) in &points {
-            if p.selected {
-                painter.circle_stroke(*xy, 9., Stroke::new(1.50_f32, super::theme::NEON_GREEN));
+    let panels: Vec<_> = tree
+        .panels
+        .iter()
+        .filter(|p| p.dock == UiDock::Context)
+        .filter_map(|panel| match panel.nodes.first() {
+            Some(UiNode::Viewport(v)) => Some((panel, v)),
+            _ => None,
+        })
+        .collect();
+    let points: Vec<_> = panels
+        .iter()
+        .flat_map(|(_, v)| &v.points)
+        .filter_map(|p| Some((p, project(p.position)?)))
+        .collect();
+    let phase = ctx.input(|i| i.time as f32 * 1.6).fract();
+    let mut menus = 0;
+    for (index, (panel, view)) in panels.iter().enumerate() {
+        for accent in &view.accents {
+            if let Some(at) = project(accent.anchor) {
+                draw_accent(&painter, accent, at, phase, &project);
+            }
+        }
+        if index == 0 {
+            for (p, xy) in &points {
+                if p.selected {
+                    painter.circle_stroke(*xy, 9., Stroke::new(1.50_f32, super::theme::NEON_GREEN));
+                }
             }
         }
         for arc in &view.signals {
@@ -52,21 +67,48 @@ pub(crate) fn draw(
                 painter.circle_filled(a, 3. + width * 0.6, color);
                 painter.circle_stroke(b, 10., Stroke::new(width, color));
             }
+            let spark = a.lerp(b, phase)
+                - egui::vec2(0., phase * (1. - phase) * a.distance(b).clamp(36., 180.));
+            painter.circle_filled(spark, 3.2, Color32::WHITE);
+            painter.text(
+                a - egui::vec2(0., 12. + phase * 7.),
+                egui::Align2::CENTER_BOTTOM,
+                if phase < 0.5 { "10110" } else { "01101" },
+                egui::FontId::monospace(11.),
+                super::theme::signal_color(arc.rgb, 255),
+            );
+            for i in 0..4 {
+                let t = (phase + i as f32 * 0.25).fract();
+                let xy = b + egui::vec2((t * 37.).sin() * 6., t * 14. - 7.);
+                painter.line_segment(
+                    [xy - egui::vec2(6., 0.), xy + egui::vec2(6., 0.)],
+                    Stroke::new(1.3_f32, super::theme::signal_color(arc.rgb, 210)),
+                );
+            }
             painter.circle_filled(a, 2.5, Color32::WHITE);
             painter.line_segment(
                 [b - egui::vec2(6., 6.), b + egui::vec2(6., 6.)],
                 Stroke::new(2.0_f32, Color32::WHITE),
             );
         }
-        if let Some(pos) = view.context.and_then(project) {
+        if let Some(mut pos) = view.context.and_then(project) {
+            pos.y += menus as f32;
+            menus += panel.nodes.len() * 23;
             egui::Area::new(egui::Id::new(&panel.panel_id))
                 .fixed_pos(pos)
                 .constrain_to(ctx.available_rect())
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        for node in &panel.nodes {
+                        for (i, node) in panel.nodes.iter().skip(1).enumerate() {
                             if let UiNode::Button { label, action } = node
-                                && ui.button(label).clicked()
+                                && {
+                                    let mut response = ui.button(label);
+                                    if let Some(hint) = view.hints.get(i).filter(|s| !s.is_empty())
+                                    {
+                                        response = response.on_hover_text(hint);
+                                    }
+                                    response.clicked()
+                                }
                             {
                                 actions.push(action.clone())
                             }
@@ -74,7 +116,7 @@ pub(crate) fn draw(
                     });
                 });
         }
-        if ctx.is_pointer_over_area() {
+        if index + 1 != panels.len() || ctx.is_pointer_over_area() {
             continue;
         }
         let (pointer, mods) = ctx.input(|i| (i.pointer.clone(), i.modifiers));
@@ -151,5 +193,86 @@ pub(crate) fn draw(
             }
         };
         actions.push(UiAction::Dispatch(cmd.to_envelope()));
+    }
+}
+
+fn draw_accent(
+    p: &egui::Painter,
+    a: &WorldAccent,
+    at: Pos2,
+    t: f32,
+    project: &impl Fn(Vec3) -> Option<Pos2>,
+) {
+    use egui::vec2;
+    use lib_render_desc::Accent;
+    let color = |alpha| super::theme::signal_color(a.rgb, alpha);
+    match a.shape {
+        Accent::TwoFingersToEar { raised } => {
+            let wrist = at + vec2(13., 31. - 25. * raised);
+            let elbow = at + vec2(22., 28. - 8. * raised);
+            for width in [7_f32, 3.] {
+                let stroke = Stroke::new(
+                    width,
+                    if width > 4. {
+                        Color32::BLACK
+                    } else {
+                        color(255)
+                    },
+                );
+                p.line_segment([at + vec2(6., 16.), elbow], stroke);
+                p.line_segment([elbow, wrist], stroke);
+            }
+            for dx in [0., 4.] {
+                let end = wrist + vec2(dx - 5., -10.);
+                p.line_segment(
+                    [wrist + vec2(dx, 0.), end],
+                    Stroke::new(2_f32, Color32::WHITE),
+                );
+            }
+            for phase in [t, (t + 0.5).fract()] {
+                p.circle_stroke(
+                    at,
+                    14. + phase * 15.,
+                    Stroke::new(2_f32, color((230. * (1. - phase)) as u8)),
+                );
+            }
+        }
+        Accent::Cone { length } => {
+            let mut end = a.anchor;
+            end.x -= length;
+            end.y -= 2.4;
+            if let Some(b) = project(end) {
+                let c = Pos2::new(b.x, at.y + 6.);
+                let d = Pos2::new(b.x + at.distance(b) * 0.55, b.y);
+                p.add(egui::Shape::convex_polygon(
+                    vec![at, c, d],
+                    color(32),
+                    Stroke::new(1_f32, color(145)),
+                ));
+            }
+            p.circle_filled(at, 9. + 3. * t, color(60));
+            p.circle_filled(at, 4., color(255));
+            p.circle_filled(at, 1.8, Color32::WHITE);
+        }
+        Accent::Burst => {
+            for i in 0..9 {
+                let d = egui::Vec2::angled(i as f32 * 2.4 + t);
+                p.line_segment(
+                    [at + d * (5. + t * 9.), at + d * (10. + t * 12.)],
+                    Stroke::new(2_f32, color(220)),
+                );
+            }
+        }
+        Accent::Label => {}
+    }
+    if !a.label.is_empty() {
+        let g = p.layout_no_wrap(a.label.clone(), egui::FontId::monospace(13.), color(255));
+        let xy = at - vec2(g.size().x / 2., 46.);
+        p.rect_filled(
+            Rect::from_min_size(xy, g.size()).expand(4.),
+            3.,
+            Color32::BLACK,
+        );
+        p.galley(xy, g, color(255));
     }
 }

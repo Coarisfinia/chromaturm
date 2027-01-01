@@ -18,6 +18,8 @@ pub struct SignalArc {
 
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
+    pub accents: Vec<WorldAccent>,
+    pub hints: Vec<String>,
     pub points: Vec<PickPoint>,
     pub signals: Vec<SignalArc>,
     pub context: Option<Vec3>,
@@ -50,4 +52,12 @@ impl SliceContractCommand for ViewportCmd {
         }
         Ok(cmd)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorldAccent {
+    pub anchor: Vec3,
+    pub shape: lib_render_desc::Accent,
+    pub rgb: [u8; 3],
+    pub label: String,
 }

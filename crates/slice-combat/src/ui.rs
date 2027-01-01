@@ -58,6 +58,7 @@ impl CombatSlice {
             points,
             signals: self.signals.iter().map(|(_, a)| a.clone()).collect(),
             context: self.context.map(|c| c.1),
+            ..Default::default()
         })];
         let mut bar = vec![];
         if !pawns.is_empty() {

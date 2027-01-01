@@ -13,6 +13,7 @@ path = "src/main.rs"
 serde.workspace = true
 postcard.workspace = true
 lib-combat-contract.workspace = true
+lib-intel-contract.workspace = true
 lib-stat-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-provenance-contract.workspace = true

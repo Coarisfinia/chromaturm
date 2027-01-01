@@ -9,6 +9,7 @@ description = "Pure data-driven declarative UI contract (UiDock, UiPanel, UiNode
 serde.workspace = true
 postcard.workspace = true
 chromaturm-slice-sdk.workspace = true
+lib-render-desc.workspace = true
 
 [lints]
 workspace = true

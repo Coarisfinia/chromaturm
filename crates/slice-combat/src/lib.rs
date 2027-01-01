@@ -50,6 +50,10 @@ impl Slice for CombatSlice {
     fn subscriptions(&self) -> &[EventTopic] {
         &[EventTopic::TickStarted, EventTopic::EntityLifecycle]
     }
+    fn published_contracts(&self) -> &[ContractTopic] {
+        const P: &[ContractTopic] = &[ContractTopic::of::<lib_intel_contract::Incapacitated>()];
+        P
+    }
     fn contract_subscriptions(&self) -> &[ContractTopic] {
         const S: &[ContractTopic] = &[
             ContractTopic::of::<RaidDispatchedEvent>(),

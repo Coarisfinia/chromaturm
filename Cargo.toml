@@ -2,7 +2,9 @@
 resolver = "3"
 members = [
     "crates/lib-combat-contract",
+    "crates/lib-intel-contract",
     "crates/slice-combat",
+    "crates/slice-intel",
     "crates/lib-i18n-contract",
     "crates/slice-i18n",
     "crates/lib-common-sense-contract",
@@ -62,6 +64,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
 lib-combat-contract = { path = "crates/lib-combat-contract", version = "0.1.0" }
+lib-intel-contract = { path = "crates/lib-intel-contract", version = "0.1.0" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 lib-i18n-contract = { path = "crates/lib-i18n-contract", version = "0.1.0" }
