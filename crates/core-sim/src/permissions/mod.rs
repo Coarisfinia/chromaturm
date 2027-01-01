@@ -111,6 +111,7 @@ impl fmt::Display for Capability {
 pub struct ManifestElement {
     pub id: String,
     pub tags: Vec<String>,
+    pub naming_pool: Option<String>,
     pub fallbacks: FallbackChain,
 }
 
@@ -134,9 +135,21 @@ pub struct SliceManifest {
     pub wasm_entry: Option<String>,
     pub capabilities: Vec<Capability>,
     pub elements: Vec<ManifestElement>,
+    pub naming_pools: std::collections::BTreeMap<String, chromaturm_slice_sdk::NamingPool>,
 }
 
 impl SliceManifest {
+    pub fn naming_catalog(&self) -> chromaturm_slice_sdk::NamingCatalog {
+        chromaturm_slice_sdk::NamingCatalog {
+            bindings: self
+                .elements
+                .iter()
+                .filter_map(|e| Some((e.id.clone(), e.naming_pool.clone()?)))
+                .collect(),
+            pools: self.naming_pools.clone(),
+        }
+    }
+
     /// Returns the sorted set of elevated (non-implicit) capabilities requested by this slice.
     pub fn elevated_capabilities(&self) -> BTreeSet<Capability> {
         self.capabilities
@@ -155,11 +168,14 @@ impl SliceManifest {
         let mut capabilities = Vec::new();
         let mut elements: Vec<ManifestElement> = Vec::new();
 
+        let mut naming_pools = std::collections::BTreeMap::new();
         enum Section {
+            Pool(String),
             Root,
             Element {
                 id: Option<String>,
                 tags: Vec<String>,
+                naming_pool: Option<String>,
                 fallbacks: Vec<String>,
             },
         }
@@ -169,6 +185,7 @@ impl SliceManifest {
                 if let Section::Element {
                     id,
                     tags,
+                    naming_pool,
                     fallbacks,
                 } = section
                 {
@@ -177,6 +194,7 @@ impl SliceManifest {
                     elements.push(ManifestElement {
                         id: elem_id,
                         tags,
+                        naming_pool,
                         fallbacks: chain,
                     });
                 }
@@ -195,13 +213,29 @@ impl SliceManifest {
                 section = Section::Element {
                     id: None,
                     tags: Vec::new(),
+                    naming_pool: None,
                     fallbacks: Vec::new(),
                 };
                 continue;
             }
             if line.starts_with('[') {
                 finalize_element(section, &mut elements)?;
-                section = Section::Root;
+                section = if let Some(name) = line
+                    .strip_prefix("[naming.pools.")
+                    .and_then(|s| s.strip_suffix(']'))
+                {
+                    if name.is_empty()
+                        || name.len() > 192
+                        || naming_pools
+                            .insert(name.to_owned(), chromaturm_slice_sdk::NamingPool::default())
+                            .is_some()
+                    {
+                        return Err(format!("invalid or duplicate naming pool '{name}'"));
+                    }
+                    Section::Pool(name.to_owned())
+                } else {
+                    Section::Root
+                };
                 continue;
             }
 
@@ -212,6 +246,15 @@ impl SliceManifest {
             let value = value.trim();
 
             match &mut section {
+                Section::Pool(name) => {
+                    let pool = naming_pools.get_mut(name).expect("pool created at header");
+                    match key {
+                        "prefixes" => pool.prefixes = parse_toml_string_array(value)?,
+                        "roots" => pool.roots = parse_toml_string_array(value)?,
+                        "suffixes" => pool.suffixes = parse_toml_string_array(value)?,
+                        _ => {}
+                    }
+                }
                 Section::Root => match key {
                     "id" => id = Some(parse_toml_string(value)?),
                     "version" => version = Some(parse_toml_string(value)?),
@@ -228,11 +271,13 @@ impl SliceManifest {
                 Section::Element {
                     id: elem_id,
                     tags,
+                    naming_pool,
                     fallbacks,
                 } => match key {
                     "id" => *elem_id = Some(parse_toml_string(value)?),
                     "tags" => *tags = parse_toml_string_array(value)?,
-                    "fallbacks" => *fallbacks = parse_toml_string_array(value)?,
+                    "naming_pool" => *naming_pool = Some(parse_toml_string(value)?),
+                    "fallback" | "fallbacks" => *fallbacks = parse_toml_string_array(value)?,
                     _ => {}
                 },
             }
@@ -254,6 +299,7 @@ impl SliceManifest {
             description,
             wasm_entry,
             capabilities,
+            naming_pools,
             elements,
         })
     }

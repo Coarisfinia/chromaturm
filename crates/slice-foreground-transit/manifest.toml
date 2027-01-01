@@ -27,6 +27,7 @@ fallbacks = ["core:prop_static"]
 
 [[elements]]
 id = "slice_foreground_transit:megacorp_drone"
+naming_pool = "security_drone"
 tags = ["foreground_transit", "transit_vehicle", "sky_vehicle"]
 fallbacks = ["core:prop_static"]
 

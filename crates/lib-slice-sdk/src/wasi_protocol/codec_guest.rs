@@ -119,6 +119,14 @@ impl GuestToHost {
                         enc.vec3(*center);
                         enc.f32(*radius);
                     }
+                    WorldQueryRequest::ElementMetadata(id) => {
+                        enc.u8(13);
+                        enc.str(id);
+                    }
+                    WorldQueryRequest::NamingPool(name) => {
+                        enc.u8(14);
+                        enc.str(name);
+                    }
                     WorldQueryRequest::Positions(ids, sky) => {
                         enc.u8(12);
                         enc.bool(*sky);
@@ -301,6 +309,8 @@ impl GuestToHost {
             5 => Self::OnUnloadAck,
             6 => {
                 let req = match dec.u8()? {
+                    13 => WorldQueryRequest::ElementMetadata(dec.string()?),
+                    14 => WorldQueryRequest::NamingPool(dec.string()?),
                     12 => {
                         let sky = dec.bool()?;
                         let mut ids = Vec::new();

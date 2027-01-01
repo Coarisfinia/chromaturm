@@ -269,6 +269,12 @@ pub(super) fn dispatch_world_query(
         WorldQueryRequest::Tagged(p, r, t) => {
             WorldQueryResponse::Entities(query.entities_in_radius_with_tag(p, r, &t))
         }
+        WorldQueryRequest::ElementMetadata(id) => {
+            WorldQueryResponse::ElementMetadata(query.element_metadata(&id))
+        }
+        WorldQueryRequest::NamingPool(name) => {
+            WorldQueryResponse::NamingPool(query.naming_pool(&name))
+        }
         WorldQueryRequest::Version(c) => WorldQueryResponse::Version(query.chunk_version(c)),
         WorldQueryRequest::Los(a, b) => WorldQueryResponse::Bool(query.has_line_of_sight(a, b)),
         WorldQueryRequest::Fov(a, b, r, m) => {

@@ -182,6 +182,12 @@ impl WorldQuery for SimWorldView<'_> {
         self.entities.get(entity).map(|record| record.transform)
     }
 
+    fn element_metadata(&self, id: &str) -> chromaturm_slice_sdk::ElementMetadata {
+        self.fallbacks.element_metadata(id)
+    }
+    fn naming_pool(&self, name: &str) -> Option<chromaturm_slice_sdk::NamingPool> {
+        self.fallbacks.naming_pool(name)
+    }
     fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
         self.entities
             .get(entity)

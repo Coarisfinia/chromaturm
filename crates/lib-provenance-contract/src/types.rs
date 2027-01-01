@@ -7,7 +7,7 @@ use crate::codec::{
     ByteReader, MAX_VEC_LEN, write_entity, write_f32, write_opt_body_part, write_opt_entity,
     write_str,
 };
-use crate::naming::{EntityArchetype, format_cyberpunk_day};
+use crate::naming::format_cyberpunk_day;
 
 /// Canonical Tier 3 `TypedStore` namespace owned by `slice-provenance`.
 pub const PROVENANCE_NAMESPACE: &str = "slice_provenance";
@@ -197,7 +197,7 @@ impl JuryRigRecord {
 pub struct EntityProvenanceSnapshot {
     pub entity: EntityId,
     pub display_name: String,
-    pub archetype: EntityArchetype,
+    pub archetype: String,
     pub total_recorded: u32,
     pub entries: Vec<ProvenanceEntry>,
     pub jury_rigged_parts: Vec<JuryRigRecord>,
@@ -213,7 +213,7 @@ impl SchemaTyped for EntityProvenanceSnapshot {
         let mut out = Vec::with_capacity(64 + self.entries.len() * 48);
         write_entity(&mut out, self.entity);
         write_str(&mut out, &self.display_name);
-        out.push(self.archetype.as_u8());
+        crate::naming::write_pool(&mut out, &self.archetype);
         out.extend_from_slice(&self.total_recorded.to_le_bytes());
         let entry_len = u32::try_from(self.entries.len().min(MAX_VEC_LEN)).unwrap_or(0);
         out.extend_from_slice(&entry_len.to_le_bytes());
@@ -232,7 +232,7 @@ impl SchemaTyped for EntityProvenanceSnapshot {
         let mut r = ByteReader::new(bytes);
         let entity = r.read_entity()?;
         let display_name = r.read_str()?;
-        let archetype = EntityArchetype::from_u8(r.read_u8()?)?;
+        let archetype = crate::naming::read_pool(&mut r)?;
         let total_recorded = r.read_u32()?;
         let entry_len = r.read_len(MAX_VEC_LEN)?;
         let mut entries = Vec::with_capacity(entry_len);

@@ -18,8 +18,8 @@ pub use commands::{
     JuryRigRejectReason, JuryRigRejectedEvent, ProvenanceRecordedEvent, RecordProvenanceCmd,
 };
 pub use naming::{
-    DEFAULT_NAME_SEED, EntityArchetype, TICKS_PER_CYBER_DAY, cyberpunk_day_tick,
-    format_cyberpunk_day, generate_cyberpunk_name,
+    DEFAULT_NAME_SEED, TICKS_PER_CYBER_DAY, cyberpunk_day_tick, format_cyberpunk_day,
+    generate_cyberpunk_name, pool,
 };
 pub use types::{
     EntityProvenanceSnapshot, JuryRigRecord, MAX_PROVENANCE_ENTRIES_PER_ENTITY,

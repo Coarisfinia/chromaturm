@@ -103,6 +103,7 @@ pub enum StagedSliceOp {
         slice_id: String,
         sha256: String,
         elements: Vec<ElementRegistration>,
+        naming: chromaturm_slice_sdk::NamingCatalog,
     },
     /// Unmount a removed or disabled slice, preserving non-destructive tombstones.
     Unmount { slice_id: String },
@@ -189,6 +190,7 @@ pub fn prepare_discovered_slice_op(
                 slice_id: discovered.manifest.id.clone(),
                 sha256: discovered.sha256.clone(),
                 elements,
+                naming: discovered.manifest.naming_catalog(),
             })
         }
         SliceKind::Wasm => {
@@ -363,6 +365,7 @@ mod tests {
                 Capability::NetworkDomains(vec!["api.local:443".into()]),
             ],
             elements: Vec::new(),
+            naming_pools: Default::default(),
         };
 
         let mut approved = BTreeSet::new();
@@ -417,6 +420,7 @@ mod tests {
                 wasm_entry: Some("slice.wasm".into()),
                 capabilities: vec![Capability::FsIsolated],
                 elements: Vec::new(),
+                naming_pools: Default::default(),
             };
             let lock = LockedSliceEntry {
                 id: bad_id.into(),

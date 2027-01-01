@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use chromaturm_slice_sdk::{EntityId, SliceError, Snapshot};
 use lib_provenance_contract::codec::{ByteReader, write_entity, write_str};
 use lib_provenance_contract::{
-    DEFAULT_NAME_SEED, EntityArchetype, JuryRigRecord, MAX_PROVENANCE_ENTRIES_PER_ENTITY,
-    ProvenanceEntry,
+    DEFAULT_NAME_SEED, JuryRigRecord, MAX_PROVENANCE_ENTRIES_PER_ENTITY, ProvenanceEntry,
 };
 use lib_stat_contract::BodyPartId;
 
@@ -37,7 +36,7 @@ impl EntityLineage {
 #[derive(Debug)]
 pub struct ProvenanceSlice {
     pub(crate) seed: u64,
-    pub(crate) names: BTreeMap<EntityId, (EntityArchetype, String)>,
+    pub(crate) names: BTreeMap<EntityId, (String, String)>,
     pub(crate) explicit_names: BTreeSet<EntityId>,
     pub(crate) lineages: BTreeMap<EntityId, EntityLineage>,
     pub(crate) jury_rigs: BTreeMap<(EntityId, BodyPartId), JuryRigRecord>,
@@ -108,7 +107,7 @@ impl ProvenanceSlice {
         out.extend_from_slice(&name_count.to_le_bytes());
         for (&entity, (arch, name)) in &self.names {
             write_entity(&mut out, entity);
-            out.push(arch.as_u8());
+            lib_provenance_contract::naming::write_pool(&mut out, arch);
             out.push(u8::from(self.explicit_names.contains(&entity)));
             write_str(&mut out, name);
         }
@@ -165,11 +164,8 @@ impl ProvenanceSlice {
             let entity = r
                 .read_entity()
                 .map_err(|e| SliceError::new(format!("corrupt name entity: {e}")))?;
-            let arch = EntityArchetype::from_u8(
-                r.read_u8()
-                    .map_err(|e| SliceError::new(format!("corrupt archetype: {e}")))?,
-            )
-            .map_err(|e| SliceError::new(format!("invalid archetype: {e}")))?;
+            let arch = lib_provenance_contract::naming::read_pool(&mut r)
+                .map_err(|e| SliceError::new(format!("invalid archetype: {e}")))?;
             let is_explicit = r
                 .read_bool()
                 .map_err(|e| SliceError::new(format!("corrupt explicit flag: {e}")))?;

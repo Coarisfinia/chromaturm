@@ -48,8 +48,10 @@ impl Simulation {
                     slice_id,
                     sha256: _,
                     elements,
+                    naming,
                 } => {
                     self.apply_mount_data_only(slice_id.clone(), elements);
+                    self.fallbacks.install_naming(&slice_id, naming);
                     report.mounted.push(slice_id);
                 }
                 StagedSliceOp::Unmount { slice_id } => {
@@ -225,6 +227,8 @@ impl Simulation {
 
         let elements = slice.registered_elements();
         self.fallbacks.register_slice(&slice_id, elements);
+        self.fallbacks
+            .install_naming(&slice_id, slice.naming_catalog());
         if let Some(pos) = insert_pos {
             self.slices.insert(pos, slice);
         } else {

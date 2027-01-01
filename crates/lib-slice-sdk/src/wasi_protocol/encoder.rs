@@ -56,6 +56,12 @@ impl Encoder {
         self.buf.extend_from_slice(slice);
     }
 
+    pub(super) fn strings(&mut self, values: &[String]) {
+        self.u32(values.len() as u32);
+        for s in values {
+            self.str(s);
+        }
+    }
     pub(super) fn str(&mut self, s: &str) {
         self.bytes(s.as_bytes());
     }

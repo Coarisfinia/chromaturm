@@ -104,6 +104,8 @@ pub enum GuestToHost {
 /// Read-only `WorldQuery` callback sent by a guest during `on_tick`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldQueryRequest {
+    ElementMetadata(String),
+    NamingPool(String),
     GetVoxel(VoxelPos),
     ColumnTopY { x: i32, z: i32 },
     EntityTransform(EntityId),
@@ -122,6 +124,8 @@ pub enum WorldQueryRequest {
 /// Host response to a [`WorldQueryRequest`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldQueryResponse {
+    ElementMetadata(crate::ElementMetadata),
+    NamingPool(Option<crate::NamingPool>),
     Voxel(VoxelMaterialId),
     OptI32(Option<i32>),
     OptTransform(Option<Transform>),

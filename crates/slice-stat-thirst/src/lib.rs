@@ -65,12 +65,12 @@ pub fn unregister_thirst_command() -> UnregisterStatCmd {
 }
 
 /// Returns `true` if `item_element_id` represents a hydrating drink or beverage.
-pub fn is_drink_item(item_element_id: &str) -> bool {
-    if item_element_id == ELEMENT_SYNTH_WATER {
-        return true;
-    }
-    let lower = item_element_id.to_ascii_lowercase();
-    lower.contains("water") || lower.contains("drink") || lower.contains("beverage")
+pub fn is_drink_item(query: &dyn WorldQuery, item_element_id: &str) -> bool {
+    query
+        .element_metadata(item_element_id)
+        .tags
+        .iter()
+        .any(|tag| matches!(tag.as_str(), "hydrating" | "beverage" | "drink"))
 }
 
 #[derive(Debug)]
@@ -136,7 +136,7 @@ impl Slice for StatThirstSlice {
         &mut self,
         _tick: u64,
         events: &[CoreEvent],
-        _query: &dyn WorldQuery,
+        query: &dyn WorldQuery,
         _store: &mut dyn RawTypedStore,
     ) -> TickOutput {
         let mut out = TickOutput::new();
@@ -154,7 +154,7 @@ impl Slice for StatThirstSlice {
                     self.pending_unregister = false;
                 }
                 CoreEvent::ItemDispensed(dispensed)
-                    if is_drink_item(&dispensed.item_element_id) =>
+                    if is_drink_item(query, &dispensed.item_element_id) =>
                 {
                     out.push_contract_command(&ModifyStatCmd::new(
                         dispensed.recipient,
@@ -235,10 +235,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drink_item_matcher_recognizes_synth_water_and_beverages() {
-        assert!(is_drink_item(ELEMENT_SYNTH_WATER));
-        assert!(is_drink_item("slice_bar:neon_drink"));
-        assert!(is_drink_item("slice_cafe:hot_beverage"));
-        assert!(!is_drink_item("slice_faulty_vending:synth_noodles"));
+    fn only_registered_hydrating_tags_refill_thirst() {
+        use chromaturm_core::{Simulation, SimulationConfig, SliceManifest, StagedSliceOp};
+        let mut sim = Simulation::new(SimulationConfig::default());
+        for source in [
+            include_str!("../manifest.toml"),
+            include_str!("../../slice-coffee/manifest.toml"),
+            r#"
+ id="slice-test"
+ version="1"
+ [[elements]]
+ id="test:tonic"
+ tags=["hydrating"]
+ fallbacks=["core:item_generic"]
+ [[elements]]
+ id="test:water_drink_beverage"
+ tags=["decoration"]
+ fallbacks=["core:item_generic"]
+ "#,
+        ] {
+            let m = SliceManifest::parse_toml(source).unwrap();
+            sim.stage_queue()
+                .stage_swap(vec![StagedSliceOp::MountDataOnly {
+                    naming: m.naming_catalog(),
+                    slice_id: m.id,
+                    sha256: String::new(),
+                    elements: m
+                        .elements
+                        .iter()
+                        .map(|e| e.to_element_registration())
+                        .collect(),
+                }]);
+        }
+        sim.sim_tick();
+        assert!(is_drink_item(&sim, ELEMENT_SYNTH_WATER));
+        assert!(is_drink_item(&sim, "slice_coffee:canned_coffee"));
+        assert!(is_drink_item(&sim, "test:tonic"));
+        assert!(!is_drink_item(&sim, "test:water_drink_beverage"));
+        assert!(!is_drink_item(&sim, "unknown:water"));
     }
 }

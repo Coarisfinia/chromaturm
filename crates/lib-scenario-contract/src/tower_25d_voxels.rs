@@ -426,14 +426,13 @@ pub(super) fn seed_tower_showcase_provenance(
     runner: chromaturm_slice_sdk::EntityId,
 ) {
     use lib_provenance_contract::{
-        AssignEntityNameCmd, EntityArchetype, ProvenanceEventKind, RecordProvenanceCmd,
-        cyberpunk_day_tick,
+        AssignEntityNameCmd, ProvenanceEventKind, RecordProvenanceCmd, cyberpunk_day_tick, pool,
     };
     use lib_stat_contract::BodyPartId;
     sim.dispatch_contract_command(&AssignEntityNameCmd::new(
         runner,
         "Kira \"Wire\"",
-        EntityArchetype::Pawn,
+        pool::PAWN,
     ));
     sim.dispatch_contract_command(
         &RecordProvenanceCmd::new(

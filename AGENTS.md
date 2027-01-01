@@ -34,6 +34,8 @@
 
 ## Architecture & Asset Guardrails
 
+- **No closed cross-slice enums and no `element_id` substring sniffing.** Cross-cutting slices must classify entities through ordered manifest `tags` and slice-contributed manifest or SDK data, including `naming_pool` and `[naming.pools.<name>]`. This lets 100–500+ mods compose without manual wiring.
+
 - Source of truth: [docs/architecture.md](docs/architecture.md).
 - **100% Pure Rust** (`unsafe_code = "forbid"`), zero scripting languages, strict compile-time typing across the slice boundary.
 - **Zero rendering/GPU/windowing dependencies in `core-sim`:** Keep the Thin Core completely headless and deterministic.

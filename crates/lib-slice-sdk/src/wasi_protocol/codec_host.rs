@@ -45,6 +45,23 @@ impl HostToGuest {
             Self::QueryResponse(resp) => {
                 enc.u8(6);
                 match resp {
+                    WorldQueryResponse::ElementMetadata(meta) => {
+                        enc.u8(8);
+                        enc.bool(meta.naming_pool.is_some());
+                        if let Some(name) = &meta.naming_pool {
+                            enc.str(name);
+                        }
+                        enc.strings(&meta.tags);
+                    }
+                    WorldQueryResponse::NamingPool(pool) => {
+                        enc.u8(9);
+                        enc.bool(pool.is_some());
+                        if let Some(pool) = pool {
+                            enc.strings(&pool.prefixes);
+                            enc.strings(&pool.roots);
+                            enc.strings(&pool.suffixes);
+                        }
+                    }
                     WorldQueryResponse::Positions(items) => {
                         enc.u8(7);
                         enc.u32(items.len() as u32);
@@ -218,6 +235,23 @@ impl HostToGuest {
             },
             6 => {
                 let resp = match dec.u8()? {
+                    8 => WorldQueryResponse::ElementMetadata(crate::ElementMetadata {
+                        naming_pool: if dec.bool()? {
+                            Some(dec.string()?)
+                        } else {
+                            None
+                        },
+                        tags: dec.strings()?,
+                    }),
+                    9 => WorldQueryResponse::NamingPool(if dec.bool()? {
+                        Some(crate::NamingPool {
+                            prefixes: dec.strings()?,
+                            roots: dec.strings()?,
+                            suffixes: dec.strings()?,
+                        })
+                    } else {
+                        None
+                    }),
                     6 => WorldQueryResponse::Version(dec.u64()?),
                     7 => {
                         let mut items = Vec::new();

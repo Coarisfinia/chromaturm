@@ -318,6 +318,10 @@ interface world-query {
     get-voxel: func(pos: voxel-pos) -> voxel-material-id;
     column-top-y: func(x: s32, z: s32) -> option<s32>;
     entity-transform: func(entity: entity-id) -> option<transform>;
+    record element-info { naming-pool: option<string>, tags: list<string> }
+    record name-parts { prefixes: list<string>, roots: list<string>, suffixes: list<string> }
+    element-metadata: func(id: string) -> element-info;
+    naming-pool: func(name: string) -> option<name-parts>;
     entity-has-tag: func(entity: entity-id, tag: string) -> bool;
     entities-with-tag: func(tag: string) -> list<entity-id>;
     positions: func(ids: list<entity-id>, open-sky: bool) -> list<tuple<entity-id, vec3>>;

@@ -9,7 +9,7 @@ use crate::codec::{
     ByteReader, write_entity, write_f32, write_opt_body_part, write_opt_entity, write_opt_str,
     write_opt_u64, write_str,
 };
-use crate::naming::EntityArchetype;
+
 use crate::types::{ProvenanceEntry, ProvenanceEventKind};
 
 /// Tier 4 command explicitly assigning a persistent display name & archetype to `entity`.
@@ -17,19 +17,19 @@ use crate::types::{ProvenanceEntry, ProvenanceEventKind};
 pub struct AssignEntityNameCmd {
     pub entity: EntityId,
     pub display_name: String,
-    pub archetype: EntityArchetype,
+    pub archetype: String,
 }
 
 impl AssignEntityNameCmd {
     pub fn new(
         entity: EntityId,
         display_name: impl Into<String>,
-        archetype: EntityArchetype,
+        archetype: impl Into<String>,
     ) -> Self {
         Self {
             entity,
             display_name: display_name.into(),
-            archetype,
+            archetype: archetype.into(),
         }
     }
 }
@@ -43,7 +43,7 @@ impl SliceContractCommand for AssignEntityNameCmd {
         let mut out = Vec::with_capacity(24 + self.display_name.len());
         write_entity(&mut out, self.entity);
         write_str(&mut out, &self.display_name);
-        out.push(self.archetype.as_u8());
+        crate::naming::write_pool(&mut out, &self.archetype);
         out
     }
 
@@ -51,7 +51,7 @@ impl SliceContractCommand for AssignEntityNameCmd {
         let mut r = ByteReader::new(bytes);
         let entity = r.read_entity()?;
         let display_name = r.read_str()?;
-        let archetype = EntityArchetype::from_u8(r.read_u8()?)?;
+        let archetype = crate::naming::read_pool(&mut r)?;
         r.finish()?;
         Ok(Self {
             entity,
@@ -65,15 +65,15 @@ impl SliceContractCommand for AssignEntityNameCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenerateEntityNameCmd {
     pub entity: EntityId,
-    pub archetype: EntityArchetype,
+    pub archetype: String,
     pub corp_hint: Option<String>,
 }
 
 impl GenerateEntityNameCmd {
-    pub fn new(entity: EntityId, archetype: EntityArchetype) -> Self {
+    pub fn new(entity: EntityId, archetype: impl Into<String>) -> Self {
         Self {
             entity,
-            archetype,
+            archetype: archetype.into(),
             corp_hint: None,
         }
     }
@@ -93,7 +93,7 @@ impl SliceContractCommand for GenerateEntityNameCmd {
     fn encode_contract(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(32);
         write_entity(&mut out, self.entity);
-        out.push(self.archetype.as_u8());
+        crate::naming::write_pool(&mut out, &self.archetype);
         write_opt_str(&mut out, self.corp_hint.as_deref());
         out
     }
@@ -101,7 +101,7 @@ impl SliceContractCommand for GenerateEntityNameCmd {
     fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = ByteReader::new(bytes);
         let entity = r.read_entity()?;
-        let archetype = EntityArchetype::from_u8(r.read_u8()?)?;
+        let archetype = crate::naming::read_pool(&mut r)?;
         let corp_hint = r.read_opt_str()?;
         r.finish()?;
         Ok(Self {

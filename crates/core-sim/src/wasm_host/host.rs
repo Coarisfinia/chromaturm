@@ -181,7 +181,8 @@ impl WasmtimeSliceHost {
             }
         };
 
-        let slice = WasmtimeSlice::from_metadata(ctx, &artifact.slice_id, meta)?;
+        let slice =
+            WasmtimeSlice::from_metadata(ctx, &artifact.slice_id, meta, &artifact.manifest)?;
         if let Ok(mut guard) = slice.state.lock() {
             guard.last_fuel_consumed = fuel;
             guard.total_fuel_consumed = fuel;
@@ -352,6 +353,7 @@ impl SliceRuntimeHost for WasmtimeSliceHost {
         guard.insert((manifest.id.clone(), sha256.to_string()), entry);
 
         Ok(CompiledSliceArtifact {
+            manifest: manifest.clone(),
             slice_id: manifest.id.clone(),
             sha256: sha256.to_string(),
             is_data_only: false,

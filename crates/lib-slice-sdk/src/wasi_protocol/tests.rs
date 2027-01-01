@@ -59,6 +59,8 @@ fn spatial_queries_and_projection_batches_preserve_order_and_types() {
     let id = EntityId::new(1, 2);
     let k = TypedKeyHeader::new("owner", 12, 34);
     for req in [
+        WorldQueryRequest::ElementMetadata("example:cloud".into()),
+        WorldQueryRequest::NamingPool("storm".into()),
         WorldQueryRequest::Chunks(vec![c, c]),
         WorldQueryRequest::Version(c),
         WorldQueryRequest::Tagged(Vec3::ONE, 5., "tag".into()),
@@ -76,6 +78,16 @@ fn spatial_queries_and_projection_batches_preserve_order_and_types() {
         assert_eq!(GuestToHost::decode(&msg.encode()).unwrap(), msg);
     }
     for msg in [
+        HostToGuest::QueryResponse(WorldQueryResponse::ElementMetadata(
+            crate::ElementMetadata {
+                naming_pool: Some("storm".into()),
+                tags: vec!["cloud".into()],
+            },
+        )),
+        HostToGuest::QueryResponse(WorldQueryResponse::NamingPool(Some(crate::NamingPool {
+            roots: vec!["Bolt".into()],
+            ..Default::default()
+        }))),
         HostToGuest::QueryResponse(WorldQueryResponse::Version(u64::MAX)),
         HostToGuest::QueryResponse(WorldQueryResponse::Positions(vec![(id, Vec3::ONE)])),
         HostToGuest::StoreResponse(StoreWireResponse::Projections(vec![

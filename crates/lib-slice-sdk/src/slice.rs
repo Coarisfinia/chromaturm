@@ -85,6 +85,11 @@ pub trait Slice: Send + fmt::Debug {
         &[]
     }
 
+    /// Manifest naming contributions installed alongside element registrations.
+    fn naming_catalog(&self) -> crate::NamingCatalog {
+        crate::NamingCatalog::default()
+    }
+
     /// Content elements and fallback chains declared by this slice.
     fn registered_elements(&self) -> Vec<ElementRegistration> {
         Vec::new()

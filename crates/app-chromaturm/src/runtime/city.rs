@@ -94,6 +94,7 @@ pub(crate) fn city_catalog(sim: &mut Simulation) -> Result<SliceCatalog, Error> 
             real.push(pkg);
         } else {
             data.push(StagedSliceOp::MountDataOnly {
+                naming: pkg.manifest.naming_catalog(),
                 slice_id: pkg.manifest.id,
                 sha256: pkg.sha256,
                 elements: pkg
