@@ -117,7 +117,7 @@ pub fn project_provenance_panel(snap: &ProvenanceSummarySnapshot) -> RegisterUiP
     let panel = UiPanel {
         panel_id: PROVENANCE_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "PROVENANCE".into(),
+        title: lib_i18n_contract::LocalizedText::key("provenance.title").wire(),
         dock: UiDock::Right,
         order: 8,
         nodes,

@@ -153,6 +153,12 @@ Moved out of v1 until real `.glb` art assets or stress-test benchmarks justify t
 
 ---
 
+### HUD localization
+
+A manifest with `projection_only = true` mounts a display guest outside simulation ticks and saves. The host gives it a separate typed store with the source tree and mounted TOML assets. Each guest writes the projected tree to the same slot in its own namespace. Button actions carry typed commands back to this display pass. The shell receives the resulting UTF-8 text.
+
+Feature slices put English messages in `assets/locales/en.toml` under `[messages]`. Quote dotted keys and use named arguments such as `{pawn}`. A language pack needs only a manifest and an `assets/locales/<lang>.toml` file. The file can set `display_name` and `fallback` before the messages table. The localization guest merges contributions in slice ID order, with later definitions taking precedence. It tries the active language, its fallback, English, and finally the key itself.
+
 ## 6. Uniform Cross-Platform Delivery: WASI 0.3 (`wasm32-wasip3`)
 
 Because Rust lacks a stable native ABI, shipping `.dll`/`.so`/`.dylib` plugins forces a 3-OS build matrix and removes sandboxing. Instead, we standardize on **one cutting-edge path for all slices**:

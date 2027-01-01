@@ -104,7 +104,7 @@ pub fn project_factions_panel(snap: &FactionsSummarySnapshot) -> RegisterUiPanel
     RegisterUiPanelCmd::new(UiPanel {
         panel_id: FACTIONS_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "FACTIONS".into(),
+        title: lib_i18n_contract::LocalizedText::key("factions.title").wire(),
         dock: UiDock::Right,
         order: 1,
         nodes,

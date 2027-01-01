@@ -95,7 +95,9 @@ pub fn project_inventory_panel(
     });
 
     if !snap.equipped.is_empty() {
-        nodes.push(UiNode::SectionHeader("EQUIPPED GEAR".into()));
+        nodes.push(UiNode::SectionHeader(
+            lib_i18n_contract::LocalizedText::key("inventory.equipped").wire(),
+        ));
         for item in &snap.equipped {
             let comp_label = item.composition.format_label(materials);
             let mut chips = vec![UiChip::new(
@@ -148,7 +150,9 @@ pub fn project_inventory_panel(
     }
 
     if !snap.carried_in_hands.is_empty() {
-        nodes.push(UiNode::SectionHeader("CARRIED IN HANDS".into()));
+        nodes.push(UiNode::SectionHeader(
+            lib_i18n_contract::LocalizedText::key("inventory.carried").wire(),
+        ));
         for item in &snap.carried_in_hands {
             let comp_label = item.composition.format_label(materials);
             nodes.push(UiNode::SourceCard {
@@ -180,7 +184,9 @@ pub fn project_inventory_panel(
     }
 
     if !snap.containers.is_empty() {
-        nodes.push(UiNode::SectionHeader("CONTAINERS".into()));
+        nodes.push(UiNode::SectionHeader(
+            lib_i18n_contract::LocalizedText::key("inventory.containers").wire(),
+        ));
         for c in &snap.containers {
             let badge = match c.kind {
                 ContainerKind::DefaultPockets => "POCKETS",
@@ -205,7 +211,7 @@ pub fn project_inventory_panel(
     let panel = UiPanel {
         panel_id: INVENTORY_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "INVENTORY".into(),
+        title: lib_i18n_contract::LocalizedText::key("inventory.title").wire(),
         dock: UiDock::Left,
         order: 20,
         nodes,

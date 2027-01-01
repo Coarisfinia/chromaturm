@@ -50,8 +50,10 @@ impl Simulation {
                     sha256: _,
                     elements,
                     naming,
+                    text_assets,
                 } => {
                     self.apply_mount_data_only(slice_id.clone(), elements);
+                    self.replace_assets(&slice_id, text_assets);
                     self.fallbacks.install_naming(&slice_id, naming);
                     report.mounted.push(slice_id);
                 }
@@ -174,6 +176,13 @@ impl Simulation {
             return Err(SliceError::new("manifest and slice ID mismatch"));
         }
 
+        if let Some(manifest) = manifest.filter(|m| m.projection_only) {
+            slice.on_load(&mut self.display.scoped(&slice_id))?;
+            self.apply_unmount_slice(&slice_id);
+            self.replace_assets(&slice_id, manifest.text_assets.clone());
+            self.projectors.insert(slice_id, slice);
+            return Ok(());
+        }
         let replaced = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
             let old = self.slices.remove(pos);
             let old_snap = old.save().ok();
@@ -222,6 +231,10 @@ impl Simulation {
         }
 
         self.dormant_slice_snapshots.remove(&slice_id);
+        self.replace_assets(
+            &slice_id,
+            manifest.map(|m| m.text_assets.clone()).unwrap_or_default(),
+        );
         self.data_only_elements.remove(&slice_id);
         let insert_pos = if let Some((pos, mut old, _)) = replaced {
             old.on_unload();
@@ -254,6 +267,7 @@ impl Simulation {
     }
 
     pub(super) fn apply_unmount_slice(&mut self, slice_id: &str) {
+        self.replace_assets(slice_id, Default::default());
         let blob = if let Some(pos) = self.slices.iter().position(|s| s.id() == slice_id) {
             let mut removed = self.slices.remove(pos);
             self.unregister_slice_contracts(removed.as_ref());

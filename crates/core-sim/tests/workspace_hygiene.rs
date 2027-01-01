@@ -92,6 +92,16 @@ fn check_slice_layout_in_dir(slice_dir: &Path) -> Vec<String> {
     }
 
     let src_dir = slice_dir.join("src");
+    if !src_dir.exists()
+        && !slice_dir.join("Cargo.toml").exists()
+        && !slice_dir.join("slice.wasm").exists()
+        && fs::read_to_string(slice_dir.join("manifest.toml"))
+            .ok()
+            .and_then(|s| chromaturm_core::SliceManifest::parse_toml(&s).ok())
+            .is_some_and(|m| m.wasm_entry.is_none())
+    {
+        return violations;
+    }
     if !src_dir.is_dir() {
         violations.push(format!(
             "crates/{slice_name}: missing required `src/` directory"

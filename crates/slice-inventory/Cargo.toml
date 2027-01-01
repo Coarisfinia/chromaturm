@@ -13,6 +13,7 @@ name = "slice_inventory"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-inventory-contract.workspace = true
 lib-render-desc.workspace = true

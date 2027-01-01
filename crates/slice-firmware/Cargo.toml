@@ -10,6 +10,7 @@ name = "slice_firmware"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-firmware-contract.workspace = true
 lib-provenance-contract.workspace = true

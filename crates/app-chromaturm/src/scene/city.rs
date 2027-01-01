@@ -15,7 +15,6 @@ use lib_factions_contract::{
 };
 use lib_render_desc::slots::{MAT_NEON_AMBER, MAT_NEON_CYAN};
 use lib_scenario_contract::city::*;
-use lib_ui_contract::UI_TREE_KEY;
 use std::{sync::Arc, time::Instant};
 
 fn rank(samples: &[u128], p: usize) -> f64 {
@@ -243,7 +242,7 @@ fn run(cutaway: i32, samples: usize) -> Result<RooftopDemoScene, Error> {
             return Err(format!("missing TypedStore heartbeat for {id}").into());
         }
     }
-    let ui_tree = sim.store().get(UI_TREE_KEY)?;
+    let ui_tree = super::project_hud(&mut sim, None)?;
     if !ui_tree.as_ref().is_some_and(|tree| {
         tree.panels.iter().any(|p| {
             p.owner_slice == "city_probe_000" && p.title == format!("City pulse {}", sim.tick())
@@ -311,7 +310,7 @@ mod tests {
     fn city_mounts_and_runs_the_full_population() {
         let scene = run(16, 6).unwrap();
         assert!(scene.sim.active_slice_ids().len() >= 500);
-        assert_eq!(scene.sim.active_data_only_slice_ids().len(), 20);
+        assert!(scene.sim.active_data_only_slice_ids().len() >= 20);
         assert!(scene.consumer.renderable_count() >= 600);
         assert_eq!(scene.accent_lights.len(), 64);
         assert_eq!(scene.sim.perf_snapshot().sample_count, 6);

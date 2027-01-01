@@ -76,7 +76,6 @@ impl ShellWindowConfig {
 }
 
 /// Immutable scene snapshot handed to [`run_windowed_wgpu`] for windowed presentation.
-#[derive(Debug)]
 pub struct WindowSceneData<'a> {
     pub chunks: &'a ChunkSnapshotCache,
     pub dirty_chunks: &'a [ChunkCoord],
@@ -87,7 +86,16 @@ pub struct WindowSceneData<'a> {
     pub front_cutaway_z: Option<i32>,
     pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
-    pub ui_tree: Option<&'a UiTree>,
+    pub ui_tree: Option<UiTree>,
+    pub project: &'a mut dyn FnMut(&chromaturm_core::ContractCommandEnvelope) -> Option<UiTree>,
+}
+
+impl std::fmt::Debug for WindowSceneData<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowSceneData")
+            .field("ui_tree", &self.ui_tree)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Summary returned after [`run_windowed_wgpu`] exits cleanly.
@@ -270,7 +278,7 @@ impl<'a> WindowedApp<'a> {
             front_cutaway_z: self.scene.front_cutaway_z,
             dynamic_mesh: self.scene.dynamic_mesh,
             weather: self.scene.weather,
-            ui_tree: self.scene.ui_tree,
+            ui_tree: self.scene.ui_tree.as_ref(),
         };
 
         let output = match state.surface.get_current_texture() {
@@ -345,6 +353,13 @@ impl<'a> WindowedApp<'a> {
             }
             event_loop.exit();
         } else {
+            for action in state.backend.drain_ui_actions() {
+                if let lib_ui_contract::UiAction::Project(command) = action
+                    && let Some(tree) = (self.scene.project)(&command)
+                {
+                    self.scene.ui_tree = Some(tree);
+                }
+            }
             state.window.request_redraw();
         }
     }
@@ -408,9 +423,9 @@ impl ApplicationHandler for WindowedApp<'_> {
 
 /// Opens a real OS window via `winit`, renders with [`WgpuBackend`] onto a `wgpu::Surface`,
 /// optionally captures a PNG screenshot, and auto-exits cleanly after `config.auto_close_frames`.
-pub fn run_windowed_wgpu(
-    config: &ShellWindowConfig,
-    scene: WindowSceneData<'_>,
+pub fn run_windowed_wgpu<'a>(
+    config: &'a ShellWindowConfig,
+    scene: WindowSceneData<'a>,
 ) -> Result<WindowRunReport, WindowRunError> {
     let event_loop = EventLoop::new().map_err(|e| WindowRunError::EventLoop(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);

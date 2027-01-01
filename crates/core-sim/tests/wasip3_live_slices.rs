@@ -554,6 +554,8 @@ fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_imp
         capabilities: vec![Capability::FsIsolated],
         elements: Vec::new(),
         naming_pools: Default::default(),
+        projection_only: false,
+        text_assets: Default::default(),
     };
     let spoofed_artifact = host
         .compile_slice(&spoofed_manifest, Some(&wasm_bytes), &sha)

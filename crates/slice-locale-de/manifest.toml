@@ -1,0 +1,8 @@
+mount_order = 161
+id = "slice-locale-de"
+version = "0.1.0"
+description = "Deutsch"
+locale = "de"
+display_name = "Deutsch"
+fallback = "en"
+capabilities = []

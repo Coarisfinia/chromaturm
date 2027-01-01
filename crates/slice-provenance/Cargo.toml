@@ -10,6 +10,7 @@ name = "slice_provenance"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-disassembly-contract.workspace = true
 lib-provenance-contract.workspace = true

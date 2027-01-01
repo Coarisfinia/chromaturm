@@ -766,6 +766,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
     );
     queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
         naming: Default::default(),
+        text_assets: Default::default(),
         slice_id: "slice-chrome-clinic".into(),
         sha256: "data-v1".into(),
         elements: vec![data_elem.clone()],
@@ -813,6 +814,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
     // clears persistent expression slots, stops ticking, and keeps matching element live.
     queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
         naming: Default::default(),
+        text_assets: Default::default(),
         slice_id: "slice-chrome-clinic".into(),
         sha256: "data-v2".into(),
         elements: vec![data_elem],

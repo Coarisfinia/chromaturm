@@ -10,6 +10,7 @@ name = "chromaturm-cli"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 syn = { version = "2", features = ["full","visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 chromaturm-core.workspace = true

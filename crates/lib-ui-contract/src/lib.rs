@@ -103,6 +103,7 @@ pub enum UiAction {
     ToggleExpand(String),
     SelectPawn(EntityId),
     Custom { action_id: String },
+    Project(chromaturm_slice_sdk::ContractCommandEnvelope),
 }
 
 impl UiAction {
@@ -115,6 +116,13 @@ impl UiAction {
             Self::SelectPawn(entity) => {
                 out.push(1);
                 out.extend_from_slice(&entity.to_u64().to_le_bytes());
+            }
+            Self::Project(cmd) => {
+                out.push(3);
+                write_str(out, &cmd.interface_id);
+                out.extend_from_slice(&cmd.schema_hash.to_le_bytes());
+                codec::write_u32_len(out, cmd.payload.len());
+                out.extend_from_slice(&cmd.payload);
             }
             Self::Custom { action_id } => {
                 out.push(2);
@@ -130,7 +138,77 @@ impl UiAction {
             2 => Ok(Self::Custom {
                 action_id: reader.read_non_empty_id()?,
             }),
+            3 => {
+                let interface_id = reader.read_non_empty_id()?;
+                let schema_hash = reader.read_u64()?;
+                let len = reader.read_u32()? as usize;
+                Ok(Self::Project(
+                    chromaturm_slice_sdk::ContractCommandEnvelope::new(
+                        interface_id,
+                        schema_hash,
+                        reader.read_slice(len)?.to_vec(),
+                    ),
+                ))
+            }
             _ => Err(CodecError::InvalidValue("unknown UiAction discriminant")),
+        }
+    }
+}
+
+impl UiTree {
+    /// Transform visible fields without touching stable IDs, commands, or gameplay values.
+    pub fn map_text(&mut self, mut map: impl FnMut(&str) -> String) {
+        let mut apply = |s: &mut String| *s = map(s);
+        apply(&mut self.top_bar_title);
+        apply(&mut self.focus_label);
+        for panel in &mut self.panels {
+            apply(&mut panel.title);
+            for node in &mut panel.nodes {
+                let detail = match node {
+                    UiNode::SectionHeader(text)
+                    | UiNode::Badge { text, .. }
+                    | UiNode::Button { label: text, .. } => {
+                        apply(text);
+                        continue;
+                    }
+                    UiNode::KeyValue { key, value } => {
+                        apply(key);
+                        apply(value);
+                        continue;
+                    }
+                    UiNode::StatRow { label, detail, .. } => {
+                        apply(label);
+                        detail
+                    }
+                    UiNode::SourceCard {
+                        title,
+                        kind,
+                        chips,
+                        detail,
+                        ..
+                    } => {
+                        apply(title);
+                        if let UiSourceCardKind::PassiveAugment { badge, .. } = kind {
+                            apply(badge);
+                        }
+                        for chip in chips {
+                            apply(&mut chip.text);
+                        }
+                        detail
+                    }
+                };
+                if let Some(d) = detail {
+                    apply(&mut d.summary);
+                    apply(&mut d.math_line);
+                    apply(&mut d.ceiling_line);
+                    for m in &mut d.modifiers {
+                        apply(&mut m.label);
+                    }
+                    for line in &mut d.influences {
+                        apply(line);
+                    }
+                }
+            }
         }
     }
 }

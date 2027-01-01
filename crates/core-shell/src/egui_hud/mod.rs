@@ -26,7 +26,7 @@ pub fn ui_action_to_core_command(action: &UiAction) -> Option<CoreCommand> {
         UiAction::SelectPawn(entity) => Some(CoreCommand::dispatch_contract(&SelectPawnCmd {
             pawn: Some(*entity),
         })),
-        UiAction::Custom { .. } => None,
+        UiAction::Custom { .. } | UiAction::Project(_) => None,
     }
 }
 
@@ -82,25 +82,29 @@ pub fn draw_ui_tree_with_options(
                         .strong()
                         .monospace(),
                 );
-                let raw_title = if tree.top_bar_title.is_empty() {
-                    "CHROMATURM // ENCLAVE HUD"
-                } else {
-                    &tree.top_bar_title
-                };
                 ui.label(
-                    RichText::new(opts.display_text(raw_title).as_ref())
+                    RichText::new(opts.display_text(&tree.top_bar_title).as_ref())
                         .color(theme::TEXT_PRIMARY)
                         .size(theme::FONT_TOP_BAR)
                         .strong()
                         .monospace(),
                 );
 
+                for panel in tree.panels.iter().filter(|p| p.dock == UiDock::TopBar) {
+                    ui.label(RichText::new(&panel.title).color(theme::NEON_CYAN));
+                    for node in &panel.nodes {
+                        if let lib_ui_contract::UiNode::Button { label, action } = node
+                            && ui.button(label).clicked()
+                        {
+                            actions.push(action.clone());
+                        }
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(pawn) = tree.selected_pawn {
-                        let focus_raw = format!("FOCUS // PAWN #{}", pawn.index);
+                    if !tree.focus_label.is_empty() {
                         widgets::draw_pill_badge(
                             ui,
-                            opts.display_text(&focus_raw).as_ref(),
+                            opts.display_text(&tree.focus_label).as_ref(),
                             theme::NEON_CYAN,
                         );
                     }

@@ -1,6 +1,6 @@
 //! Pure-Rust WASI 0.3 slice builder and packager (`chromaturm-cli build-slices-wasi`).
 //!
-//! Discovers every `crates/slice-*` crate with `Cargo.toml` and `manifest.toml`,
+//! Discovers every `crates/slice-*` crate with `manifest.toml`,
 //! builds `wasm32-wasip3` components when `wasm` is configured, and stages
 //! `<out>/slices/<slice-id>/{manifest.toml, <wasm>, assets/}`.
 
@@ -152,7 +152,7 @@ pub fn run_cli(args: &[String]) -> ExitCode {
     }
 }
 
-/// Deterministically discovers all `crates/slice-*` crates containing `Cargo.toml` and `manifest.toml`.
+/// Deterministically discovers all `crates/slice-*` crates containing `manifest.toml`.
 pub fn discover_slices(workspace_root: &Path) -> Result<Vec<SliceBuildTarget>, String> {
     let crates_dir = workspace_root.join("crates");
     let entries =
@@ -165,11 +165,7 @@ pub fn discover_slices(workspace_root: &Path) -> Result<Vec<SliceBuildTarget>, S
         let Some(name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
             continue;
         };
-        if name.starts_with("slice-")
-            && path.is_dir()
-            && path.join("Cargo.toml").is_file()
-            && path.join("manifest.toml").is_file()
-        {
+        if name.starts_with("slice-") && path.is_dir() && path.join("manifest.toml").is_file() {
             dirs.push((name, path));
         }
     }

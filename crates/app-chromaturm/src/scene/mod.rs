@@ -112,3 +112,20 @@ impl lib_scenario_contract::ScenarioHost for Setup<'_> {
         self.0.enqueue_command(command);
     }
 }
+
+/// Resolve a fresh tree for initial presentation or a display command. If the
+/// display guest is absent, show stable keys instead of serialized messages.
+pub fn project_hud(
+    sim: &mut Simulation,
+    command: Option<&chromaturm_core::ContractCommandEnvelope>,
+) -> Result<Option<UiTree>, chromaturm_core::StoreError> {
+    use lib_i18n_contract::LocalizedText;
+    let mut tree = sim.project(lib_ui_contract::UI_TREE_KEY, command)?;
+    if let Some(tree) = &mut tree {
+        tree.map_text(|s| match LocalizedText::read(s) {
+            LocalizedText::Literal(s) => s,
+            LocalizedText::Key { id, .. } => id,
+        });
+    }
+    Ok(tree)
+}

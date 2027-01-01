@@ -1,0 +1,5 @@
+[messages]
+"inventory.title" = "INVENTORY"
+"inventory.equipped" = "EQUIPPED GEAR"
+"inventory.carried" = "CARRIED IN HANDS"
+"inventory.containers" = "CONTAINERS"

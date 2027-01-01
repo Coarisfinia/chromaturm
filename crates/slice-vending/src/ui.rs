@@ -130,7 +130,7 @@ pub fn project_vending_panel(snap: &VendingSummarySnapshot) -> RegisterUiPanelCm
     let panel = UiPanel {
         panel_id: VENDING_PANEL_ID.into(),
         owner_slice: SLICE_ID.into(),
-        title: "VENDING".into(),
+        title: lib_i18n_contract::LocalizedText::key("vending.title").wire(),
         dock: UiDock::Right,
         order: 9,
         nodes,

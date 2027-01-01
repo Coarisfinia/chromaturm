@@ -194,7 +194,7 @@ fn stress_200_enclave_spawns_over_200_pawns_and_populates_perf_snapshot() {
 
 #[test]
 fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_six_slices() {
-    let scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true).unwrap();
+    let mut scene = super::build_tower_25d_scene(24, CameraPreset::SideMacro, true).unwrap();
     assert_eq!(scene.sim.active_slice_ids().len(), 26);
     assert_eq!(scene.consumer.front_cutaway_z(), Some(5));
     let transit_snap = scene
@@ -230,7 +230,8 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_six_slice
         .ui_tree
         .as_ref()
         .expect("slice-ui-base must publish UiTree");
-    assert_eq!(ui_tree.panels.len(), 12);
+    assert_eq!(ui_tree.panels.len(), 13);
+    assert_live_projection(&mut scene.sim, ui_tree);
     assert!(
         ui_tree
             .panels
@@ -445,4 +446,44 @@ fn tower_25d_four_story_diorama_culls_front_facade_and_runs_all_twenty_six_slice
 
     let png = renderer.framebuffer().unwrap().encode_png();
     assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+}
+
+fn assert_live_projection(
+    sim: &mut chromaturm_core::Simulation,
+    initial: &lib_ui_contract::UiTree,
+) {
+    use lib_i18n_contract::CATALOG_KEY;
+    use lib_ui_contract::{UI_TREE_KEY, UiAction, UiNode};
+    let before = sim.capture_save_snapshot().encode();
+    let mut tree = initial.clone();
+    for (lang, button, title) in [("de", "Deutsch", "TÜREN"), ("en", "English", "DOORS")]
+        .into_iter()
+        .cycle()
+        .take(6)
+    {
+        let cmd = tree
+            .panels
+            .iter()
+            .flat_map(|p| &p.nodes)
+            .find_map(|node| match node {
+                UiNode::Button {
+                    label,
+                    action: UiAction::Project(cmd),
+                } if label == button => Some(cmd),
+                _ => None,
+            })
+            .expect("language button");
+        tree = sim.project(UI_TREE_KEY, Some(cmd)).unwrap().unwrap();
+        assert_eq!(
+            sim.display_store()
+                .get(CATALOG_KEY)
+                .unwrap()
+                .unwrap()
+                .active,
+            lang
+        );
+        assert!(tree.panels.iter().any(|p| p.title == title));
+        assert_eq!(sim.capture_save_snapshot().encode(), before);
+    }
+    assert_eq!(&tree, initial);
 }

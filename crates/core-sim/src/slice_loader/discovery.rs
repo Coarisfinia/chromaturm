@@ -78,7 +78,7 @@ fn discover(
                 message: format!("manifest.toml is not valid UTF-8: {err}"),
             }
         })?;
-        let manifest = SliceManifest::parse_toml(&manifest_str).map_err(|message| {
+        let mut manifest = SliceManifest::parse_toml(&manifest_str).map_err(|message| {
             SliceLoadError::ManifestParse {
                 path: manifest_path.clone(),
                 message,
@@ -94,6 +94,18 @@ fn discover(
         }
 
         let asset_files = collect_sorted_assets(&slice_dir.join("assets"))?;
+        for rel in &asset_files {
+            if rel.extension().is_some_and(|ext| ext == "toml") {
+                let path = slice_dir.join("assets").join(rel);
+                let text = fs::read_to_string(&path)
+                    .map_err(|source| SliceLoadError::Io { path, source })?;
+                manifest.text_assets.insert(
+                    rel.to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/"),
+                    text,
+                );
+            }
+        }
 
         let (kind, wasm_path, sha256) = if let Some(wasm_rel) = &manifest.wasm_entry {
             validate_safe_relative_path(&manifest.id, wasm_rel)?;

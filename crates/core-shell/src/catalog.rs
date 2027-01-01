@@ -56,7 +56,9 @@ impl SliceCatalogEntry {
     pub(crate) fn available(&self) -> bool {
         self.factory.is_some()
             || (self.manifest.wasm_entry.is_none()
-                && (!self.manifest.elements.is_empty() || !self.manifest.naming_pools.is_empty()))
+                && (!self.manifest.text_assets.is_empty()
+                    || !self.manifest.elements.is_empty()
+                    || !self.manifest.naming_pools.is_empty()))
     }
 
     /// Constructs a catalog entry from an in-memory [`SliceManifest`] and optional native factory.

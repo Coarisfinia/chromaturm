@@ -22,7 +22,6 @@ use lib_ui_contract::{
 };
 
 pub const SLICE_ID: &str = "slice-ui-base";
-pub const DEFAULT_TOP_BAR_TITLE: &str = "CHROMATURM // SECTOR 09 ENCLAVE";
 
 const SNAPSHOT_VERSION: u32 = 2;
 
@@ -45,7 +44,7 @@ impl Default for UiBaseSlice {
 
 impl UiBaseSlice {
     pub fn new() -> Self {
-        Self::with_title(DEFAULT_TOP_BAR_TITLE)
+        Self::with_title(lib_i18n_contract::LocalizedText::key("hud.title").wire())
     }
 
     pub fn with_title(title: impl Into<String>) -> Self {
@@ -83,6 +82,14 @@ impl UiBaseSlice {
 
         UiTree {
             top_bar_title: self.top_bar_title.clone(),
+            focus_label: self
+                .selected_pawn
+                .map(|pawn| {
+                    lib_i18n_contract::LocalizedText::key("hud.focus")
+                        .arg("pawn", pawn.index)
+                        .wire()
+                })
+                .unwrap_or_default(),
             selected_pawn: self.selected_pawn,
             panels,
             expanded_ids: self.expanded_ids.clone(),

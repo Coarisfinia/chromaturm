@@ -10,6 +10,7 @@ name = "slice_doors"
 path = "src/main.rs"
 
 [dependencies]
+lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-door-contract.workspace = true
 lib-jobs-contract.workspace = true

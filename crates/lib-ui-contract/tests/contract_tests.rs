@@ -106,6 +106,7 @@ fn ui_tree_and_focus_state_roundtrip() {
 
     let tree = UiTree {
         top_bar_title: "CHROMATURM // ENCLAVE HUD".into(),
+        focus_label: String::new(),
         selected_pawn: Some(pawn),
         panels: vec![sample_panel()],
         expanded_ids: expanded_ids.clone(),

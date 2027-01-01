@@ -2,11 +2,10 @@ use super::RooftopDemoScene;
 use super::{
     STREET_REVEAL_MAX, STREET_REVEAL_MIN, tower_25d_street::build_tower_25d_accent_lights,
 };
-use chromaturm_core::{Simulation, SimulationConfig, TypedStore};
+use chromaturm_core::{Simulation, SimulationConfig};
 use chromaturm_shell::render_consumer::RenderDeltaConsumer;
 use chromaturm_shell::renderer::math::Vec3f;
 use chromaturm_shell::renderer::{Camera, CameraPreset};
-use lib_ui_contract::UI_TREE_KEY;
 
 /// Camera framing tailored for the 4-story 2.5D side-view cyberpunk tower diorama (`--tower-25d`).
 ///
@@ -75,7 +74,11 @@ pub fn build_tower_25d_scene_with_catalog(
         exit_door,
         selected_pawn,
     } = lib_scenario_contract::tower(&mut super::Setup(&mut sim, &mut consumer), acid_rain);
-    let ui_tree = sim.store().get(UI_TREE_KEY).ok().flatten();
+    use chromaturm_core::SliceContractCommand;
+    let preference = std::env::var("CHROMATURM_LOCALE")
+        .ok()
+        .map(|lang| lib_i18n_contract::SetActiveLocaleCmd(lang).to_envelope());
+    let ui_tree = super::project_hud(&mut sim, preference.as_ref())?;
 
     let dirty_chunks_remeshed = consumer.drain_remesh_queue();
     let camera = camera_for_tower_25d_preset(camera_preset);

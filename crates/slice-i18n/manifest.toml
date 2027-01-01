@@ -1,0 +1,7 @@
+mount_order = 160
+id = "slice-i18n"
+version = "0.1.0"
+description = "HUD localization and language selection"
+wasm = "slice.wasm"
+projection_only = true
+capabilities = []

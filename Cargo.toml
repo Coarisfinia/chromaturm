@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/lib-i18n-contract",
+    "crates/slice-i18n",
     "crates/lib-common-sense-contract",
     "crates/lib-crypto",
     "crates/lib-disassembly-contract",
@@ -57,6 +59,7 @@ edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
 
 [workspace.dependencies]
+lib-i18n-contract = { path = "crates/lib-i18n-contract", version = "0.1.0" }
 slice-stat-mood = { path = "crates/slice-stat-mood", version = "0.1.0" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst", version = "0.1.0" }
 slice-coffee = { path = "crates/slice-coffee", version = "0.1.0" }
