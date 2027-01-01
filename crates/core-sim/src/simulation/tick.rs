@@ -86,20 +86,19 @@ impl Simulation {
             });
         }
 
+        let world_view = SimWorldView {
+            by_tag: Default::default(),
+            entities: &self.entities,
+            voxels: &self.voxels,
+            fallbacks: &self.fallbacks,
+            reservations: &self.reservations,
+            current_tick,
+        };
+        let mut topics = crate::bus::TopicCache::default();
         for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
-            let batch = self.bus.filter_for_slice(
-                slice.subscriptions(),
-                slice.contract_subscriptions(),
-                slice.handled_contract_commands(),
-            );
+            let batch = topics.filter(&mut self.bus, None, slice.as_ref());
             events_dispatched = events_dispatched.saturating_add(batch.len() as u64);
-            let world_view = SimWorldView {
-                entities: &self.entities,
-                voxels: &self.voxels,
-                fallbacks: &self.fallbacks,
-                reservations: &self.reservations,
-                current_tick,
-            };
+
             let mut scoped = self.store.scoped(slice.id());
             let slice_start = Instant::now();
             let output = slice.on_tick(current_tick, &batch, &world_view, &mut scoped);
@@ -148,24 +147,22 @@ impl Simulation {
             let mut subpass_batches: Vec<CommandBatch> = Vec::new();
             let mut next_wave: Vec<CoreEvent> = Vec::new();
 
+            let world_view = SimWorldView {
+                by_tag: Default::default(),
+                entities: &self.entities,
+                voxels: &self.voxels,
+                fallbacks: &self.fallbacks,
+                reservations: &self.reservations,
+                current_tick,
+            };
+            let mut topics = crate::bus::TopicCache::default();
             for (slice_idx, slice) in self.slices.iter_mut().enumerate() {
-                let filtered = self.bus.filter_batch_for_slice(
-                    &wave,
-                    slice.subscriptions(),
-                    slice.contract_subscriptions(),
-                    slice.handled_contract_commands(),
-                );
+                let filtered = topics.filter(&mut self.bus, Some(&wave), slice.as_ref());
                 if filtered.is_empty() {
                     continue;
                 }
                 events_dispatched = events_dispatched.saturating_add(filtered.len() as u64);
-                let world_view = SimWorldView {
-                    entities: &self.entities,
-                    voxels: &self.voxels,
-                    fallbacks: &self.fallbacks,
-                    reservations: &self.reservations,
-                    current_tick,
-                };
+
                 let mut scoped = self.store.scoped(slice.id());
                 let slice_start = Instant::now();
                 let output = slice.on_tick(current_tick, &filtered, &world_view, &mut scoped);
@@ -298,8 +295,10 @@ impl Simulation {
             &slice_samples,
         );
         for (slice, &fuel) in self.slices.iter().zip(slice_tick_fuel.iter()) {
-            if fuel > 0 {
-                self.perf.record_slice_resource_usage(slice.id(), fuel, 0);
+            let memory = slice.linear_memory_bytes();
+            if fuel > 0 || memory.is_some() {
+                self.perf
+                    .record_slice_resource_usage(slice.id(), fuel, memory.unwrap_or_default());
             }
         }
 

@@ -154,6 +154,8 @@ impl Slice for MovementSlice {
     ) -> TickOutput {
         let mut out = TickOutput::new();
         let mut saw_tick_started = false;
+        // A path can become valid again only when a new async result arrives.
+        let mut invalidated = std::collections::BTreeSet::new();
 
         for event in events {
             match event {
@@ -182,6 +184,9 @@ impl Slice for MovementSlice {
                 }
                 CoreEvent::VoxelChanged(changed) => {
                     let dirty_chunk = voxel_to_chunk_coord(changed.pos);
+                    if !invalidated.insert(dirty_chunk) {
+                        continue;
+                    }
                     for state in self.movers.values_mut() {
                         if state
                             .cached_path
@@ -198,6 +203,7 @@ impl Slice for MovementSlice {
                     if let Some(state) = self.movers.get_mut(&resolved.requester_entity)
                         && state.pending_path_request_id == Some(resolved.request_id)
                     {
+                        invalidated.clear();
                         state.pending_path_request_id = None;
                         state.cached_path = resolved
                             .path

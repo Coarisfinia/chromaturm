@@ -151,3 +151,19 @@ fn front_cutaway_z_hides_front_facade_and_caps_sliced_walls_with_unbounded_back_
         "arbitrary negative-Z back depth must remain preserved"
     );
 }
+
+#[test]
+fn negative_chunk_boundary_culls_neighbor_across_origin() {
+    let mut left = VoxelChunk::new();
+    left.set(CHUNK_SIZE - 1, 0, 0, TEST_MAT_SOLID);
+    let mut right = VoxelChunk::new();
+    right.set(0, 0, 0, TEST_MAT_SOLID);
+    let mut cache = ChunkSnapshotCache::new();
+    let a = ChunkCoord::new(-1, 0, 0);
+    let b = ChunkCoord::new(0, 0, 0);
+    cache.insert(a, Arc::new(left));
+    cache.insert(b, Arc::new(right));
+    for coord in [a, b] {
+        assert_eq!(mesh_chunk(&cache, coord, &test_palette()).visible_faces, 5);
+    }
+}

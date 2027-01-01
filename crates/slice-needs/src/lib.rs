@@ -7,7 +7,7 @@
 //! [`CoreEvent::NeedChanged`], and drives baseline colonist face expressions via
 //! prioritized [`CoreCommand::SetExpression`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chromaturm_slice_sdk::{
     ContractTopic, CoreCommand, CoreEvent, CorePrimitive, EXPRESSION_PRIORITY_BASELINE,
@@ -122,14 +122,20 @@ impl Slice for NeedsSlice {
         // On TickStarted, ensure any pre-existing pawns (e.g. after hot-mount) are tracked
         // and prune any entities that are no longer alive.
         if saw_tick_started {
-            for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+            // The tag query already proves liveness. Only recheck entities
+            // missing from it, since a live entity may have lost its tag.
+            let live: BTreeSet<_> = query
+                .entities_with_tag(TAG_ACTOR_PAWN)
+                .into_iter()
+                .collect();
+            for &entity in &live {
                 self.profiles.entry(entity).or_default();
             }
             let dead: Vec<EntityId> = self
                 .profiles
                 .keys()
                 .copied()
-                .filter(|&id| query.entity_transform(id).is_none())
+                .filter(|&id| !live.contains(&id) && query.entity_transform(id).is_none())
                 .collect();
             for id in dead {
                 self.profiles.remove(&id);

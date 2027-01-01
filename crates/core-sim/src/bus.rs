@@ -30,6 +30,36 @@ pub struct EventBus {
     rejected_contracts: Vec<ContractError>,
 }
 
+/// One lazy cache per wave. Identical single-topic consumers share a scan,
+/// including the common case of an empty match on large pawn event waves.
+/// Contracts still take the validating path for every subscriber.
+#[derive(Default)]
+pub(crate) struct TopicCache(BTreeMap<EventTopic, Vec<CoreEvent>>);
+impl TopicCache {
+    pub fn filter<'a>(
+        &'a mut self,
+        bus: &mut EventBus,
+        batch: Option<&[CoreEvent]>,
+        slice: &dyn chromaturm_slice_sdk::Slice,
+    ) -> std::borrow::Cow<'a, [CoreEvent]> {
+        let topics = slice.subscriptions();
+        let contracts = slice.contract_subscriptions();
+        let commands = slice.handled_contract_commands();
+        if let ([topic], [], []) = (topics, contracts, commands) {
+            return std::borrow::Cow::Borrowed(self.0.entry(*topic).or_insert_with(
+                || match batch {
+                    Some(events) => bus.filter_batch_for_slice(events, topics, contracts, commands),
+                    None => bus.filter_for_topics(topics),
+                },
+            ));
+        }
+        std::borrow::Cow::Owned(match batch {
+            Some(events) => bus.filter_batch_for_slice(events, topics, contracts, commands),
+            None => bus.filter_for_slice(topics, contracts, commands),
+        })
+    }
+}
+
 impl EventBus {
     pub fn new() -> Self {
         Self::default()

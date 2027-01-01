@@ -38,6 +38,7 @@ pub struct WasmtimeSliceHost {
     epoch_ticker: Arc<EpochTicker>,
     limits: SliceResourceLimits,
     setup: Option<(std::sync::Weak<()>, SliceResourceLimits)>,
+    by_content: Mutex<BTreeMap<Vec<u8>, std::sync::Weak<CompiledComponentEntry>>>,
     compiled: Mutex<BTreeMap<(String, String), Arc<CompiledComponentEntry>>>,
     instantiated_scopes: Mutex<Vec<WasiCapabilityScope>>,
 }
@@ -100,6 +101,7 @@ impl WasmtimeSliceHost {
             epoch_ticker,
             limits,
             setup: None,
+            by_content: Default::default(),
             compiled: Mutex::new(BTreeMap::new()),
             instantiated_scopes: Mutex::new(Vec::new()),
         })
@@ -305,19 +307,38 @@ impl SliceRuntimeHost for WasmtimeSliceHost {
         })?;
         validate_wasm_header(&manifest.id, bytes)?;
 
-        let component = WasmComponent::new(&self.engine, bytes).map_err(|err| {
-            HostError::InvalidWasmBinary {
-                slice_id: manifest.id.clone(),
-                reason: format!("Wasmtime Cranelift component compilation failed: {err}"),
-            }
-        })?;
-        let instance_pre = self.linker.instantiate_pre(&component).map_err(|err| {
-            HostError::InstantiationFailed {
-                slice_id: manifest.id.clone(),
-                reason: format!("WASI 0.3 import pre-linking failed: {err}"),
-            }
-        })?;
+        // Compare actual bytes, never a caller-provided digest. Share only the
+        // immutable pre-link, keeping stores, capabilities and budgets private.
+        let entry = {
+            let mut cache = self
+                .by_content
+                .lock()
+                .map_err(|_| HostError::InstantiationFailed {
+                    slice_id: manifest.id.clone(),
+                    reason: "component content cache poisoned".into(),
+                })?;
+            if let Some(entry) = cache.get(bytes).and_then(std::sync::Weak::upgrade) {
+                entry
+            } else {
+                let component = WasmComponent::new(&self.engine, bytes).map_err(|err| {
+                    HostError::InvalidWasmBinary {
+                        slice_id: manifest.id.clone(),
+                        reason: format!("Wasmtime Cranelift component compilation failed: {err}"),
+                    }
+                })?;
+                let instance_pre = self.linker.instantiate_pre(&component).map_err(|err| {
+                    HostError::InstantiationFailed {
+                        slice_id: manifest.id.clone(),
+                        reason: format!("WASI 0.3 import pre-linking failed: {err}"),
+                    }
+                })?;
 
+                let entry = Arc::new(CompiledComponentEntry { instance_pre });
+                cache.retain(|_, value| value.strong_count() > 0);
+                cache.insert(bytes.to_vec(), Arc::downgrade(&entry));
+                entry
+            }
+        };
         let mut guard = self
             .compiled
             .lock()
@@ -325,10 +346,7 @@ impl SliceRuntimeHost for WasmtimeSliceHost {
                 slice_id: manifest.id.clone(),
                 reason: "compiled component cache lock poisoned".to_string(),
             })?;
-        guard.insert(
-            (manifest.id.clone(), sha256.to_string()),
-            Arc::new(CompiledComponentEntry { instance_pre }),
-        );
+        guard.insert((manifest.id.clone(), sha256.to_string()), entry);
 
         Ok(CompiledSliceArtifact {
             slice_id: manifest.id.clone(),

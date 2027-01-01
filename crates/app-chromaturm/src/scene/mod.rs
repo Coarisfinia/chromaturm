@@ -83,6 +83,8 @@ impl RooftopDemoScene {
     }
 }
 
+mod city;
+pub use city::build_stress_city;
 mod rooftop;
 mod stress_200;
 mod tower_25d;

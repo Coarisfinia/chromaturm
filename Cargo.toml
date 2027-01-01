@@ -125,3 +125,7 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Discovery verifies hundreds of component binaries even in debug smoke tests.
+[profile.dev.package.lib-crypto]
+opt-level = 3

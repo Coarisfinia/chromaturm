@@ -167,7 +167,13 @@ impl PawnStatsSlice {
 
         // 1. Mid-game hot-mount discovery + dead entity pruning on TickStarted.
         if saw_tick_started {
-            for entity in query.entities_with_tag(TAG_ACTOR_PAWN) {
+            // The tag query already proves liveness. Only recheck entities
+            // missing from it, since a live entity may have lost its tag.
+            let live: BTreeSet<_> = query
+                .entities_with_tag(TAG_ACTOR_PAWN)
+                .into_iter()
+                .collect();
+            for &entity in &live {
                 if self.ensure_entity_initialized(entity) {
                     dirty_entities.insert(entity);
                 }
@@ -176,7 +182,7 @@ impl PawnStatsSlice {
                 .entities
                 .keys()
                 .copied()
-                .filter(|&id| query.entity_transform(id).is_none())
+                .filter(|&id| !live.contains(&id) && query.entity_transform(id).is_none())
                 .collect();
             for id in dead {
                 self.entities.remove(&id);

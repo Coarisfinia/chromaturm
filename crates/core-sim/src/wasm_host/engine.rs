@@ -39,6 +39,16 @@ pub(super) struct Session {
 }
 
 impl WasmSliceEngineCtx {
+    pub(super) fn linear_memory_bytes(&self) -> u64 {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|s| {
+                s.as_ref()
+                    .map(|session| session.store.data().limiter.current_memory_bytes() as u64)
+            })
+            .unwrap_or_default()
+    }
     pub(super) fn active_limits(&self) -> SliceResourceLimits {
         self.setup
             .as_ref()

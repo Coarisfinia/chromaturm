@@ -62,6 +62,8 @@ enum PendingSliceOp {
 
 /// Borrowed read-only [`WorldQuery`] projection of Core tables for slice `on_tick` calls.
 struct SimWorldView<'a> {
+    // All slices in a wave see the same registry. Recreate this view after commands.
+    by_tag: std::cell::RefCell<BTreeMap<String, Vec<EntityId>>>,
     entities: &'a EntityRegistry,
     voxels: &'a VoxelGrid,
     fallbacks: &'a FallbackRegistry,
@@ -89,11 +91,21 @@ impl WorldQuery for SimWorldView<'_> {
     }
 
     fn entities_with_tag(&self, tag: &str) -> Vec<EntityId> {
-        self.entities
+        let mut cache = self.by_tag.borrow_mut();
+        if let Some(ids) = cache.get(tag) {
+            return ids.clone();
+        }
+        let ids: Vec<_> = self
+            .entities
             .iter()
             .filter(|record| self.fallbacks.has_tag(&record.active_element_id, tag))
             .map(|record| record.id)
-            .collect()
+            .collect();
+        // Bound host memory even for guests issuing many distinct queries.
+        if cache.len() < 32 && tag.len() <= 128 && !ids.is_empty() {
+            cache.insert(tag.to_owned(), ids.clone());
+        }
+        ids
     }
 
     fn entities_in_radius(&self, center: Vec3, radius: f32) -> Vec<EntityId> {
@@ -233,6 +245,7 @@ impl Simulation {
 
     fn world_view(&self, current_tick: u64) -> SimWorldView<'_> {
         SimWorldView {
+            by_tag: Default::default(),
             entities: &self.entities,
             voxels: &self.voxels,
             fallbacks: &self.fallbacks,

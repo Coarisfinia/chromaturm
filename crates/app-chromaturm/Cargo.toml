@@ -13,6 +13,7 @@ path = "src/main.rs"
 chromaturm-core.workspace = true
 chromaturm-shell.workspace = true
 lib-scenario-contract.workspace = true
+lib-factions-contract.workspace = true
 toml = "1"
 serde = {version = "1", features = ["derive"]}
 lib-render-desc.workspace = true
@@ -27,7 +28,6 @@ slice-stat-thirst.workspace = true
 slice-coffee.workspace = true
 lib-common-sense-contract.workspace = true
 lib-disassembly-contract.workspace = true
-lib-factions-contract.workspace = true
 lib-firmware-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true

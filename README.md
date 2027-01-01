@@ -30,3 +30,26 @@ providers using the `compact` and `compact_weather` manifest flags.
 Run `cargo run --locked -p app-cli -- check-all` to check the workspace.
 The `check-no-slice-lists` suite rejects concrete component references in hosts
 and hardcoded component lists throughout production Rust.
+
+### Synthetic city benchmark
+
+Run from the workspace with the guest target installed and `CHROMATURM_SLICES` unset.
+
+```sh
+cargo run --locked --release -p app-chromaturm -- --stress-city --backend wgpu --auto-close-frames 11 --screenshot /tmp/chromaturm-city.png
+```
+
+The headless run mounts every workspace component, fills the remaining slots to
+500 with independent instances of one WASI probe, and stages 20 data-only
+packages. The probes receive tick events and update private typed counters.
+One projects a live HUD panel. The simulation moves 300 pawns through 100
+multi-story blocks with 300 props and edits 1,000 voxels every tenth tick.
+
+The CLI reports 100 measured simulation ticks after warmup, cumulative guest
+fuel, guest linear memory, individual dirty chunk mesh times and turnaround
+for batches of 300 paths and 300 abstract faction bases. Linear memory is
+logical guest allocation and excludes JIT code and other host allocations.
+Frame timing includes encoding and synchronous readback, with the first frame
+excluded when multiple frames are requested. Use `--backend software` for CPU
+rendering. The benchmark exits with an error on an incomplete workload or
+budget overrun. Normal gameplay limits are unchanged.

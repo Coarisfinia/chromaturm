@@ -14,6 +14,7 @@
 //!   --cutaway-y <i32>           Floor cutaway plane height in voxels (default: 16, or 24 with --tower-25d)
 //!   --camera <tactical|closeup|side-macro|side-room> Camera framing preset (default: tactical, or side-macro with --tower-25d)
 //!   --acid-rain                 Run live AcidDownpour via Event Bus
+//!   --stress-city               Profile the 500-component synthetic city and exit
 //!   --stress-200                Launch 200+ pawn multi-story cyberpunk enclave & print PerfSnapshot
 //!   --tower-25d                 Launch 4-story 2.5D side-view cross-section cyberpunk tower diorama
 //!   --pseudo-l10n               Deterministically expand HUD strings by ~40% to catch layout clipping
@@ -31,7 +32,7 @@ use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
 use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
 
-const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-200] [--tower-25d] [--pseudo-l10n]";
+const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-city] [--stress-200] [--tower-25d] [--pseudo-l10n]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum BackendChoice {
@@ -63,6 +64,7 @@ struct CliOptions {
     camera_preset: CameraPreset,
     camera_explicit: bool,
     acid_rain: bool,
+    stress_city: bool,
     stress_200: bool,
     tower_25d: bool,
 }
@@ -79,6 +81,7 @@ impl Default for CliOptions {
             camera_preset: CameraPreset::Tactical,
             camera_explicit: false,
             acid_rain: false,
+            stress_city: false,
             stress_200: false,
             tower_25d: false,
         }
@@ -94,6 +97,7 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut opts = CliOptions::default();
+    let mut explicit_frames = false;
     let mut args = args.into_iter();
 
     while let Some(arg) = args.next() {
@@ -133,6 +137,7 @@ where
                     .max(1);
             }
             "--auto-close-frames" => {
+                explicit_frames = true;
                 let value = args
                     .next()
                     .ok_or_else(|| "missing value for --auto-close-frames <u32>".to_string())?;
@@ -162,6 +167,7 @@ where
             "--acid-rain" => {
                 opts.acid_rain = true;
             }
+            "--stress-city" => opts.stress_city = true,
             "--stress-200" => {
                 opts.stress_200 = true;
             }
@@ -181,6 +187,22 @@ where
         }
     }
 
+    if opts.stress_city {
+        if !explicit_frames {
+            opts.window.auto_close_frames = Some(11);
+        }
+        if opts.windowed
+            || opts.tower_25d
+            || opts.stress_200
+            || opts.camera_explicit
+            || opts.acid_rain
+        {
+            return Err("--stress-city uses a fixed headless scenario and camera".into());
+        }
+        if !opts.backend_explicit {
+            opts.backend = BackendChoice::Wgpu;
+        }
+    }
     if opts.tower_25d {
         if !opts.cutaway_y_explicit {
             opts.cutaway_y = 24;
@@ -213,18 +235,22 @@ fn main() {
 
     println!("=== Chromaturm Thin Wrapper (Step 2 v1 Real GPU wgpu + Software Renderer) ===");
 
-    let scene = if opts.tower_25d {
+    let scene = if opts.stress_city {
+        app_chromaturm::scene::build_stress_city(opts.cutaway_y)
+    } else if opts.tower_25d {
         build_tower_25d_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     } else if opts.stress_200 {
         build_stress_200_enclave_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     } else {
         build_rooftop_demo_scene(opts.cutaway_y, opts.camera_preset, opts.acid_rain)
     };
-    let scene = scene.unwrap_or_else(|err| {
+    let mut scene = scene.unwrap_or_else(|err| {
         eprintln!("error: scenario startup failed: {err}");
         process::exit(1)
     });
-    println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
+    if !opts.stress_city {
+        println!("Mounted slices: {:?}", scene.sim.active_slice_ids());
+    }
 
     let camera_dist = scene.camera.position.sub(scene.camera.target).length();
     let visual_scale = opts.window.scale_for_camera_distance(camera_dist);
@@ -303,7 +329,13 @@ fn main() {
 
     let frame_count = opts.window.auto_close_frames.unwrap_or(1).max(1);
     let mut last_stats = Default::default();
-    for _ in 0..frame_count {
+    let mut warm_frames = Vec::new();
+    for frame in 0..frame_count {
+        if opts.stress_city {
+            for (i, light) in scene.accent_lights.iter_mut().enumerate() {
+                light.intensity = 1.6 + ((frame as usize + i) % 10) as f32 * 0.1;
+            }
+        }
         last_stats = backend.render_frame(&RenderFrameInput {
             camera: &scene.camera,
             lights: &scene.accent_lights,
@@ -313,6 +345,28 @@ fn main() {
             weather: scene.weather,
             ui_tree: scene.ui_tree.as_ref(),
         });
+        if opts.stress_city && (frame > 0 || frame_count == 1) {
+            warm_frames.push(last_stats.render_us);
+        }
+    }
+    if opts.stress_city {
+        warm_frames.sort_unstable();
+        let median = warm_frames[(warm_frames.len() - 1) / 2] as f64 / 1000.;
+        println!(
+            "city frames={} frame_ms_p50={median:.3} (including readback)",
+            warm_frames.len()
+        );
+        if last_stats.active_lights < 64
+            || (!cfg!(debug_assertions)
+                && median
+                    > match opts.backend {
+                        BackendChoice::Software => 5000.,
+                        BackendChoice::Wgpu => 1000.,
+                    })
+        {
+            eprintln!("city frame budget or light count failed");
+            process::exit(1);
+        }
     }
 
     print_scene_telemetry(
@@ -422,7 +476,7 @@ fn print_scene_telemetry(
         last_stats.remesh_us,
         last_stats.render_us,
     );
-    for slice in &perf.slices {
+    for slice in perf.slices.iter().take(30) {
         println!(
             "  [perf-slice] {:22} last={:5}us p95={:5}us max={:5}us soft_overruns={} warn={}",
             slice.slice_id,

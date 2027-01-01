@@ -4,6 +4,7 @@
 //!
 //! Strictly `lib-*` only: zero `core-*`, `slice-*`, or `app-*` dependencies.
 
+pub mod async_pool;
 pub mod codec;
 mod commands;
 mod events;
