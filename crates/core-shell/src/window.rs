@@ -75,19 +75,26 @@ impl ShellWindowConfig {
     }
 }
 
+pub type SceneUpdate<'a> = dyn FnMut(
+        Vec<lib_ui_contract::UiAction>,
+        &mut WgpuBackend,
+        &mut Camera,
+        &mut Option<DynamicVoxelMesh>,
+        &mut Option<UiTree>,
+    ) + 'a;
 /// Immutable scene snapshot handed to [`run_windowed_wgpu`] for windowed presentation.
 pub struct WindowSceneData<'a> {
     pub chunks: &'a ChunkSnapshotCache,
     pub dirty_chunks: &'a [ChunkCoord],
     pub palette: MaterialPalette,
-    pub camera: &'a Camera,
+    pub camera: Camera,
     pub lights: &'a [PointLight],
     pub cutaway_y: i32,
     pub front_cutaway_z: Option<i32>,
-    pub dynamic_mesh: Option<&'a DynamicVoxelMesh>,
+    pub dynamic_mesh: Option<DynamicVoxelMesh>,
     pub weather: Option<WeatherVisualState>,
     pub ui_tree: Option<UiTree>,
-    pub project: &'a mut dyn FnMut(&chromaturm_core::ContractCommandEnvelope) -> Option<UiTree>,
+    pub update: &'a mut SceneUpdate<'a>,
 }
 
 impl std::fmt::Debug for WindowSceneData<'_> {
@@ -272,11 +279,11 @@ impl<'a> WindowedApp<'a> {
         };
 
         let frame_input = RenderFrameInput {
-            camera: self.scene.camera,
+            camera: &self.scene.camera,
             lights: self.scene.lights,
             cutaway_y: self.scene.cutaway_y,
             front_cutaway_z: self.scene.front_cutaway_z,
-            dynamic_mesh: self.scene.dynamic_mesh,
+            dynamic_mesh: self.scene.dynamic_mesh.as_ref(),
             weather: self.scene.weather,
             ui_tree: self.scene.ui_tree.as_ref(),
         };
@@ -353,13 +360,14 @@ impl<'a> WindowedApp<'a> {
             }
             event_loop.exit();
         } else {
-            for action in state.backend.drain_ui_actions() {
-                if let lib_ui_contract::UiAction::Project(command) = action
-                    && let Some(tree) = (self.scene.project)(&command)
-                {
-                    self.scene.ui_tree = Some(tree);
-                }
-            }
+            let actions = state.backend.drain_ui_actions();
+            (self.scene.update)(
+                actions,
+                &mut state.backend,
+                &mut self.scene.camera,
+                &mut self.scene.dynamic_mesh,
+                &mut self.scene.ui_tree,
+            );
             state.window.request_redraw();
         }
     }

@@ -8,6 +8,7 @@
 
 mod cards;
 pub mod theme;
+pub(crate) mod viewport;
 mod widgets;
 
 use chromaturm_core::CoreCommand;
@@ -26,6 +27,8 @@ pub fn ui_action_to_core_command(action: &UiAction) -> Option<CoreCommand> {
         UiAction::SelectPawn(entity) => Some(CoreCommand::dispatch_contract(&SelectPawnCmd {
             pawn: Some(*entity),
         })),
+        UiAction::Dispatch(cmd) => Some(CoreCommand::DispatchContract(cmd.clone())),
+        UiAction::Focus(_) => None,
         UiAction::Custom { .. } | UiAction::Project(_) => None,
     }
 }

@@ -18,8 +18,8 @@ mod tests;
 use chromaturm_slice_sdk::{EntityId, TypedKey};
 
 pub use commands::{
-    DeactivateFirmwareEmitterCmd, OverclockChromeCmd, PatchFirmwareCmd, RegisterFirmwareEmitterCmd,
-    SelectFirmwareTargetCmd,
+    BlindCmd, DeactivateFirmwareEmitterCmd, OverclockChromeCmd, PatchFirmwareCmd,
+    RegisterFirmwareEmitterCmd, SelectFirmwareTargetCmd,
 };
 pub use events::{
     ChromeGlitchEvent, ChromeOverclockExpiredEvent, ChromeOverclockedEvent,

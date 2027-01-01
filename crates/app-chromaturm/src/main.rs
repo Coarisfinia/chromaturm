@@ -25,12 +25,13 @@ use std::path::PathBuf;
 use std::process;
 
 use app_chromaturm::scene::{
-    build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene, project_hud,
+    build_rooftop_demo_scene, build_stress_200_enclave_scene, build_tower_25d_scene,
 };
 use chromaturm_shell::renderer::software::SoftwareRenderer;
 use chromaturm_shell::renderer::wgpu_backend::WgpuBackend;
 use chromaturm_shell::renderer::{CameraPreset, RenderFrameInput, RendererBackend};
-use chromaturm_shell::window::{ShellWindowConfig, WindowSceneData, run_windowed_wgpu};
+use chromaturm_shell::window::ShellWindowConfig;
+mod live;
 
 const CLI_USAGE: &str = "Usage: chromaturm [--backend <wgpu|software>] [--windowed] [--screenshot <path>] [--width <u32>] [--height <u32>] [--auto-close-frames <u32>] [--cutaway-y <i32>] [--camera <tactical|closeup|side-macro|side-room>] [--acid-rain] [--stress-city] [--stress-200] [--tower-25d] [--pseudo-l10n]";
 
@@ -258,22 +259,7 @@ fn main() {
     let dynamic_mesh = scene.build_dynamic_mesh(Some(camera_dist));
 
     if opts.windowed {
-        let report = match run_windowed_wgpu(
-            &opts.window,
-            WindowSceneData {
-                chunks: scene.consumer.chunks(),
-                dirty_chunks: &scene.dirty_chunks_remeshed,
-                palette: scene.palette.clone(),
-                camera: &scene.camera,
-                lights: &scene.accent_lights,
-                cutaway_y: scene.consumer.cutaway_y(),
-                front_cutaway_z: scene.consumer.front_cutaway_z(),
-                dynamic_mesh: Some(&dynamic_mesh),
-                weather: scene.weather,
-                ui_tree: scene.ui_tree.clone(),
-                project: &mut |cmd| project_hud(&mut scene.sim, Some(cmd)).ok().flatten(),
-            },
-        ) {
+        let report = match live::run(&opts.window, &mut scene, camera_dist, dynamic_mesh) {
             Ok(report) => report,
             Err(err) => {
                 eprintln!("error: windowed wgpu run failed: {err}");

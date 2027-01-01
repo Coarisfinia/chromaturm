@@ -161,7 +161,8 @@ impl SimWorldView<'_> {
                     next[i] = crossing(i, cell[i]);
                 }
             }
-            if self.get_voxel(VoxelPos::new(cell[0], cell[1], cell[2])) != 0 {
+            let material = self.get_voxel(VoxelPos::new(cell[0], cell[1], cell[2]));
+            if material != 0 && !lib_render_desc::slots::permeable(material) {
                 return false;
             }
         }

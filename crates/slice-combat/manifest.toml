@@ -1,0 +1,6 @@
+mount_order = 270
+id = "slice-combat"
+version = "0.1.0"
+description = "Room tactics and automatic engagement"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]

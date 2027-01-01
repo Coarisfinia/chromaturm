@@ -195,6 +195,7 @@ impl UiAccordionDetail {
 /// Declarative node inside a [`UiPanel`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiNode {
+    Viewport(crate::viewport::Viewport),
     SectionHeader(String),
     StatRow {
         item_id: String,
@@ -303,6 +304,12 @@ impl UiNode {
                 write_str(out, text);
                 out.push(tone.as_u8());
             }
+            Self::Viewport(v) => {
+                out.push(6);
+                let bytes = postcard::to_allocvec(v).expect("serializable viewport");
+                write_u32_len(out, bytes.len());
+                out.extend(bytes);
+            }
             Self::Button { label, action } => {
                 out.push(5);
                 write_str(out, label);
@@ -361,6 +368,13 @@ impl UiNode {
                 text: reader.read_text()?,
                 tone: UiTone::from_u8(reader.read_u8()?)?,
             }),
+            6 => {
+                let len = reader.read_u32()? as usize;
+                Ok(Self::Viewport(
+                    postcard::from_bytes(reader.read_slice(len)?)
+                        .map_err(|_| CodecError::InvalidValue("viewport"))?,
+                ))
+            }
             5 => Ok(Self::Button {
                 label: reader.read_text()?,
                 action: UiAction::decode_from(reader)?,

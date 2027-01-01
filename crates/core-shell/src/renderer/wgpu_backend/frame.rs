@@ -299,6 +299,7 @@ impl WgpuBackend {
             let mut frame_actions = Vec::new();
             let full_output = egui_target.ctx.run(raw_input, |ctx| {
                 frame_actions = egui_hud::draw_ui_tree_with_options(ctx, ui_tree, hud_opts);
+                egui_hud::viewport::draw(ctx, ui_tree, frame.camera, &mut frame_actions);
             });
             self.last_ui_actions = frame_actions;
 

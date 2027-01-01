@@ -3512,6 +3512,28 @@ capabilities = ["fs:isolated"]
             .exit_door
             .expect("starter tower must spawn exterior exit door");
         let pawn = door_scene.runner_vending;
+        {
+            use lib_combat_contract::{CombatCmd, Stance};
+            use lib_ui_contract::{UI_TREE_KEY, UiNode, viewport::ViewportCmd};
+            let ids = vec![pawn, door_scene.runner_rooftop];
+            door_scene
+                .sim
+                .dispatch_contract_command(&ViewportCmd::Select {
+                    ids: ids.clone(),
+                    toggle: false,
+                });
+            door_scene
+                .sim
+                .dispatch_contract_command(&CombatCmd::Stance {
+                    pawns: ids,
+                    stance: Stance::Hold,
+                });
+            for _ in 0..4 {
+                door_scene.sim.sim_tick();
+            }
+            let tree = door_scene.sim.store().get(UI_TREE_KEY).unwrap().unwrap();
+            assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.points.iter().filter(|p|p.selected).count()==2)));
+        }
 
         // 16a. Starter scene starts with exit door Closed, solid blocking voxels, and street fogged.
         let init_doors = door_scene

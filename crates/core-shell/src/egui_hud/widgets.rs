@@ -137,6 +137,7 @@ pub(crate) fn draw_panel(
                 });
                 ui.add_space(theme::SPACE_ITEM);
             }
+            UiNode::Viewport(_) => continue,
             UiNode::Button { label, action } => {
                 if ui
                     .button(

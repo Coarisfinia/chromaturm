@@ -78,6 +78,7 @@ impl Slice for FirmwareSlice {
             ContractTopic::of_command::<RegisterFirmwareEmitterCmd>(),
             ContractTopic::of_command::<DeactivateFirmwareEmitterCmd>(),
             ContractTopic::of_command::<PatchFirmwareCmd>(),
+            ContractTopic::of_command::<lib_firmware_contract::BlindCmd>(),
             ContractTopic::of_command::<OverclockChromeCmd>(),
             ContractTopic::of_command::<SelectFirmwareTargetCmd>(),
         ];
@@ -114,6 +115,28 @@ impl FirmwareSlice {
         let mut out = TickOutput::new();
         let mut saw_tick_started = false;
         let mut ui_dirty = false;
+        for cmd in decode_contract_commands::<lib_firmware_contract::BlindCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            let strain = lib_firmware_contract::FirmwareStrain::CorpJammer;
+            if query.entity_has_tag(cmd.target, TAG_ACTOR_PAWN)
+                && query.entity_transform(cmd.netrunner).is_some()
+                && !self.is_immune(cmd.target, strain, tick)
+                && !self.infections.contains_key(&cmd.target)
+            {
+                self.apply_infection(
+                    tick,
+                    cmd.target,
+                    strain,
+                    Some(cmd.netrunner),
+                    false,
+                    true,
+                    &mut out,
+                );
+                ui_dirty = true;
+            }
+        }
 
         let reg_id = ContractTopic::of_command::<RegisterFirmwareEmitterCmd>().interface_id;
         let deact_id = ContractTopic::of_command::<DeactivateFirmwareEmitterCmd>().interface_id;

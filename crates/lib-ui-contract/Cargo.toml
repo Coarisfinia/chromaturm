@@ -6,6 +6,8 @@ license.workspace = true
 description = "Pure data-driven declarative UI contract (UiDock, UiPanel, UiNode, UiPopover, UiTree) shared across vertical slices and core-shell"
 
 [dependencies]
+serde.workspace = true
+postcard.workspace = true
 chromaturm-slice-sdk.workspace = true
 
 [lints]

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Ergonomic, zero-dependency Rust SDK for Chromaturm uniform vertical slices"
 
 [dependencies]
+serde.workspace = true
 lib-render-desc.workspace = true
 
 [lints]
