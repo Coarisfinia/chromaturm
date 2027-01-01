@@ -177,9 +177,12 @@ impl Simulation {
         }
 
         if let Some(manifest) = manifest.filter(|m| m.projection_only) {
-            slice.on_load(&mut self.display.scoped(&slice_id))?;
+            let mut display = self.display.clone();
+            display.clear_owner(&slice_id);
+            slice.on_load(&mut display.scoped(&slice_id))?;
             self.apply_unmount_slice(&slice_id);
             self.replace_assets(&slice_id, manifest.text_assets.clone());
+            self.display = display;
             self.projectors.insert(slice_id, slice);
             return Ok(());
         }

@@ -11,6 +11,8 @@ impl Simulation {
     pub(super) fn replace_assets(&mut self, id: &str, assets: BTreeMap<String, String>) {
         if let Some(mut old) = self.projectors.remove(id) {
             old.on_unload();
+            self.active_scopes.remove(id);
+            self.display.clear_owner(id);
         }
         self.assets.0.retain(|(owner, _), _| owner != id);
         for (path, text) in assets {

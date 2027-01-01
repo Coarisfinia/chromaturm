@@ -17,6 +17,7 @@ impl UiPanelProjection {
         let nodes = summary
             .available
             .iter()
+            .take(MAX_PANEL_NODES)
             .map(|(id, name)| UiNode::Button {
                 label: if *id == summary.active {
                     format!("[{name}]")

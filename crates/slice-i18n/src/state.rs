@@ -16,7 +16,7 @@ impl Catalog {
             let Some(lang) = path
                 .strip_prefix("locales/")
                 .and_then(|s| s.strip_suffix(".toml"))
-                .filter(|s| !s.contains('/'))
+                .filter(|s| !s.is_empty() && s.len() <= 64 && !s.contains('/'))
             else {
                 continue;
             };
@@ -27,7 +27,10 @@ impl Catalog {
                 .available
                 .entry(lang.into())
                 .or_insert_with(|| lang.into());
-            if let Some(name) = bundle.display_name {
+            if let Some(name) = bundle
+                .display_name
+                .filter(|s| !s.trim().is_empty() && s.len() <= lib_ui_contract::MAX_TEXT_LEN - 2)
+            {
                 *display = name;
             }
             if let Some(f) = bundle.fallback {

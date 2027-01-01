@@ -214,3 +214,21 @@ fn remove_ui_panel_clears_orphaned_expanded_ids_so_reregister_stays_collapsed() 
     assert_eq!(tree_after.panels.len(), 1);
     assert!(tree_after.expanded_ids.is_empty());
 }
+
+#[test]
+fn restored_v2_tree_is_rebuilt_from_authoritative_state() {
+    let mut sim = Simulation::new(Default::default());
+    sim.mount_slice(Box::new(UiBaseSlice::with_title("Legacy enclave")))
+        .unwrap();
+    let mut old = UI_TREE_KEY.to_header();
+    old.schema_hash = chromaturm_slice_sdk::fnv1a_64_str("chromaturm:lib_ui_contract/ui_tree:v2");
+    // Empty v2 title, absent focus, no panels, no expansions.
+    sim.store_mut().set_raw(&old, vec![0; 13]).unwrap();
+    let save = sim.capture_save_snapshot().encode();
+    sim.restore_save_bytes(&save).unwrap();
+    sim.sim_tick();
+    assert_eq!(
+        sim.store().get(UI_TREE_KEY).unwrap().unwrap().top_bar_title,
+        "Legacy enclave"
+    );
+}
