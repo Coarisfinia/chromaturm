@@ -10,6 +10,7 @@
 pub mod codec;
 pub mod contracts;
 pub mod nodes;
+pub mod viewport;
 
 use chromaturm_slice_sdk::{CodecError, EntityId, TypedKey};
 
@@ -48,6 +49,7 @@ pub enum UiDock {
     Left = 1,
     Right = 2,
     Bottom = 3,
+    Context = 4,
 }
 
 impl UiDock {
@@ -61,6 +63,7 @@ impl UiDock {
             1 => Ok(Self::Left),
             2 => Ok(Self::Right),
             3 => Ok(Self::Bottom),
+            4 => Ok(Self::Context),
             _ => Err(CodecError::InvalidValue("unknown UiDock discriminant")),
         }
     }
@@ -104,6 +107,8 @@ pub enum UiAction {
     SelectPawn(EntityId),
     Custom { action_id: String },
     Project(chromaturm_slice_sdk::ContractCommandEnvelope),
+    Dispatch(chromaturm_slice_sdk::ContractCommandEnvelope),
+    Focus(EntityId),
 }
 
 impl UiAction {
@@ -117,8 +122,16 @@ impl UiAction {
                 out.push(1);
                 out.extend_from_slice(&entity.to_u64().to_le_bytes());
             }
-            Self::Project(cmd) => {
-                out.push(3);
+            Self::Focus(id) => {
+                out.push(5);
+                out.extend_from_slice(&id.to_u64().to_le_bytes());
+            }
+            Self::Project(cmd) | Self::Dispatch(cmd) => {
+                out.push(if matches!(self, Self::Project(_)) {
+                    3
+                } else {
+                    4
+                });
                 write_str(out, &cmd.interface_id);
                 out.extend_from_slice(&cmd.schema_hash.to_le_bytes());
                 codec::write_u32_len(out, cmd.payload.len());
@@ -138,17 +151,21 @@ impl UiAction {
             2 => Ok(Self::Custom {
                 action_id: reader.read_non_empty_id()?,
             }),
-            3 => {
+            5 => Ok(Self::Focus(EntityId::from_u64(reader.read_u64()?))),
+            kind @ (3 | 4) => {
                 let interface_id = reader.read_non_empty_id()?;
                 let schema_hash = reader.read_u64()?;
                 let len = reader.read_u32()? as usize;
-                Ok(Self::Project(
-                    chromaturm_slice_sdk::ContractCommandEnvelope::new(
-                        interface_id,
-                        schema_hash,
-                        reader.read_slice(len)?.to_vec(),
-                    ),
-                ))
+                let wrap = if kind == 3 {
+                    Self::Project
+                } else {
+                    Self::Dispatch
+                };
+                Ok(wrap(chromaturm_slice_sdk::ContractCommandEnvelope::new(
+                    interface_id,
+                    schema_hash,
+                    reader.read_slice(len)?.to_vec(),
+                )))
             }
             _ => Err(CodecError::InvalidValue("unknown UiAction discriminant")),
         }
@@ -165,6 +182,7 @@ impl UiTree {
             apply(&mut panel.title);
             for node in &mut panel.nodes {
                 let detail = match node {
+                    UiNode::Viewport(_) => continue,
                     UiNode::SectionHeader(text)
                     | UiNode::Badge { text, .. }
                     | UiNode::Button { label: text, .. } => {

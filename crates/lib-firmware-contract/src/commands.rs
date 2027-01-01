@@ -173,3 +173,27 @@ impl SliceContractCommand for SelectFirmwareTargetCmd {
         Ok(Self { target })
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlindCmd {
+    pub netrunner: EntityId,
+    pub target: EntityId,
+}
+impl SliceContractCommand for BlindCmd {
+    const INTERFACE_ID: &'static str = "chromaturm:firmware/blind@0.1.0";
+    const SCHEMA_HASH: u64 = fnv1a_64_str("chromaturm:firmware/blind@0.1.0|netrunner,target");
+
+    fn encode_contract(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(16);
+        write_entity(&mut out, self.netrunner);
+        write_entity(&mut out, self.target);
+        out
+    }
+
+    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
+        let mut r = ByteReader::new(bytes);
+        let netrunner = r.read_entity()?;
+        let target = r.read_entity()?;
+        r.finish()?;
+        Ok(Self { netrunner, target })
+    }
+}

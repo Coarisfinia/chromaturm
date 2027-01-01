@@ -5,7 +5,9 @@ use core::fmt;
 use crate::typed_key::CodecError;
 
 /// Generational entity identifier preventing stale-handle ABA reuse bugs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub struct EntityId {
     pub index: u32,
     pub generation: u32,
@@ -35,7 +37,19 @@ impl fmt::Display for EntityId {
 }
 
 /// Integer world-space voxel coordinate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+)]
 pub struct VoxelPos {
     pub x: i32,
     pub y: i32,
@@ -63,7 +77,7 @@ impl ChunkCoord {
 }
 
 /// 3D floating-point vector.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,

@@ -24,6 +24,7 @@ lib-ui-contract.workspace = true
 lib-worldgen-contract.workspace = true
 
 [dev-dependencies]
+lib-combat-contract.workspace = true
 slice-stat-mood.workspace = true
 slice-stat-thirst.workspace = true
 slice-coffee.workspace = true

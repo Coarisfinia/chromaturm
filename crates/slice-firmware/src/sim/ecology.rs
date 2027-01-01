@@ -204,7 +204,7 @@ impl FirmwareSlice {
 
     // allow-reason: internal helper consolidates infection state, modifiers, rig overlay, and event emission
     #[allow(clippy::too_many_arguments)]
-    fn apply_infection(
+    pub(super) fn apply_infection(
         &mut self,
         tick: u64,
         target: EntityId,

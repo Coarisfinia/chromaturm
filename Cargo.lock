@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "chromaturm-core",
  "chromaturm-shell",
+ "lib-combat-contract",
  "lib-common-sense-contract",
  "lib-disassembly-contract",
  "lib-door-contract",
@@ -459,6 +460,7 @@ name = "chromaturm-slice-sdk"
 version = "0.1.0"
 dependencies = [
  "lib-render-desc",
+ "serde",
 ]
 
 [[package]]
@@ -1655,6 +1657,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
+name = "lib-combat-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "lib-common-sense-contract"
 version = "0.1.0"
 dependencies = [
@@ -1786,6 +1797,8 @@ name = "lib-ui-contract"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -2989,6 +3002,28 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-stat-contract",
+]
+
+[[package]]
+name = "slice-combat"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-combat-contract",
+ "lib-door-contract",
+ "lib-factions-contract",
+ "lib-firmware-contract",
+ "lib-i18n-contract",
+ "lib-inventory-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+ "lib-transport-contract",
+ "lib-ui-contract",
+ "lib-worldgen-contract",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
