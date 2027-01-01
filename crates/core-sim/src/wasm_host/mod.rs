@@ -342,6 +342,7 @@ pub struct CompiledSliceArtifact {
     pub sha256: String,
     pub is_data_only: bool,
     pub wasm_byte_len: usize,
+    pub manifest: SliceManifest,
 }
 
 /// Uniform runtime host trait bridging offline native slice execution and live

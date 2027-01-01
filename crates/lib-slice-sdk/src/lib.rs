@@ -41,7 +41,7 @@ pub use types::{
     ChunkCoord, EntityId, ExpressionId, NeedKind, Quat, RenderMeshId, Snapshot, Transform,
     TypedKeyHeader, Vec3, VoxelMaterialId, VoxelPos,
 };
-pub use world_query::{EmptyWorldQuery, WorldQuery};
+pub use world_query::{ElementMetadata, EmptyWorldQuery, NamingCatalog, NamingPool, WorldQuery};
 
 pub mod build;
 pub mod weather;

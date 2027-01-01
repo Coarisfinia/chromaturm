@@ -402,7 +402,11 @@ capabilities = ["fs:isolated", "network:domains(clinic.local:443)"]
 [[elements]]
 id = "slice_chrome_clinic:ripper_chair"
 tags = ["medical_seat"]
+naming_pool = "clinic"
 fallbacks = ["tag:medical_seat", "core:prop_static"]
+
+[naming.pools.clinic]
+roots = ["Neon"]
 "#,
     )
     .unwrap();
@@ -509,6 +513,13 @@ fallbacks = ["core:prop_static"]
     sim.sim_tick();
     assert!(queue.is_empty());
     assert_eq!(sim.last_swap_reports().len(), 2);
+    assert_eq!(
+        sim.element_metadata("slice_chrome_clinic:ripper_chair")
+            .naming_pool
+            .as_deref(),
+        Some("clinic")
+    );
+    assert_eq!(sim.naming_pool("clinic").unwrap().roots, ["Neon"]);
     assert!(
         sim.capability_scope("slice-chrome-clinic")
             .unwrap()
@@ -619,7 +630,7 @@ fallbacks = ["core:prop_static"]
     );
 
     // 6. Verify atomic rollback if a hot-reload v3 fails `on_load()`: v2 remains active intact!
-    let manifest_v3 = diff2
+    let mut manifest_v3 = diff2
         .get("slice-chrome-clinic")
         .unwrap()
         .discovered
@@ -627,6 +638,7 @@ fallbacks = ["core:prop_static"]
         .unwrap()
         .manifest
         .clone();
+    manifest_v3.naming_pools.clear();
     let lock_v3 = lock2.get("slice-chrome-clinic").unwrap().clone();
     let sha_v3 = lock_v3.sha256.clone();
 
@@ -642,6 +654,7 @@ fallbacks = ["core:prop_static"]
 
     sim.sim_tick();
     assert_eq!(sim.last_swap_reports()[0].errors.len(), 1);
+    assert_eq!(sim.naming_pool("clinic").unwrap().roots, ["Neon"]);
     assert_eq!(
         sim.store()
             .get(TypedKey::<u32>::new("slice_chrome_clinic", 1))
@@ -733,6 +746,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
 
     // 1. Mismatched `slice.id()` vs `StagedSliceOp::Mount.slice_id` is rejected cleanly.
     queue.stage_swap(vec![StagedSliceOp::Mount {
+        manifest: None,
         slice_id: "slice-impostor".into(),
         sha256: "abc".into(),
         scope: scope.clone(),
@@ -751,6 +765,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
         FallbackChain::builder().floor(CorePrimitive::PropStatic),
     );
     queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
+        naming: Default::default(),
         slice_id: "slice-chrome-clinic".into(),
         sha256: "data-v1".into(),
         elements: vec![data_elem.clone()],
@@ -773,6 +788,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
 
     // 3. Hot-reload same slice ID from DataOnly -> Wasm: clears data_only_elements and starts ticking!
     queue.stage_swap(vec![StagedSliceOp::Mount {
+        manifest: None,
         slice_id: "slice-chrome-clinic".into(),
         sha256: "wasm-v1".into(),
         scope,
@@ -796,6 +812,7 @@ fn staged_swap_validates_slice_id_and_transitions_cleanly_between_data_only_and_
     // 4. Hot-reload same slice ID from Wasm -> DataOnly: unmounts executable slice, drops scope,
     // clears persistent expression slots, stops ticking, and keeps matching element live.
     queue.stage_swap(vec![StagedSliceOp::MountDataOnly {
+        naming: Default::default(),
         slice_id: "slice-chrome-clinic".into(),
         sha256: "data-v2".into(),
         elements: vec![data_elem],

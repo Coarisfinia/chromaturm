@@ -45,9 +45,8 @@ use lib_jobs_contract::{
     PrependSubJobCmd, RegisterPreTaskHookCmd, SetPawnWorkPriorityCmd,
 };
 use lib_provenance_contract::{
-    AssignEntityNameCmd, EntityArchetype, GenerateEntityNameCmd, JuryRigPartCmd,
-    PROVENANCE_SUMMARY_KEY, ProvenanceEventKind, RecordProvenanceCmd, cyberpunk_day_tick,
-    entity_provenance_key,
+    AssignEntityNameCmd, GenerateEntityNameCmd, JuryRigPartCmd, PROVENANCE_SUMMARY_KEY,
+    ProvenanceEventKind, RecordProvenanceCmd, cyberpunk_day_tick, entity_provenance_key, pool,
 };
 use lib_render_desc::{ExpressionVisual, SocketId, SocketZone, WeatherVisualPhase};
 use lib_scenario_contract::hooks::{
@@ -2683,13 +2682,12 @@ capabilities = ["fs:isolated"]
 
     // Deterministic name generation + explicit actor naming.
     prov_sim.dispatch_contract_command(
-        &GenerateEntityNameCmd::new(prov_salvage, EntityArchetype::SalvagedPart)
-            .with_corp_hint("Fibblecorp"),
+        &GenerateEntityNameCmd::new(prov_salvage, pool::SALVAGE).with_corp_hint("Fibblecorp"),
     );
     prov_sim.dispatch_contract_command(&AssignEntityNameCmd::new(
         prov_drone,
         "Fibblecorp Security Drone Herbert",
-        EntityArchetype::SecurityDrone,
+        pool::DRONE,
     ));
     prov_sim.dispatch_contract_command(
         &RecordProvenanceCmd::new(prov_pawn, ProvenanceEventKind::Shot, "shot this arm")
@@ -3843,7 +3841,7 @@ capabilities = ["fs:isolated"]
         fsim.dispatch_contract_command(&AssignEntityNameCmd::new(
             persistent_raider,
             "Vex the Bruiser",
-            EntityArchetype::Pawn,
+            pool::PAWN,
         ));
         fsim.dispatch_contract_command(&RecordProvenanceCmd::new(
             persistent_raider,

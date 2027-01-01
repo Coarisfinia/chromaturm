@@ -9,6 +9,7 @@ fn sample_manifest(caps: Vec<Capability>) -> SliceManifest {
         wasm_entry: Some("slice.wasm".into()),
         capabilities: caps,
         elements: Vec::new(),
+        naming_pools: Default::default(),
     }
 }
 

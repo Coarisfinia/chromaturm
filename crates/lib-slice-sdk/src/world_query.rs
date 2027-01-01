@@ -6,8 +6,42 @@
 
 use crate::types::{ChunkCoord, EntityId, Transform, Vec3, VoxelMaterialId, VoxelPos};
 
+/// Ordered semantic metadata of an element, even when no instance exists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ElementMetadata {
+    pub naming_pool: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// Name components contributed by mounted manifests.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NamingPool {
+    pub prefixes: Vec<String>,
+    pub roots: Vec<String>,
+    pub suffixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NamingCatalog {
+    pub bindings: std::collections::BTreeMap<String, String>,
+    pub pools: std::collections::BTreeMap<String, NamingPool>,
+}
+
 /// Read-only view of authoritative Thin Core world state passed to [`crate::Slice::on_tick`].
 pub trait WorldQuery {
+    /// Metadata for the currently active element after fallback resolution.
+    fn entity_metadata(&self, _entity: EntityId) -> ElementMetadata {
+        ElementMetadata::default()
+    }
+
+    /// Registered metadata for an exact ID, including items without a live instance.
+    fn element_metadata(&self, _id: &str) -> ElementMetadata {
+        ElementMetadata::default()
+    }
+    fn naming_pool(&self, _name: &str) -> Option<NamingPool> {
+        None
+    }
+
     /// Returns the voxel material ID at `pos` (`0` = empty/air).
     fn get_voxel(&self, pos: VoxelPos) -> VoxelMaterialId;
 

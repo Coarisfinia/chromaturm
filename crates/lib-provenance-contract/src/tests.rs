@@ -2,11 +2,11 @@ use chromaturm_slice_sdk::{EntityId, SchemaTyped, SliceContractCommand, SliceCon
 use lib_stat_contract::BodyPartId;
 
 use crate::{
-    AssignEntityNameCmd, DEFAULT_NAME_SEED, EntityArchetype, EntityProvenanceSnapshot,
-    GenerateEntityNameCmd, JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRecord,
-    JuryRigRejectReason, JuryRigRejectedEvent, ProvenanceEntry, ProvenanceEventKind,
-    ProvenanceRecordedEvent, ProvenanceSummarySnapshot, RecordProvenanceCmd, cyberpunk_day_tick,
-    format_cyberpunk_day, generate_cyberpunk_name,
+    AssignEntityNameCmd, DEFAULT_NAME_SEED, EntityProvenanceSnapshot, GenerateEntityNameCmd,
+    JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRecord, JuryRigRejectReason,
+    JuryRigRejectedEvent, ProvenanceEntry, ProvenanceEventKind, ProvenanceRecordedEvent,
+    ProvenanceSummarySnapshot, RecordProvenanceCmd, cyberpunk_day_tick, format_cyberpunk_day,
+    generate_cyberpunk_name, pool,
 };
 
 #[test]
@@ -29,27 +29,12 @@ fn cyberpunk_day_formatter_is_deterministic_and_readable() {
 #[test]
 fn deterministic_cyberpunk_name_generator_is_stable_across_calls() {
     let drone = EntityId::from_u64(42);
-    let n1 = generate_cyberpunk_name(
-        DEFAULT_NAME_SEED,
-        drone,
-        EntityArchetype::SecurityDrone,
-        Some("Fibblecorp"),
-    );
-    let n2 = generate_cyberpunk_name(
-        DEFAULT_NAME_SEED,
-        drone,
-        EntityArchetype::SecurityDrone,
-        Some("Fibblecorp"),
-    );
+    let n1 = generate_cyberpunk_name(DEFAULT_NAME_SEED, drone, pool::DRONE, Some("Fibblecorp"));
+    let n2 = generate_cyberpunk_name(DEFAULT_NAME_SEED, drone, pool::DRONE, Some("Fibblecorp"));
     assert_eq!(n1, n2);
     assert!(n1.starts_with("Fibblecorp Security Drone "));
 
-    let pawn = generate_cyberpunk_name(
-        DEFAULT_NAME_SEED,
-        EntityId::from_u64(7),
-        EntityArchetype::Pawn,
-        None,
-    );
+    let pawn = generate_cyberpunk_name(DEFAULT_NAME_SEED, EntityId::from_u64(7), pool::PAWN, None);
     assert!(pawn.contains('"'));
 }
 
@@ -87,17 +72,13 @@ fn contract_commands_events_and_snapshots_round_trip() {
     let e1 = EntityId::from_u64(11);
     let e2 = EntityId::from_u64(22);
 
-    let assign = AssignEntityNameCmd::new(
-        e1,
-        "Fibblecorp Security Drone Herbert",
-        EntityArchetype::SecurityDrone,
-    );
+    let assign = AssignEntityNameCmd::new(e1, "Fibblecorp Security Drone Herbert", pool::DRONE);
     assert_eq!(
         AssignEntityNameCmd::decode_contract(&assign.encode_contract()).unwrap(),
         assign
     );
 
-    let gen_cmd = GenerateEntityNameCmd::new(e2, EntityArchetype::Turret).with_corp_hint("Kuroda");
+    let gen_cmd = GenerateEntityNameCmd::new(e2, pool::TURRET).with_corp_hint("Kuroda");
     assert_eq!(
         GenerateEntityNameCmd::decode_contract(&gen_cmd.encode_contract()).unwrap(),
         gen_cmd
@@ -174,7 +155,7 @@ fn contract_commands_events_and_snapshots_round_trip() {
     let entity_snap = EntityProvenanceSnapshot {
         entity: e1,
         display_name: "Kira \"Wire\"".into(),
-        archetype: EntityArchetype::Pawn,
+        archetype: pool::PAWN.into(),
         total_recorded: 1,
         entries: vec![entry],
         jury_rigged_parts: vec![rig_rec.clone()],
@@ -198,5 +179,26 @@ fn contract_commands_events_and_snapshots_round_trip() {
     assert_eq!(
         ProvenanceSummarySnapshot::decode(&summary.encode()).unwrap(),
         summary
+    );
+}
+
+#[test]
+fn open_pool_commands_are_bounded_and_keep_legacy_codes() {
+    let id = EntityId::from_u64(7);
+    let command = GenerateEntityNameCmd::new(id, "storm_deity");
+    let bytes = command.encode_contract();
+    assert_eq!(
+        GenerateEntityNameCmd::decode_contract(&bytes).unwrap(),
+        command
+    );
+    for end in 0..bytes.len() {
+        assert!(GenerateEntityNameCmd::decode_contract(&bytes[..end]).is_err());
+    }
+    let mut oversized = bytes;
+    oversized[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(GenerateEntityNameCmd::decode_contract(&oversized).is_err());
+    assert_eq!(
+        GenerateEntityNameCmd::new(id, pool::DRONE).encode_contract()[8],
+        1
     );
 }

@@ -138,6 +138,15 @@ impl WorldQuery for Simulation {
         self.world_view(self.tick).entity_transform(entity)
     }
 
+    fn entity_metadata(&self, entity: EntityId) -> chromaturm_slice_sdk::ElementMetadata {
+        self.world_view(self.tick).entity_metadata(entity)
+    }
+    fn element_metadata(&self, id: &str) -> chromaturm_slice_sdk::ElementMetadata {
+        self.fallbacks.element_metadata(id)
+    }
+    fn naming_pool(&self, name: &str) -> Option<chromaturm_slice_sdk::NamingPool> {
+        self.fallbacks.naming_pool(name)
+    }
     fn entity_has_tag(&self, entity: EntityId, tag: &str) -> bool {
         self.world_view(self.tick).entity_has_tag(entity, tag)
     }
@@ -337,7 +346,7 @@ impl Simulation {
 
     /// Mounts a slice immediately (typically during initial setup before the tick loop starts).
     pub fn mount_slice(&mut self, slice: Box<dyn Slice>) -> Result<(), SliceError> {
-        self.apply_mount_slice(slice)
+        self.mount_with_manifest(slice, None)
     }
 
     /// Queues a slice to be mounted atomically at the next tick barrier (Section 7.C).
@@ -382,13 +391,7 @@ impl Simulation {
     }
 
     fn preview_fallback_without(&self, excluded_slice: &str, element_id: &str) -> String {
-        let mut tmp = FallbackRegistry::new();
-        for s in &self.slices {
-            tmp.register_slice(s.id(), s.registered_elements());
-        }
-        for (slice_id, elems) in &self.data_only_elements {
-            tmp.register_slice(slice_id, elems.clone());
-        }
+        let mut tmp = self.fallbacks.clone();
         tmp.unregister_slice(excluded_slice);
         tmp.resolve(element_id).active_id()
     }

@@ -80,6 +80,7 @@ impl SliceRuntimeHost for InProcessSliceHost {
         if let Some(bytes) = wasm_bytes {
             validate_wasm_header(&manifest.id, bytes)?;
             Ok(CompiledSliceArtifact {
+                manifest: manifest.clone(),
                 slice_id: manifest.id.clone(),
                 sha256: sha256.to_string(),
                 is_data_only: false,
@@ -87,6 +88,7 @@ impl SliceRuntimeHost for InProcessSliceHost {
             })
         } else {
             Ok(CompiledSliceArtifact {
+                manifest: manifest.clone(),
                 slice_id: manifest.id.clone(),
                 sha256: sha256.to_string(),
                 is_data_only: true,
@@ -160,6 +162,7 @@ impl SliceRuntimeHost for WasmtimeHostScaffold {
         })?;
         validate_wasm_header(&manifest.id, bytes)?;
         Ok(CompiledSliceArtifact {
+            manifest: manifest.clone(),
             slice_id: manifest.id.clone(),
             sha256: sha256.to_string(),
             is_data_only: false,

@@ -3,9 +3,9 @@ use chromaturm_core::{
     Transform, TypedStore,
 };
 use lib_provenance_contract::{
-    AssignEntityNameCmd, EntityArchetype, GenerateEntityNameCmd, JuryRigPartCmd,
-    MAX_PROVENANCE_ENTRIES_PER_ENTITY, PROVENANCE_SUMMARY_KEY, ProvenanceEventKind,
-    RecordProvenanceCmd, cyberpunk_day_tick, entity_provenance_key,
+    AssignEntityNameCmd, GenerateEntityNameCmd, JuryRigPartCmd, MAX_PROVENANCE_ENTRIES_PER_ENTITY,
+    PROVENANCE_SUMMARY_KEY, ProvenanceEventKind, RecordProvenanceCmd, cyberpunk_day_tick,
+    entity_provenance_key, pool,
 };
 use lib_stat_contract::{
     BodyPartId, StatEntrySnapshot, StatTableSnapshot, entity_stat_snapshot_key,
@@ -100,7 +100,7 @@ fn despawned_actor_provenance_remains_readable_and_history_is_bounded() {
     sim.dispatch_contract_command(&AssignEntityNameCmd::new(
         drone,
         "Fibblecorp Security Drone Herbert",
-        EntityArchetype::SecurityDrone,
+        pool::DRONE,
     ));
     sim.dispatch_contract_command(
         &RecordProvenanceCmd::new(pawn, ProvenanceEventKind::Shot, "shot this arm")
@@ -241,7 +241,7 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
     // Deterministic GenerateEntityNameCmd test (explicit name without lineage entries).
     let corp_id = EntityId::from_u64(555);
     sim.dispatch_contract_command(
-        &GenerateEntityNameCmd::new(corp_id, EntityArchetype::Corporation).with_corp_hint("Vexel"),
+        &GenerateEntityNameCmd::new(corp_id, pool::CORPORATION).with_corp_hint("Vexel"),
     );
     sim.sim_tick();
 
@@ -272,4 +272,91 @@ fn jury_rigging_guards_and_lossless_save_load_round_trip() {
         .unwrap()
         .expect("explicitly named entity snapshot survives save/load");
     assert_eq!(restored_corp.display_name, "Vexel Holdings");
+}
+
+#[test]
+fn mounted_mod_pools_resolve_in_order_and_survive_reload() {
+    use chromaturm_core::{Slice, SliceManifest, StagedSliceOp, WorldQuery};
+    const MOD: &str = r#"
+id = "slice-tempest"
+version = "1"
+[[elements]]
+id = "tempest:sky"
+tags = ["actor_pawn","fridge"]
+naming_pool = "deity"
+fallbacks = ["core:actor_pawn"]
+[[elements]]
+id = "tempest:box"
+naming_pool = "missing"
+tags = ["appliance", "fridge", "deity"]
+fallbacks = ["core:prop_static"]
+[[elements]]
+id = "tempest:corpse_lily"
+tags = ["flower"]
+fallbacks = ["core:prop_static"]
+[naming.pools.deity]
+prefixes = ["Thunder"]
+roots = ["Zeus"]
+suffixes = ["III"]
+[naming.pools.fridge]
+roots = ["Frost"]
+"#;
+    let mount = |sim: &mut Simulation, source: &str| {
+        let m = SliceManifest::parse_toml(source).unwrap();
+        sim.stage_queue()
+            .stage_swap(vec![StagedSliceOp::data_only(&m, String::new())]);
+    };
+    let spawn = |sim: &mut Simulation, id: &str| {
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: format!("tempest:{id}"),
+            transform: Transform::from_xyz(0., 0., 0.),
+            mesh: None,
+        }));
+    };
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(ProvenanceSlice::new())).unwrap();
+    mount(&mut sim, MOD);
+    for id in ["sky", "box", "corpse_lily"] {
+        spawn(&mut sim, id);
+    }
+    sim.sim_tick();
+    sim.sim_tick();
+    let ids = sim.entity_ids();
+    let read = |sim: &Simulation| {
+        let saved = sim.capture_save_snapshot().slice_snapshots[crate::SLICE_ID].clone();
+        let mut restored = ProvenanceSlice::new();
+        restored.load(saved.clone()).unwrap();
+        assert_eq!(restored.save().unwrap(), saved);
+        restored
+    };
+    let names = read(&sim);
+    assert_eq!(names.display_name(ids[0]), Some("Thunder Zeus III"));
+    assert_eq!(names.display_name(ids[1]), Some("Frost"));
+    assert_eq!(names.names[&ids[2]].0, pool::MACHINE);
+    mount(&mut sim, &MOD.replace("Frost", "Ice"));
+    spawn(&mut sim, "box");
+    sim.sim_tick();
+    sim.sim_tick();
+    let names = read(&sim);
+    assert_eq!(names.display_name(ids[1]), Some("Frost"));
+    assert_eq!(names.display_name(sim.entity_ids()[3]), Some("Ice"));
+    sim.stage_queue().stage_swap(vec![StagedSliceOp::Unmount {
+        slice_id: "slice-tempest".into(),
+    }]);
+    sim.sim_tick();
+    assert!(sim.naming_pool("fridge").is_none());
+    spawn(&mut sim, "sky");
+    sim.sim_tick();
+    assert_eq!(read(&sim).names[&sim.entity_ids()[4]].0, pool::PAWN);
+
+    let mut late = Simulation::new(SimulationConfig::default());
+    mount(&mut late, MOD);
+    spawn(&mut late, "sky");
+    late.sim_tick();
+    late.mount_slice(Box::new(ProvenanceSlice::new())).unwrap();
+    late.sim_tick();
+    assert_eq!(
+        read(&late).display_name(late.entity_ids()[0]),
+        Some("Thunder Zeus III")
+    );
 }

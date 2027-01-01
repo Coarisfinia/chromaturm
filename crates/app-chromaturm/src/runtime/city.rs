@@ -93,16 +93,7 @@ pub(crate) fn city_catalog(sim: &mut Simulation) -> Result<SliceCatalog, Error> 
         if pkg.wasm_path.is_some() {
             real.push(pkg);
         } else {
-            data.push(StagedSliceOp::MountDataOnly {
-                slice_id: pkg.manifest.id,
-                sha256: pkg.sha256,
-                elements: pkg
-                    .manifest
-                    .elements
-                    .iter()
-                    .map(|e| e.to_element_registration())
-                    .collect(),
-            });
+            data.push(StagedSliceOp::data_only(&pkg.manifest, pkg.sha256));
         }
     }
     sim.stage_queue().stage_swap(data);

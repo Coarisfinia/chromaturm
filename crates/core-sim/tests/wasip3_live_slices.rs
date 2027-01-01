@@ -553,6 +553,7 @@ fn large_rpc_frame_over_256kib_streams_without_deadlock_and_rejects_slice_id_imp
         wasm_entry: Some("slice.wasm".into()),
         capabilities: vec![Capability::FsIsolated],
         elements: Vec::new(),
+        naming_pools: Default::default(),
     };
     let spoofed_artifact = host
         .compile_slice(&spoofed_manifest, Some(&wasm_bytes), &sha)

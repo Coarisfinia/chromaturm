@@ -1,7 +1,7 @@
 //! Deterministic cyberpunk name generator and tick-derived cyberpunk calendar formatter.
 //!
 //! Zero OS entropy, zero `HashMap`/`HashSet` — pure SplitMix64 mixing over
-//! `(seed, EntityId, EntityArchetype)` so every entity receives an identical,
+//! `(seed, EntityId, pool key)` so every entity receives an identical,
 //! persistent cyberpunk identity across runs, platforms, and reloads.
 
 use chromaturm_slice_sdk::{CodecError, EntityId, fnv1a_64_str};
@@ -84,52 +84,75 @@ const MACHINE_MODELS: &[&str] = &[
     "Dynamo",
 ];
 
-/// Strictly typed entity archetype guiding deterministic cyberpunk name generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[repr(u8)]
-pub enum EntityArchetype {
-    #[default]
-    Pawn = 0,
-    SecurityDrone = 1,
-    Corporation = 2,
-    VendingMachine = 3,
-    Turret = 4,
-    SalvagedPart = 5,
-    Equipment = 6,
-    Machine = 7,
+/// Built-in formats retain their original seed salts and wire discriminants.
+/// Mods can use any other pool key without registering it here.
+pub mod pool {
+    pub const PAWN: &str = "actor_pawn";
+    pub const DRONE: &str = "security_drone";
+    pub const CORPORATION: &str = "corporation";
+    pub const VENDING: &str = "vending_machine";
+    pub const TURRET: &str = "turret";
+    pub const SALVAGE: &str = "salvaged_part";
+    pub const EQUIPMENT: &str = "equipment";
+    pub const MACHINE: &str = "machine";
+}
+const LEGACY_KEYS: [&str; 8] = [
+    pool::PAWN,
+    pool::DRONE,
+    pool::CORPORATION,
+    pool::VENDING,
+    pool::TURRET,
+    pool::SALVAGE,
+    pool::EQUIPMENT,
+    pool::MACHINE,
+];
+
+pub fn builtin_index(key: &str) -> Option<u8> {
+    LEGACY_KEYS.iter().position(|k| *k == key).map(|i| i as u8)
 }
 
-impl EntityArchetype {
-    pub const fn as_u8(self) -> u8 {
-        self as u8
+pub fn write_pool(out: &mut Vec<u8>, key: &str) {
+    if let Some(code) = builtin_index(key) {
+        out.push(code);
+    } else {
+        out.push(u8::MAX);
+        crate::codec::write_str(out, key);
     }
+}
+pub fn read_pool(r: &mut crate::codec::ByteReader<'_>) -> Result<String, CodecError> {
+    match r.read_u8()? {
+        u8::MAX => r.read_str(),
+        code => LEGACY_KEYS
+            .get(code as usize)
+            .map(|key| key.to_string())
+            .ok_or(CodecError::InvalidValue("unknown pool code")),
+    }
+}
 
-    pub const fn from_u8(raw: u8) -> Result<Self, CodecError> {
-        match raw {
-            0 => Ok(Self::Pawn),
-            1 => Ok(Self::SecurityDrone),
-            2 => Ok(Self::Corporation),
-            3 => Ok(Self::VendingMachine),
-            4 => Ok(Self::Turret),
-            5 => Ok(Self::SalvagedPart),
-            6 => Ok(Self::Equipment),
-            7 => Ok(Self::Machine),
-            _ => Err(CodecError::InvalidValue("unknown EntityArchetype")),
+/// Select one fragment per nonempty column. Empty roots cannot name an entity.
+pub fn contributed_name(
+    seed: u64,
+    entity: EntityId,
+    key: &str,
+    pool: &chromaturm_slice_sdk::NamingPool,
+) -> Option<String> {
+    if pool.roots.is_empty() {
+        return None;
+    }
+    let mut h = seed ^ entity.to_u64().wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ fnv1a_64_str(key);
+    let mut parts = Vec::new();
+    for column in [&pool.prefixes, &pool.roots, &pool.suffixes] {
+        h = splitmix64(h);
+        if !column.is_empty() {
+            let part = column[(h % column.len() as u64) as usize].trim();
+            if !part.is_empty() {
+                parts.push(part);
+            }
         }
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Pawn => "Runner",
-            Self::SecurityDrone => "Security Drone",
-            Self::Corporation => "Corporation",
-            Self::VendingMachine => "Vending Unit",
-            Self::Turret => "Turret",
-            Self::SalvagedPart => "Salvage Part",
-            Self::Equipment => "Equipment",
-            Self::Machine => "Machine",
-        }
-    }
+    let mut name = parts.join(" ");
+    name.truncate(name.floor_char_boundary(crate::codec::MAX_TEXT_LEN));
+    (!name.is_empty()).then_some(name)
 }
 
 /// Deterministic SplitMix64 mixing step (zero external RNG dependencies).
@@ -151,12 +174,12 @@ fn pick<'a>(h: u64, table: &'a [&'a str]) -> &'a str {
 pub fn generate_cyberpunk_name(
     seed: u64,
     entity: EntityId,
-    archetype: EntityArchetype,
+    archetype: &str,
     corp_hint: Option<&str>,
 ) -> String {
     let base = seed
         ^ entity.to_u64().wrapping_mul(0xD6E8_FEB8_6659_FD93)
-        ^ ((archetype.as_u8() as u64).wrapping_add(1) << 56);
+        ^ ((u64::from(builtin_index(archetype).unwrap_or(7))).wrapping_add(1) << 56);
     let h1 = splitmix64(base);
     let h2 = splitmix64(h1 ^ 0xA076_1D64_78BD_642F);
     let h3 = splitmix64(h2 ^ corp_hint.map_or(0, fnv1a_64_str));
@@ -167,39 +190,39 @@ pub fn generate_cyberpunk_name(
         .unwrap_or_else(|| pick(h1, CORP_NAMES));
 
     match archetype {
-        EntityArchetype::Pawn => {
+        pool::PAWN => {
             let first = pick(h1, PAWN_FIRST_NAMES);
             let handle = pick(h2, PAWN_HANDLES);
             format!("{first} \"{handle}\"")
         }
-        EntityArchetype::SecurityDrone => {
+        pool::DRONE => {
             let given = pick(h2, DRONE_GIVEN_NAMES);
             format!("{corp} Security Drone {given}")
         }
-        EntityArchetype::Corporation => {
+        pool::CORPORATION => {
             format!("{corp} Holdings")
         }
-        EntityArchetype::VendingMachine => {
+        pool::VENDING => {
             let model = pick(h2, VENDING_MODELS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {model}-{serial:02}")
         }
-        EntityArchetype::Turret => {
+        pool::TURRET => {
             let model = pick(h2, TURRET_MODELS);
             let given = pick(h3, DRONE_GIVEN_NAMES);
             format!("{corp} {model} Turret {given}")
         }
-        EntityArchetype::SalvagedPart => {
+        pool::SALVAGE => {
             let part = pick(h2, SALVAGE_PARTS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {part} #{serial:02}")
         }
-        EntityArchetype::Equipment => {
+        pool::EQUIPMENT => {
             let tier = pick(h2, EQUIPMENT_TIERS);
             let serial = (h3 % 90) + 10;
             format!("{tier} {corp} Unit #{serial:02}")
         }
-        EntityArchetype::Machine => {
+        _ => {
             let model = pick(h2, MACHINE_MODELS);
             let serial = (h3 % 90) + 10;
             format!("{corp} {model} #{serial:02}")

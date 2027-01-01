@@ -96,6 +96,7 @@ pub enum StagedSliceOp {
         slice_id: String,
         sha256: String,
         scope: WasiCapabilityScope,
+        manifest: Option<Box<SliceManifest>>,
         slice: Box<dyn Slice>,
     },
     /// Mount or hot-replace a data-only slice (zero WASM runtime required).
@@ -103,9 +104,26 @@ pub enum StagedSliceOp {
         slice_id: String,
         sha256: String,
         elements: Vec<ElementRegistration>,
+        naming: chromaturm_slice_sdk::NamingCatalog,
     },
     /// Unmount a removed or disabled slice, preserving non-destructive tombstones.
     Unmount { slice_id: String },
+}
+
+impl StagedSliceOp {
+    /// Keep element metadata and pool contributions together across hot swaps.
+    pub fn data_only(manifest: &SliceManifest, sha256: String) -> Self {
+        Self::MountDataOnly {
+            slice_id: manifest.id.clone(),
+            sha256,
+            elements: manifest
+                .elements
+                .iter()
+                .map(|e| e.to_element_registration())
+                .collect(),
+            naming: manifest.naming_catalog(),
+        }
+    }
 }
 
 /// Atomic batch of staged slice operations applied together at one tick barrier.
@@ -178,19 +196,10 @@ pub fn prepare_discovered_slice_op(
     )?;
 
     match discovered.kind {
-        SliceKind::DataOnly => {
-            let elements = discovered
-                .manifest
-                .elements
-                .iter()
-                .map(|elem| elem.to_element_registration())
-                .collect();
-            Ok(StagedSliceOp::MountDataOnly {
-                slice_id: discovered.manifest.id.clone(),
-                sha256: discovered.sha256.clone(),
-                elements,
-            })
-        }
+        SliceKind::DataOnly => Ok(StagedSliceOp::data_only(
+            &discovered.manifest,
+            discovered.sha256.clone(),
+        )),
         SliceKind::Wasm => {
             let wasm_path = discovered
                 .wasm_path
@@ -219,6 +228,7 @@ pub fn prepare_discovered_slice_op(
             Ok(StagedSliceOp::Mount {
                 slice_id: discovered.manifest.id.clone(),
                 sha256: actual_sha256,
+                manifest: Some(Box::new(discovered.manifest.clone())),
                 scope,
                 slice,
             })
@@ -319,7 +329,8 @@ impl SliceStageQueue {
                 validate_slice_for_staging(&manifest, &sha256, &lock_entry, &isolated_root)?;
             let slice = factory(&scope)?;
             let batch_id = queue.stage_swap(vec![StagedSliceOp::Mount {
-                slice_id: manifest.id,
+                slice_id: manifest.id.clone(),
+                manifest: Some(Box::new(manifest)),
                 sha256,
                 scope,
                 slice,
@@ -363,6 +374,7 @@ mod tests {
                 Capability::NetworkDomains(vec!["api.local:443".into()]),
             ],
             elements: Vec::new(),
+            naming_pools: Default::default(),
         };
 
         let mut approved = BTreeSet::new();
@@ -417,6 +429,7 @@ mod tests {
                 wasm_entry: Some("slice.wasm".into()),
                 capabilities: vec![Capability::FsIsolated],
                 elements: Vec::new(),
+                naming_pools: Default::default(),
             };
             let lock = LockedSliceEntry {
                 id: bad_id.into(),

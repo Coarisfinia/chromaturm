@@ -9,16 +9,16 @@ use chromaturm_slice_sdk::{
 };
 use lib_disassembly_contract::DisassemblyCompletedEvent;
 use lib_provenance_contract::{
-    AssignEntityNameCmd, EntityArchetype, EntityProvenanceSnapshot, GenerateEntityNameCmd,
-    JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRejectedEvent, PROVENANCE_SUMMARY_KEY,
-    ProvenanceEntry, ProvenanceEventKind, ProvenanceRecordedEvent, ProvenanceSummarySnapshot,
-    RecordProvenanceCmd, entity_provenance_key, generate_cyberpunk_name,
+    AssignEntityNameCmd, EntityProvenanceSnapshot, GenerateEntityNameCmd, JuryRigCompletedEvent,
+    JuryRigPartCmd, JuryRigRejectedEvent, PROVENANCE_SUMMARY_KEY, ProvenanceEntry,
+    ProvenanceEventKind, ProvenanceRecordedEvent, ProvenanceSummarySnapshot, RecordProvenanceCmd,
+    entity_provenance_key, generate_cyberpunk_name, pool,
 };
 use lib_stat_contract::{BodyPartId, entity_stat_snapshot_key};
 use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
 use crate::SLICE_ID;
-use crate::content::infer_archetype;
+use crate::content::resolve_name;
 use crate::state::ProvenanceSlice;
 use crate::ui;
 
@@ -87,14 +87,15 @@ impl ProvenanceSlice {
     pub(super) fn ensure_named(
         &mut self,
         entity: EntityId,
-        archetype: EntityArchetype,
+        archetype: &str,
         corp_hint: Option<&str>,
     ) -> String {
         if let Some((_, existing)) = self.names.get(&entity) {
             return existing.clone();
         }
         let generated = generate_cyberpunk_name(self.seed, entity, archetype, corp_hint);
-        self.names.insert(entity, (archetype, generated.clone()));
+        self.names
+            .insert(entity, (archetype.into(), generated.clone()));
         generated
     }
 
@@ -140,9 +141,9 @@ impl ProvenanceSlice {
                     saw_tick_started = true;
                 }
                 CoreEvent::EntitySpawned(spawned) => {
-                    let is_pawn = query.entity_has_tag(spawned.entity, TAG_ACTOR_PAWN);
-                    let arch = infer_archetype(&spawned.element_id, is_pawn);
-                    self.ensure_named(spawned.entity, arch, None);
+                    self.names
+                        .entry(spawned.entity)
+                        .or_insert_with(|| resolve_name(query, self.seed, spawned.entity));
                     ui_dirty = true;
                 }
                 CoreEvent::EntityDespawned(id) => {
@@ -199,8 +200,8 @@ impl ProvenanceSlice {
         // Ensure all live pawns spawned before slice mount receive a deterministic name.
         let live_pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
         for &pawn in &live_pawns {
-            if !self.names.contains_key(&pawn) {
-                self.ensure_named(pawn, EntityArchetype::Pawn, None);
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.names.entry(pawn) {
+                slot.insert(resolve_name(query, self.seed, pawn));
                 ui_dirty = true;
             }
         }
@@ -226,12 +227,24 @@ impl ProvenanceSlice {
                 .into_iter()
                 .flatten()
             {
-                let generated = generate_cyberpunk_name(
-                    self.seed,
-                    cmd.entity,
-                    cmd.archetype,
-                    cmd.corp_hint.as_deref(),
-                );
+                let generated = query
+                    .naming_pool(&cmd.archetype)
+                    .and_then(|p| {
+                        lib_provenance_contract::naming::contributed_name(
+                            self.seed,
+                            cmd.entity,
+                            &cmd.archetype,
+                            &p,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        generate_cyberpunk_name(
+                            self.seed,
+                            cmd.entity,
+                            &cmd.archetype,
+                            cmd.corp_hint.as_deref(),
+                        )
+                    });
                 self.names.insert(cmd.entity, (cmd.archetype, generated));
                 self.explicit_names.insert(cmd.entity);
                 self.dirty_lineages.insert(cmd.entity);
@@ -247,7 +260,7 @@ impl ProvenanceSlice {
                 let actor_display_name = if let Some(name) = cmd.actor_name_override {
                     name
                 } else if let Some(actor_id) = cmd.actor_id {
-                    self.ensure_named(actor_id, EntityArchetype::Machine, None)
+                    self.ensure_named(actor_id, pool::MACHINE, None)
                 } else {
                     String::new()
                 };
@@ -272,12 +285,10 @@ impl ProvenanceSlice {
                 let source_name = self
                     .display_name(ev.target_entity)
                     .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| {
-                        self.ensure_named(ev.target_entity, EntityArchetype::Machine, None)
-                    });
-                let worker_name = self.ensure_named(ev.worker, EntityArchetype::Pawn, None);
+                    .unwrap_or_else(|| self.ensure_named(ev.target_entity, pool::MACHINE, None));
+                let worker_name = self.ensure_named(ev.worker, pool::PAWN, None);
                 for scrap_id in ev.scrap_entities {
-                    self.ensure_named(scrap_id, EntityArchetype::SalvagedPart, None);
+                    self.ensure_named(scrap_id, pool::SALVAGE, None);
                     let entry = ProvenanceEntry {
                         tick,
                         kind: ProvenanceEventKind::Salvaged,
@@ -386,12 +397,11 @@ impl ProvenanceSlice {
     }
 
     fn build_entity_snapshot(&self, entity: EntityId) -> EntityProvenanceSnapshot {
-        let (archetype, display_name) = self.names.get(&entity).cloned().unwrap_or_else(|| {
-            (
-                EntityArchetype::Machine,
-                format!("Entity #{}", entity.index),
-            )
-        });
+        let (archetype, display_name) = self
+            .names
+            .get(&entity)
+            .cloned()
+            .unwrap_or_else(|| (pool::MACHINE.into(), format!("Entity #{}", entity.index)));
         let (total_recorded, entries) = self
             .lineages
             .get(&entity)

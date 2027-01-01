@@ -57,8 +57,9 @@ pub struct RemovalWarning {
 }
 
 /// Central registry tracking live slice elements, semantic tags, and known fallback chains.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FallbackRegistry {
+    naming: BTreeMap<String, chromaturm_slice_sdk::NamingCatalog>,
     /// Currently mounted slice -> registered elements.
     slice_elements: BTreeMap<String, Vec<ElementRegistration>>,
     /// Live canonical element ID -> owning slice ID.
@@ -75,6 +76,36 @@ pub struct FallbackRegistry {
 impl FallbackRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn install_naming(
+        &mut self,
+        id: &str,
+        catalog: chromaturm_slice_sdk::NamingCatalog,
+    ) {
+        if !catalog.pools.is_empty() || !catalog.bindings.is_empty() {
+            self.naming.insert(id.to_owned(), catalog);
+        }
+    }
+    pub fn element_metadata(&self, id: &str) -> chromaturm_slice_sdk::ElementMetadata {
+        let naming_pool = self
+            .live_owner(id)
+            .and_then(|owner| self.naming.get(owner)?.bindings.get(id))
+            .cloned();
+        chromaturm_slice_sdk::ElementMetadata {
+            naming_pool,
+            tags: self.tags_for(id),
+        }
+    }
+    /// Combine contributions in slice ID order regardless of mount order.
+    pub fn naming_pool(&self, name: &str) -> Option<chromaturm_slice_sdk::NamingPool> {
+        let mut merged = chromaturm_slice_sdk::NamingPool::default();
+        for pool in self.naming.values().filter_map(|c| c.pools.get(name)) {
+            merged.prefixes.extend_from_slice(&pool.prefixes);
+            merged.roots.extend_from_slice(&pool.roots);
+            merged.suffixes.extend_from_slice(&pool.suffixes);
+        }
+        (!merged.roots.is_empty()).then_some(merged)
     }
 
     /// Registers all elements provided by `slice_id`.
@@ -103,6 +134,7 @@ impl FallbackRegistry {
     /// Unregisters all elements currently provided by `slice_id`, keeping their
     /// fallback chains in `known_chains` for graceful degradation.
     pub fn unregister_slice(&mut self, slice_id: &str) -> Vec<String> {
+        self.naming.remove(slice_id);
         let Some(removed) = self.slice_elements.remove(slice_id) else {
             return Vec::new();
         };

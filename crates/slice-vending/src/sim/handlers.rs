@@ -5,7 +5,7 @@ use lib_inventory_contract::{
     EntityLocation, PickUpEntityCmd, RegisterContainerCmd, RegisterItemCmd,
 };
 use lib_provenance_contract::{
-    AssignEntityNameCmd, EntityArchetype, ProvenanceEventKind, RecordProvenanceCmd,
+    AssignEntityNameCmd, ProvenanceEventKind, RecordProvenanceCmd, pool,
 };
 use lib_vending_contract::{
     BuyVendingItemCmd, DEFAULT_VENDING_CHASSIS_KG, LockState, RegisterVendingMachineCmd,
@@ -88,7 +88,7 @@ impl VendingSlice {
         out.push_contract_command(&AssignEntityNameCmd::new(
             machine_id,
             format!("{corp_name} Vender"),
-            EntityArchetype::VendingMachine,
+            pool::VENDING,
         ));
         let mfr_detail = match cmd.kind {
             VendingMachineKind::Ancient => {

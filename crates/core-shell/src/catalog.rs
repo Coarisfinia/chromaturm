@@ -53,6 +53,12 @@ impl fmt::Debug for SliceCatalogEntry {
 }
 
 impl SliceCatalogEntry {
+    pub(crate) fn available(&self) -> bool {
+        self.factory.is_some()
+            || (self.manifest.wasm_entry.is_none()
+                && (!self.manifest.elements.is_empty() || !self.manifest.naming_pools.is_empty()))
+    }
+
     /// Constructs a catalog entry from an in-memory [`SliceManifest`] and optional native factory.
     pub fn from_manifest(manifest: SliceManifest, factory: Option<SliceFactory>) -> Self {
         let fingerprint = canonical_manifest_fingerprint(&manifest);
@@ -157,15 +163,23 @@ impl SliceCatalog {
         id: &str,
         approvals: &std::collections::BTreeSet<Capability>,
     ) -> Result<lib_render_desc::Visuals, String> {
-        let factory = self
+        let entry = self
             .entries
             .iter()
-            .find(|e| e.manifest.id == id)
-            .and_then(|entry| entry.factory.as_ref())
+            .find(|e| e.manifest.id == id && e.available())
             .ok_or_else(|| format!("{id} unavailable: missing component"))?;
+        let Some(factory) = entry.factory.as_ref() else {
+            sim.stage_queue()
+                .stage_swap(vec![chromaturm_core::StagedSliceOp::data_only(
+                    &entry.manifest,
+                    entry.sha256.clone(),
+                )]);
+            return Ok(Default::default());
+        };
         let guest = factory(approvals)?;
         let visuals = guest.visuals();
-        sim.mount_slice(guest).map_err(|e| e.to_string())?;
+        sim.mount_with_manifest(guest, Some(&entry.manifest))
+            .map_err(|e| e.to_string())?;
         Ok(visuals)
     }
 
@@ -203,4 +217,31 @@ pub fn canonical_manifest_fingerprint(manifest: &SliceManifest) -> String {
         caps.join(","),
         elems.join(","),
     )
+}
+
+#[test]
+fn data_only_catalog_contributions_merge_by_owner_and_unmount_cleanly() {
+    use chromaturm_core::{Simulation, WorldQuery};
+
+    let mut catalog = SliceCatalog::new();
+    let mut sim = Simulation::new(Default::default());
+    for id in ["zeta", "alpha"] {
+        let manifest = SliceManifest::parse_toml(&format!(
+            r#"id = "{id}"
+version = "1"
+[naming.pools.weather]
+roots = ["{id}"]
+"#
+        ))
+        .unwrap();
+        catalog.push_entry(SliceCatalogEntry::from_manifest(manifest, None));
+        catalog
+            .mount_selected(&mut sim, id, &Default::default())
+            .unwrap();
+    }
+    sim.sim_tick();
+    assert_eq!(sim.naming_pool("weather").unwrap().roots, ["alpha", "zeta"]);
+    sim.queue_unmount_slice("alpha");
+    sim.sim_tick();
+    assert_eq!(sim.naming_pool("weather").unwrap().roots, ["zeta"]);
 }

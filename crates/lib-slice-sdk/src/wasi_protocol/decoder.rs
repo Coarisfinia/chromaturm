@@ -88,6 +88,13 @@ impl<'a> Decoder<'a> {
         Ok(self.take(len)?.to_vec())
     }
 
+    pub(super) fn strings(&mut self) -> Result<Vec<String>, CodecError> {
+        let mut values = Vec::new();
+        for _ in 0..self.u32()? {
+            values.push(self.string()?);
+        }
+        Ok(values)
+    }
     pub(super) fn string(&mut self) -> Result<String, CodecError> {
         let raw = self.bytes()?;
         String::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)

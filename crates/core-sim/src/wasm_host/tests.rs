@@ -111,6 +111,7 @@ fn validate_manifest_request_rejects_unapproved_elevated_capabilities() {
             Capability::HostPrivilegedEvents,
         ],
         elements: Vec::new(),
+        naming_pools: Default::default(),
     };
 
     let mut approved = BTreeSet::new();
@@ -146,6 +147,7 @@ fn wasmtime_scaffold_validates_wasm_magic_and_reports_activation_instructions() 
         wasm_entry: Some("slice.wasm".into()),
         capabilities: vec![Capability::FsIsolated],
         elements: Vec::new(),
+        naming_pools: Default::default(),
     };
 
     // Invalid header rejected.
@@ -208,6 +210,7 @@ fn rejects_dot_and_empty_capability_roots_preventing_wildcard_host_fs_bypass() {
         wasm_entry: Some("slice.wasm".into()),
         capabilities: vec![Capability::FsRead(".".into())],
         elements: Vec::new(),
+        naming_pools: Default::default(),
     };
     assert!(
         WasiCapabilityScope::validate_manifest_request(

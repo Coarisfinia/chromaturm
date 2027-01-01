@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use chromaturm_slice_sdk::{EntityId, RawTypedStore, TickOutput, TypedStore, WorldQuery};
 use lib_provenance_contract::{
-    EntityArchetype, JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRecord, JuryRigRejectReason,
-    JuryRigRejectedEvent, ProvenanceEntry, ProvenanceEventKind,
+    JuryRigCompletedEvent, JuryRigPartCmd, JuryRigRecord, JuryRigRejectReason,
+    JuryRigRejectedEvent, ProvenanceEntry, ProvenanceEventKind, pool,
 };
 use lib_stat_contract::tags::STABILITY;
 use lib_stat_contract::{
@@ -85,20 +85,18 @@ impl ProvenanceSlice {
             return;
         }
 
-        let pawn_name = self.ensure_named(cmd.pawn, EntityArchetype::Pawn, None);
+        let pawn_name = self.ensure_named(cmd.pawn, pool::PAWN, None);
         let salvage_name = if let Some(label) = cmd.salvage_label_override {
             let trimmed = label.trim().to_string();
             if !trimmed.is_empty() {
-                self.names.insert(
-                    cmd.salvage_entity,
-                    (EntityArchetype::SalvagedPart, trimmed.clone()),
-                );
+                self.names
+                    .insert(cmd.salvage_entity, (pool::SALVAGE.into(), trimmed.clone()));
                 trimmed
             } else {
-                self.ensure_named(cmd.salvage_entity, EntityArchetype::SalvagedPart, None)
+                self.ensure_named(cmd.salvage_entity, pool::SALVAGE, None)
             }
         } else {
-            self.ensure_named(cmd.salvage_entity, EntityArchetype::SalvagedPart, None)
+            self.ensure_named(cmd.salvage_entity, pool::SALVAGE, None)
         };
 
         if cmd.disassemble_source {

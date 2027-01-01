@@ -1,8 +1,10 @@
-//! Pure content descriptors, archetype inference, and procedural industrial prosthetic
+//! Pure content descriptors, manifest name resolution, and procedural industrial prosthetic
 //! attachments for `slice-provenance`.
 
 use chromaturm_slice_sdk::EntityId;
-use lib_provenance_contract::EntityArchetype;
+use lib_provenance_contract::naming::{
+    builtin_index, contributed_name, generate_cyberpunk_name, pool,
+};
 use lib_render_desc::{
     AttachmentDesc, MaterialId, PrimitiveDesc, PrimitiveShape, SocketAnchorTier, SocketZone,
 };
@@ -24,27 +26,29 @@ const MAT_HAZARD_AMBER: MaterialId = 4;
 /// Incandescent spark accent (`app-chromaturm`).
 const MAT_SPARK_CORE: MaterialId = 8;
 
-/// Infers an [`EntityArchetype`] from a spawned entity's `element_id` and pawn tag.
-pub fn infer_archetype(element_id: &str, is_pawn: bool) -> EntityArchetype {
-    if is_pawn {
-        return EntityArchetype::Pawn;
+/// Resolve an explicit pool first, then tags in declaration order.
+pub fn resolve_name(
+    query: &dyn chromaturm_slice_sdk::WorldQuery,
+    seed: u64,
+    entity: EntityId,
+) -> (String, String) {
+    let meta = query.entity_metadata(entity);
+    for key in meta.naming_pool.into_iter().chain(meta.tags) {
+        if let Some(name) = query
+            .naming_pool(&key)
+            .and_then(|p| contributed_name(seed, entity, &key, &p))
+        {
+            return (key, name);
+        }
+        if builtin_index(&key).is_some() {
+            let name = generate_cyberpunk_name(seed, entity, &key, None);
+            return (key, name);
+        }
     }
-    let lower = element_id.to_ascii_lowercase();
-    if lower.contains("drone") {
-        EntityArchetype::SecurityDrone
-    } else if lower.contains("turret") {
-        EntityArchetype::Turret
-    } else if lower.contains("vending") || lower.contains("vender") {
-        EntityArchetype::VendingMachine
-    } else if lower.contains("scrap") || lower.contains("salvage") || lower.contains("actuator") {
-        EntityArchetype::SalvagedPart
-    } else if lower.contains("corp") {
-        EntityArchetype::Corporation
-    } else if lower.contains("item") || lower.contains("vest") || lower.contains("pack") {
-        EntityArchetype::Equipment
-    } else {
-        EntityArchetype::Machine
-    }
+    (
+        pool::MACHINE.into(),
+        generate_cyberpunk_name(seed, entity, pool::MACHINE, None),
+    )
 }
 
 /// Canonical procedural rig attachment ID for a field jury-rigged socket.

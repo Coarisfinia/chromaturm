@@ -26,6 +26,7 @@ pub struct WasmtimeSlice {
     contract_subscriptions: Vec<ContractTopic>,
     handled_contract_commands: Vec<ContractTopic>,
     registered_elements: Vec<ElementRegistration>,
+    naming: chromaturm_slice_sdk::NamingCatalog,
     visuals: lib_render_desc::Visuals,
     ctx: Arc<WasmSliceEngineCtx>,
     pub(super) state: Mutex<WasmSliceRuntimeState>,
@@ -62,7 +63,8 @@ impl WasmtimeSlice {
     pub(super) fn from_metadata(
         ctx: Arc<WasmSliceEngineCtx>,
         expected_slice_id: &str,
-        meta: SliceWireMetadata,
+        mut meta: SliceWireMetadata,
+        manifest: &crate::permissions::SliceManifest,
     ) -> Result<Self, HostError> {
         if meta.protocol_version != WIRE_PROTOCOL_VERSION {
             return Err(HostError::InstantiationFailed {
@@ -88,7 +90,9 @@ impl WasmtimeSlice {
                 .collect()
         };
 
+        manifest.apply_elements(&mut meta.registered_elements);
         Ok(Self {
+            naming: manifest.naming_catalog(),
             id: intern_static_str(expected_slice_id),
             subscriptions: meta.subscriptions,
             published_contracts: intern_topics(meta.published_contracts),
@@ -297,6 +301,9 @@ impl Slice for WasmtimeSlice {
         &self.handled_contract_commands
     }
 
+    fn naming_catalog(&self) -> chromaturm_slice_sdk::NamingCatalog {
+        self.naming.clone()
+    }
     fn registered_elements(&self) -> Vec<ElementRegistration> {
         self.registered_elements.clone()
     }
