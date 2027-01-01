@@ -1,5 +1,6 @@
 //! Typed command scripts for the bundled scenarios.
 use chromaturm_slice_sdk::{CoreCommand, EntityId, SliceContractCommand};
+pub mod city;
 pub mod hooks;
 mod rooftop;
 mod stress_200;

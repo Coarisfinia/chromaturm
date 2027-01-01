@@ -14,7 +14,7 @@ use crate::renderer::png::RgbaFramebuffer;
 use shading::{edge_fn, hash_2i, hash_i32, shade_fragment, should_discard_fragment};
 
 const NEAR_CLIP_EPS: f32 = 1e-4;
-const MAX_ACTIVE_LIGHTS: usize = 32;
+const MAX_ACTIVE_LIGHTS: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 struct ClipVertex {

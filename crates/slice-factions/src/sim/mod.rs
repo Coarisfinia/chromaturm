@@ -1,10 +1,9 @@
 //! Simulation logic and [`Slice`] implementation for `slice-factions`.
 
-mod async_pool;
 mod hydration;
 mod raids;
 
-pub use async_pool::{AbstractBaseSnapshot, AsyncFactionPool};
+pub use lib_factions_contract::async_pool::{AbstractBaseSnapshot, AsyncFactionPool};
 
 use std::sync::Arc;
 

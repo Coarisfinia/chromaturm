@@ -203,17 +203,25 @@ pub fn mesh_chunk_with_cutaways(
         return mesh;
     };
 
+    let base_x = coord.x * CHUNK_SIZE as i32;
+    let base_y = coord.y * CHUNK_SIZE as i32;
+    let base_z = coord.z * CHUNK_SIZE as i32;
+
+    // Most face and AO probes stay inside this chunk. Only boundary samples
+    // need a world-coordinate lookup in the shared chunk map.
     let sample = |pos: VoxelPos| -> VoxelMaterialId {
         if pos.y > cutaway_y || front_cutaway_z.is_some_and(|max_z| pos.z > max_z) {
-            0
+            return 0;
+        }
+        let x = pos.x.wrapping_sub(base_x) as usize;
+        let y = pos.y.wrapping_sub(base_y) as usize;
+        let z = pos.z.wrapping_sub(base_z) as usize;
+        if x < CHUNK_SIZE && y < CHUNK_SIZE && z < CHUNK_SIZE {
+            chunk.get(x, y, z)
         } else {
             chunks.get(pos)
         }
     };
-
-    let base_x = coord.x * CHUNK_SIZE as i32;
-    let base_y = coord.y * CHUNK_SIZE as i32;
-    let base_z = coord.z * CHUNK_SIZE as i32;
 
     let mut raw_emissive_voxels: Vec<(Vec3f, Vec3f, f32)> = Vec::new();
 

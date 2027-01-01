@@ -103,6 +103,11 @@ pub trait Slice: Send + fmt::Debug {
         Ok(())
     }
 
+    /// Linear memory reported by the runtime limiter.
+    fn linear_memory_bytes(&self) -> Option<u64> {
+        None
+    }
+
     /// Wasmtime fuel consumed by the most recent `on_tick` invocation.
     ///
     /// Returns `0` for native in-process slices; live WASI slices override this to

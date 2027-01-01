@@ -28,6 +28,7 @@ pub(super) fn build_scoped_wasi_ctx(
     stdout: Option<DuplexStdout>,
 ) -> Result<WasiCtx, HostError> {
     let mut builder = WasiCtxBuilder::new();
+    builder.env("CHROMATURM_COMPONENT_ID", &scope.slice_id);
     if let Some(name) = &scope.scenario {
         builder.env("CHROMATURM_SCENARIO", name);
     }

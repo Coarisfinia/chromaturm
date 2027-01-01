@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use lib_factions_contract::{FactionBaseId, FactionId, RaidDoctrine};
+use crate::{FactionBaseId, FactionId, RaidDoctrine};
 
 /// Immutable COW snapshot of one dormant faction base sent to the off-thread worker pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

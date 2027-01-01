@@ -1,4 +1,5 @@
 //! Compile workspace guests once, or use a packaged directory supplied by the launcher.
+mod city;
 use chromaturm_core::{
     DiscoveredSlice, Simulation, SliceResourceLimits, SliceRuntimeHost, WasiCapabilityScope,
     WasmtimeSliceHost, slice_loader,
@@ -7,6 +8,7 @@ use chromaturm_shell::{
     catalog::{SliceCatalog, SliceCatalogEntry},
     ui::HudTelemetry,
 };
+pub(crate) use city::city_catalog;
 use lib_render_desc::{VoxelPrefab, VoxelPrefabRegistry, slots::*};
 use lib_scenario_contract::hooks;
 use std::{
@@ -137,6 +139,7 @@ fn assemble(
         ),
     );
     let host = Arc::new(host);
+    let mut verified = std::collections::BTreeMap::<String, Arc<[u8]>>::new();
     for (opts, pkg) in packages {
         if matches!(scenario, "roof" | "stress")
             && !(opts.compact || opts.compact_weather && (rain || scenario == "stress"))
@@ -155,12 +158,19 @@ fn assemble(
                 scenario.to_owned()
             };
             // Bind the bytes verified at discovery to the eventual approval.
-            let bytes = fs::read(&path)?;
-            if slice_loader::sha256_hex(&bytes) != hash {
-                return Err(
-                    format!("component changed during discovery: {}", path.display()).into(),
-                );
-            }
+            let raw = fs::read(&path)?;
+            let bytes = if let Some(shared) = verified.get(&hash).filter(|b| b.as_ref() == raw) {
+                Arc::clone(shared)
+            } else {
+                if slice_loader::sha256_hex(&raw) != hash {
+                    return Err(
+                        format!("component changed during discovery: {}", path.display()).into(),
+                    );
+                }
+                let shared: Arc<[u8]> = raw.into();
+                verified.insert(hash.clone(), Arc::clone(&shared));
+                shared
+            };
             entry.factory = Some(Box::new(move |approved| {
                 let mut scope = WasiCapabilityScope::validate_manifest_request(
                     &manifest,

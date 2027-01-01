@@ -101,6 +101,7 @@ impl SliceResourceLimits {
 pub struct SliceResourceLimiter {
     limits: SliceResourceLimits,
     current_memory_bytes: usize,
+    last_growth: usize,
     memory_denied_bytes: Option<usize>,
     table_denied_elements: Option<usize>,
 }
@@ -110,6 +111,7 @@ impl SliceResourceLimiter {
         Self {
             limits,
             current_memory_bytes: 0,
+            last_growth: 0,
             memory_denied_bytes: None,
             table_denied_elements: None,
         }
@@ -139,21 +141,29 @@ impl ResourceLimiter for SliceResourceLimiter {
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
+        self.last_growth = 0;
         let cap = self.limits.effective_memory_limit_bytes();
         if desired > cap {
-            self.current_memory_bytes = current;
             self.memory_denied_bytes = Some(desired);
             return Ok(false);
         }
         if let Some(max) = maximum
             && desired > max
         {
-            self.current_memory_bytes = current;
             self.memory_denied_bytes = Some(desired);
             return Ok(false);
         }
-        self.current_memory_bytes = desired;
+        // Wasmtime reports current/desired for one memory, not the whole store.
+        self.last_growth = desired.saturating_sub(current);
+        self.current_memory_bytes = self.current_memory_bytes.saturating_add(self.last_growth);
         Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.current_memory_bytes = self
+            .current_memory_bytes
+            .saturating_sub(std::mem::take(&mut self.last_growth));
+        Ok(())
     }
 
     fn table_growing(

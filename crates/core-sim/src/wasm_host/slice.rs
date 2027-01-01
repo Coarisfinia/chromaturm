@@ -376,6 +376,10 @@ impl Slice for WasmtimeSlice {
         result
     }
 
+    fn linear_memory_bytes(&self) -> Option<u64> {
+        Some(self.ctx.linear_memory_bytes())
+    }
+
     fn last_tick_fuel_consumed(&self) -> u64 {
         self.last_fuel_consumed()
     }
