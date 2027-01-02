@@ -10,6 +10,7 @@ lib-render-desc.workspace = true
 lib-disassembly-contract.workspace = true
 lib-door-contract.workspace = true
 lib-factions-contract.workspace = true
+lib-intel-contract.workspace = true
 lib-firmware-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true

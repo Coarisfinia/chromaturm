@@ -116,6 +116,7 @@ pub(super) fn seed_tower_showcase_factions(
     sim: &mut impl ScenarioHost,
     blade_holder: EntityId,
     sentry: EntityId,
+    guards: [EntityId; 4],
 ) {
     let gang_id = FactionId::new(1);
     let gang_base_id = FactionBaseId::new(101);
@@ -138,11 +139,7 @@ pub(super) fn seed_tower_showcase_factions(
             VoxelPos::new(36, 5, 2),
         ),
         initial_hydration: BaseHydrationState::AbstractDormant,
-        garrison_ids: vec![
-            sentry,
-            EntityId::from_u64(0xFA02),
-            EntityId::from_u64(0xFA03),
-        ],
+        garrison_ids: vec![sentry, guards[2], guards[3]],
         supplies: 75,
         morale: 80,
         raid_readiness: 45,
@@ -163,7 +160,7 @@ pub(super) fn seed_tower_showcase_factions(
             VoxelPos::new(60, 14, 2),
         ),
         initial_hydration: BaseHydrationState::AbstractDormant,
-        garrison_ids: vec![EntityId::from_u64(0xFB01), EntityId::from_u64(0xFB02)],
+        garrison_ids: guards[..2].to_vec(),
         supplies: 140,
         morale: 90,
         raid_readiness: 20,

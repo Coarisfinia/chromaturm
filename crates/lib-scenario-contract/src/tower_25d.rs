@@ -126,6 +126,28 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
         transform: Transform::from_xyz(24.5, 5., 2.5),
         mesh: None,
     }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_intel:officer".into(),
+        transform: Transform::from_xyz(3.1, 10., 3.8),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_intel:camera".into(),
+        transform: Transform::from_xyz(10.2, 12.6, 3.0),
+        mesh: None,
+    }));
+    for (x, y) in [(61., 14.), (63., 14.), (38., 5.), (40., 5.)] {
+        sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "slice_combat:sentry".into(),
+            transform: Transform::from_xyz(x, y, 2.),
+            mesh: None,
+        }));
+    }
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_intel:salvaged_mesh".into(),
+        transform: Transform::from_xyz(8.5, 5., 2.),
+        mesh: None,
+    }));
     if acid_rain {
         // Acid puddles on the exposed rooftop terrace.
         sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -215,7 +237,15 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
     equip_tower_showcase_gear(sim, runner_ramen);
     seed_tower_showcase_provenance(sim, runner_ramen);
     seed_tower_showcase_vending(sim, vender, rooftop_kiosk);
-    seed_tower_showcase_factions(sim, runner_ramen, ids[15]);
+    seed_tower_showcase_factions(
+        sim,
+        runner_ramen,
+        ids[15],
+        [ids[18], ids[19], ids[20], ids[21]],
+    );
+    for id in [ids[16], ids[17]] {
+        sim.dispatch_contract_command(&lib_intel_contract::IntelCmd::Link(id, 2));
+    }
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

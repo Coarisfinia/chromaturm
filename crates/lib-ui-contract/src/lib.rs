@@ -182,7 +182,15 @@ impl UiTree {
             apply(&mut panel.title);
             for node in &mut panel.nodes {
                 let detail = match node {
-                    UiNode::Viewport(_) => continue,
+                    UiNode::Viewport(v) => {
+                        for a in &mut v.accents {
+                            apply(&mut a.label);
+                        }
+                        for h in &mut v.hints {
+                            apply(h);
+                        }
+                        continue;
+                    }
                     UiNode::SectionHeader(text)
                     | UiNode::Badge { text, .. }
                     | UiNode::Button { label: text, .. } => {

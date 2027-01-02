@@ -307,6 +307,22 @@ chromaturm-app/
 
 ---
 
+### Witnesses and communication
+
+Combat publishes `Incapacitated` when a strike disables a pawn.
+The `slice-intel` component uses nearby actors, sight lines, and the field
+of view to track witnesses. It records one caller per room and keeps the
+call, the interception roll, and the room policy in its binary snapshot.
+A report can change faction opinion through `AdjustFactionOpinionCmd`.
+A successful tap reveals the entrance of a known faction base through
+`RevealFogCmd`.
+
+A response reserves existing guards. Local guards receive movement orders
+after a delay. Remote guards travel as passengers. The arrival event carries
+the same entity identifiers into the simulation at the drop point. The
+shell projects the signal paths, hand poses, and labels from the latest
+`UiTree`.
+
 ## 10. Roadmap & Open Work (SSOT)
 
 All open milestones, gameplay slices, performance work, and non-voxel 3D asset TODOs are tracked exclusively in **[GitHub Issues](https://github.com/Coarisfinia/chromaturm/issues)** (Single Source of Truth — never duplicated in docs).

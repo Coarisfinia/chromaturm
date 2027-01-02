@@ -1,0 +1,26 @@
+mount_order = 275
+id = "slice-intel"
+version = "0.1.0"
+description = "Surveillance and custody"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_intel:camera"
+tags = ["security_camera", "megacorp"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_intel:officer"
+tags = ["actor_pawn", "faction_npc", "team_lead", "humanoid", "syndicate"]
+fallbacks = ["tag:faction_npc", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_intel:salvaged_mesh"
+tags = ["copper_mesh", "salvage"]
+fallbacks = ["core:item_generic"]
+
+[[elements]]
+id = "slice_intel:jammer"
+tags = ["signal_jammer", "powered_electronic"]
+fallbacks = ["core:prop_static"]

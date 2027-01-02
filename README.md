@@ -22,6 +22,13 @@ Install the guest target once with `rustup target add wasm32-wasip3`. Run
 for a headless capture. The first launch builds the workspace guests and compiles
 them with Wasmtime. Subsequent launches reuse Cargo and Wasmtime caches.
 
+In the apartment, gold rings appear when a guard calls for help.
+A nearby operator automatically tries to stop the call. A blue arc shows
+the connection. Right-click a camera to blind it or send a false feed.
+Right-click a captured guard to see the odds of tapping the link, sending
+a false distress call, or disabling the transmitter. A room can block
+calls with copper mesh or a powered jammer.
+
 Choose **English** or **Deutsch** in the tower HUD to switch languages.
 Set `CHROMATURM_LOCALE=de` for a German capture. The language pack covers
 the top bar, panel titles, door controls, and selected section headings.

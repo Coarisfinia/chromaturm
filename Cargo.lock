@@ -106,6 +106,7 @@ dependencies = [
  "lib-factions-contract",
  "lib-firmware-contract",
  "lib-i18n-contract",
+ "lib-intel-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-provenance-contract",
@@ -1720,6 +1721,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-intel-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "lib-inventory-contract"
 version = "0.1.0"
 dependencies = [
@@ -1759,6 +1769,7 @@ dependencies = [
  "lib-door-contract",
  "lib-factions-contract",
  "lib-firmware-contract",
+ "lib-intel-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
  "lib-provenance-contract",
@@ -1797,6 +1808,7 @@ name = "lib-ui-contract"
 version = "0.1.0"
 dependencies = [
  "chromaturm-slice-sdk",
+ "lib-render-desc",
  "postcard",
  "serde",
 ]
@@ -3015,6 +3027,7 @@ dependencies = [
  "lib-factions-contract",
  "lib-firmware-contract",
  "lib-i18n-contract",
+ "lib-intel-contract",
  "lib-inventory-contract",
  "lib-provenance-contract",
  "lib-render-desc",
@@ -3078,6 +3091,7 @@ dependencies = [
  "chromaturm-slice-sdk",
  "lib-factions-contract",
  "lib-i18n-contract",
+ "lib-intel-contract",
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",
@@ -3129,6 +3143,30 @@ dependencies = [
  "chromaturm-slice-sdk",
  "lib-i18n-contract",
  "lib-ui-contract",
+]
+
+[[package]]
+name = "slice-intel"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-door-contract",
+ "lib-factions-contract",
+ "lib-firmware-contract",
+ "lib-i18n-contract",
+ "lib-intel-contract",
+ "lib-inventory-contract",
+ "lib-jobs-contract",
+ "lib-render-desc",
+ "lib-stat-contract",
+ "lib-transit-contract",
+ "lib-transport-contract",
+ "lib-ui-contract",
+ "lib-vending-contract",
+ "lib-worldgen-contract",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

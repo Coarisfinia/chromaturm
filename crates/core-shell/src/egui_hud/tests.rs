@@ -307,3 +307,46 @@ fn marquee_projects_world_positions_and_ignores_nonselectable_points() {
         }
     );
 }
+
+#[test]
+fn combined_context_menus_remain_clickable_at_bottom_edge() {
+    use crate::renderer::{Camera, math::Vec3f};
+    use lib_ui_contract::viewport::Viewport;
+    let camera = Camera {
+        position: Vec3f::new(0., 0., 12.),
+        target: Vec3f::new(0., 0., 0.),
+        up: Vec3f::Y,
+        fov_y_degrees: 45.,
+        near: 0.1,
+        far: 100.,
+    };
+    let tree = UiTree {
+        panels: ["One", "Two"]
+            .into_iter()
+            .map(|label| UiPanel {
+                panel_id: label.into(),
+                owner_slice: "test".into(),
+                title: label.into(),
+                dock: UiDock::Context,
+                order: 0,
+                nodes: vec![
+                    UiNode::Viewport(Viewport {
+                        context: Some(chromaturm_core::Vec3::new(0., -4.9, 0.)),
+                        ..Default::default()
+                    }),
+                    UiNode::Button {
+                        label: label.into(),
+                        action: UiAction::ToggleExpand(label.into()),
+                    },
+                ],
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for label in ["One", "Two"] {
+        assert_eq!(
+            super::click_context_headless(&tree, &camera, label),
+            vec![UiAction::ToggleExpand(label.into())]
+        );
+    }
+}

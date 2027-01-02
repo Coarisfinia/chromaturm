@@ -50,3 +50,12 @@ impl Visuals {
         serde_json::from_slice(bytes)
     }
 }
+
+/// Screen-space accents attached to projected world anchors.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Accent {
+    TwoFingersToEar { raised: f32 },
+    Burst,
+    Cone { length: f32 },
+    Label,
+}

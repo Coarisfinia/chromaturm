@@ -1,0 +1,35 @@
+[package]
+name = "slice-intel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Surveillance and custody"
+
+[[bin]]
+name = "slice_intel"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+lib-intel-contract.workspace = true
+lib-jobs-contract.workspace = true
+lib-transit-contract.workspace = true
+lib-vending-contract.workspace = true
+lib-stat-contract.workspace = true
+lib-inventory-contract.workspace = true
+lib-factions-contract.workspace = true
+lib-firmware-contract.workspace = true
+lib-transport-contract.workspace = true
+lib-i18n-contract.workspace = true
+chromaturm-slice-sdk.workspace = true
+lib-door-contract.workspace = true
+lib-render-desc.workspace = true
+lib-ui-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
