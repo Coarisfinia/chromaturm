@@ -1,2 +1,12 @@
 [messages]
 "factions.title" = "FACTIONS"
+"factions.breakout_label" = "Breakout"
+"factions.bounties_label" = "Bounty Board"
+"factions.rescue_label" = "Rescue Ops"
+"factions.rescue_quest_title" = "Rescue {pawn}"
+"factions.rescue_building_hint" = "Held at {corp} tower (room unknown)"
+"factions.bounty_card_title" = "{credits} cr · {condition}"
+"factions.boss.brain_in_a_vat" = "Brain-in-a-Vat"
+"factions.boss.megaguard_ceo" = "Chromed-Out Megaguard CEO"
+"factions.boss.legacy_mainframe_ceo" = "Legacy Mainframe CEO"
+"factions.boss.symbiont_mogul" = "Symbiont Mogul"

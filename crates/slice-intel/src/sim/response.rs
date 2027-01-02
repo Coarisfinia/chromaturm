@@ -7,18 +7,15 @@ fn center(p: VoxelPos) -> Vec3 {
     Vec3::new(p.x as f32 + 0.5, p.y as f32, p.z as f32 + 0.5)
 }
 impl IntelSlice {
-    pub(super) fn opinion(&self, f: &mut Frame<'_>, id: EntityId, delta: i32) {
+    pub(super) fn post_bounty(&self, f: &mut Frame<'_>, id: EntityId, amount_credits: u32) {
         if let Some(&fid) = self.faction.get(&id) {
-            f.out.push_contract_command(&AdjustFactionOpinionCmd {
-                faction_id: FactionId(fid),
-                actor_id: Some(id),
-                delta,
-                reason: LocalizedText::key(if delta > 0 {
-                    "intel.clear"
-                } else {
-                    "intel.alert"
-                })
-                .wire(),
+            f.out.push_contract_command(&PostBountyCmd {
+                issuer_faction: FactionId(fid),
+                target_pawn: id,
+                target_faceplate_id: None,
+                amount_credits,
+                condition: BountyCondition::Alive,
+                reason: LocalizedText::key("intel.alert").wire(),
             });
         }
     }
@@ -43,7 +40,7 @@ impl IntelSlice {
     }
     pub(super) fn report(&mut self, f: &mut Frame<'_>, id: EntityId, p: Vec3, lure: bool) {
         if !lure {
-            self.opinion(f, id, -25);
+            self.post_bounty(f, id, DEFAULT_STARTER_CALLIN_BOUNTY_CREDITS);
         }
         self.contacts.insert(id);
         self.label(f, id, "intel.alert");
@@ -232,7 +229,7 @@ impl IntelSlice {
             {
                 self.calls.remove(&e.entity_id);
                 self.witnesses.remove(&e.entity_id);
-                self.opinion(f, e.entity_id, -25);
+                self.post_bounty(f, e.entity_id, DEFAULT_STARTER_CALLIN_BOUNTY_CREDITS);
             }
         }
         for e in decode_contract_events::<TransitPassengersDisembarkedEvent>(events)

@@ -3,7 +3,7 @@ name = "slice-factions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Uniform vertical slice implementing Breakout Starter, Emergent Faction Reputation, Tiered Raids & Persistent Async Faction Bases (GitHub Issue #57)"
+description = "Uniform vertical slice implementing Public Bounty Network, Two-Path Megacorp Basement Breaches, Megaguards, 4+ Open Boss Archetypes, Breakout Starter & Persistent Async Faction Bases (GitHub Issues #57 & #72)"
 
 [[bin]]
 name = "slice_factions"

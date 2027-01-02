@@ -64,6 +64,28 @@ pub fn write_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(bytes);
 }
 
+/// Maximum string list length encoded in a single list (archetype tags, vibes).
+pub const MAX_STR_LIST_LEN: usize = 32;
+
+pub fn write_opt_str(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            write_str(out, v);
+        }
+        None => out.push(0),
+    }
+}
+
+pub fn write_str_list(out: &mut Vec<u8>, items: &[String], max_len: usize) {
+    let cap = max_len.min(MAX_STR_LIST_LEN);
+    let count = items.len().min(cap);
+    write_u32(out, u32::try_from(count).unwrap_or(0));
+    for item in items.iter().take(count) {
+        write_str(out, item);
+    }
+}
+
 pub fn write_entity_list(out: &mut Vec<u8>, ids: &[EntityId], max_len: usize) {
     let cap = max_len.min(MAX_ENTITY_LIST_LEN);
     let count = ids.len().min(cap);
@@ -169,6 +191,27 @@ impl<'a> ByteReader<'a> {
         }
         let raw = self.read_slice(len)?;
         String::from_utf8(raw.to_vec()).map_err(|_| CodecError::InvalidUtf8)
+    }
+
+    pub fn read_opt_str(&mut self) -> Result<Option<String>, CodecError> {
+        if self.read_bool()? {
+            Ok(Some(self.read_str()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn read_str_list(&mut self, max_len: usize) -> Result<Vec<String>, CodecError> {
+        let cap = max_len.min(MAX_STR_LIST_LEN);
+        let count = self.read_u32()? as usize;
+        if count > cap {
+            return Err(CodecError::InvalidValue("string list length exceeds limit"));
+        }
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            out.push(self.read_str()?);
+        }
+        Ok(out)
     }
 
     pub fn read_entity_list(&mut self, max_len: usize) -> Result<Vec<EntityId>, CodecError> {

@@ -1,19 +1,24 @@
-//! Uniform vertical slice: `slice-factions` (GitHub Issue #57).
+//! Uniform vertical slice: `slice-factions` (GitHub Issues #57 & #72).
 //!
 //! Owns:
-//! - Captive Breakout starter scenario (3 captive pawns + 2-durability `ElbowBlade` implant).
-//! - Emergent faction reputation & escalating Raid Doctrine (Tier 1 non-lethal vs Tier 2 lethal).
-//! - Peaceful fallback ruin ecology (`RogueBots` / `WildCyberfauna`) when zero factions are hostile.
-//! - Persistent world-generated faction bases with separate-core deterministic `AsyncFactionPool`
-//!   and lazy hydration on fog reveal.
-//! - Bidirectional NPC fidelity boundary crossing (`AbstractAsync <-> FullFidelity`) preserving
-//!   exact `EntityId`, anatomy, inventory, and provenance.
-//! - Compact vertical `FACTIONS` HUD panel projected via `lib-ui-contract`.
+//! - Public Bounty Network (replaces numeric reputation): universal Bounty Board, highest-bounty
+//!   doctrine, mid-transit captures & ambush rescues, Bounty Vending Machine turn-ins, holding
+//!   cells (never deleting alive targets), `"Rescue <Pawn>"` quests, and faceplate camera ID.
+//! - Two-Path Megacorp Basement Breaches (Path A high-risk Brute Hack w/ Faction Bounty Pulse vs
+//!   Path B Top-Floor Keystick Heist guarded by chromed-out Megaguards).
+//! - Starter Ring (3 nearby Megacorps, never next door, zero initial boss repetition) & Outer Ring
+//!   placement drawing from an open, data-driven pool of 4+ Megacorp Boss Archetypes.
+//! - Captive Breakout starter scenario + persistent async faction bases + NPC boundary crossing.
 
+mod content;
 mod sim;
 mod state;
 mod ui;
 
+pub use content::{
+    ARCHETYPE_BRAIN_IN_A_VAT, ARCHETYPE_LEGACY_MAINFRAME_CEO, ARCHETYPE_MEGAGUARD_CEO,
+    ARCHETYPE_SYMBIONT_MOGUL, builtin_boss_archetypes,
+};
 pub use sim::{AbstractBaseSnapshot, AsyncFactionPool, FactionsSlice};
 pub use state::{FactionBaseRecord, FactionRecord, FactionsState, NpcTierRecord};
 pub use ui::{FACTIONS_PANEL_ID, project_factions_panel};
@@ -29,6 +34,15 @@ pub const ELEMENT_ROGUE_BOT: &str = "slice_factions:rogue_bot";
 
 /// Element ID for a ruin-ecology wild cyberfauna raider.
 pub const ELEMENT_CYBERFAUNA: &str = "slice_factions:cyberfauna";
+
+/// Element ID for a chromed-out Megaguard penthouse enforcer.
+pub const ELEMENT_MEGAGUARD: &str = "slice_factions:megaguard";
+
+/// Element ID for a Megacorp penthouse Boss carrying the physical Keystick.
+pub const ELEMENT_MEGACORP_BOSS: &str = "slice_factions:megacorp_boss";
+
+/// Element ID for a Bounty Vending Machine drop-chute kiosk.
+pub const ELEMENT_BOUNTY_KIOSK: &str = "slice_factions:bounty_kiosk";
 
 #[cfg(test)]
 #[path = "factions_tests.rs"]

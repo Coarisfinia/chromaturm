@@ -84,7 +84,14 @@ impl CombatSlice {
                 }
             }
         }
-        let lethal = order == Order::Lethal;
+        // Highest-bounty doctrine wins: if an NPC hunter strikes a player pawn whose highest
+        // open bounty requires `Alive`, force less-lethal aim (legs/bonk) to preserve payout.
+        let highest_alive = !player(f.q, id)
+            && player(f.q, target)
+            && f.factions
+                .highest_bounty_for_pawn(target)
+                .is_some_and(|b| b.condition == BountyCondition::Alive);
+        let lethal = order == Order::Lethal && !highest_alive;
         self.seed = self
             .seed
             .wrapping_mul(6364136223846793005)
@@ -96,10 +103,17 @@ impl CombatSlice {
                 .and_then(|s| s.effective(STABILITY))
                 .unwrap_or(20.);
         let accident = !lethal
+            && !highest_alive
             && !f.q.entity_has_tag(id, "skilled")
             && (self.seed >> 32) % 100 < (40. - skill).max(0.) as u64;
         let part = if lethal {
             Part::Torso
+        } else if highest_alive {
+            if self.seed.is_multiple_of(2) {
+                Part::LeftLeg
+            } else {
+                Part::RightLeg
+            }
         } else if accident {
             [Part::Mouth, Part::HoloFaceplate, Part::LeftArm][(self.seed % 3) as usize]
         } else {

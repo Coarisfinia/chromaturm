@@ -4049,11 +4049,13 @@ capabilities = ["fs:isolated"]
             DOORS_SUMMARY_KEY, DoorState, OrderDoorToggleCmd, RegisterDoorCmd, RevealZoneBounds,
         };
         use lib_factions_contract::{
-            AdjustFactionOpinionCmd, BaseHydrationState, BasePerimeterBounds, BreakoutCutFreeCmd,
-            BreakoutState, DemoteNpcToAbstractSimCmd, FACTIONS_SUMMARY_KEY, FactionBaseId,
-            FactionId, FactionKind, NpcSimTier, PromoteNpcToFullSimCmd, RaidDoctrine,
-            RegisterFactionBaseCmd, RegisterFactionCmd, RequestBaseHydrationCmd,
-            TriggerRaidCheckCmd,
+            AttemptVaultBruteHackCmd, BaseHydrationState, BasePerimeterBounds, BountyCondition,
+            BountyId, BreakoutCutFreeCmd, BreakoutState, DemoteNpcToAbstractSimCmd,
+            FACTIONS_SUMMARY_KEY, FactionBaseId, FactionId, FactionKind, GenerateMegacorpWorldCmd,
+            LootBossKeystickCmd, MegacorpRing, NpcSimTier, PostBountyCmd, PromoteNpcToFullSimCmd,
+            RaidDoctrine, RegisterBountyKioskCmd, RegisterFactionBaseCmd, RegisterFactionCmd,
+            ReportStarterThugCallInCmd, RequestBaseHydrationCmd, RescueQuestStatus,
+            SubmitBountyAtKioskCmd, TriggerRaidCheckCmd, UnlockVaultWithKeystickCmd,
         };
         use lib_render_desc::ATTACHMENT_ELBOW_BLADE;
         use lib_worldgen_contract::{
@@ -4176,7 +4178,6 @@ capabilities = ["fs:isolated"]
             faction_id: gang_id,
             name: "Outskirts Jackals".into(),
             kind: FactionKind::Gang,
-            initial_opinion: 0,
             base_id: Some(gang_base_id),
         });
         fsim.dispatch_contract_command(&RegisterFactionBaseCmd {
@@ -4225,11 +4226,11 @@ capabilities = ["fs:isolated"]
         });
         fsim.sim_tick();
 
-        // Mild hostility (-25) -> Tier 1 NonLethalStunBonkLootCapture
-        fsim.dispatch_contract_command(&AdjustFactionOpinionCmd {
+        // Starter thug call-in posts a small local Alive bounty -> NonLethalStunBonkLootCapture.
+        fsim.dispatch_contract_command(&ReportStarterThugCallInCmd {
             faction_id: gang_id,
-            delta: -25,
-            actor_id: Some(starter_blade_pawn),
+            target_pawn: starter_blade_pawn,
+            caller_thug_id: persistent_raider,
             reason: "Stunned sleeping gang thugs during breakout".into(),
         });
         fsim.dispatch_contract_command(&TriggerRaidCheckCmd {
@@ -4240,7 +4241,6 @@ capabilities = ["fs:isolated"]
 
         let t1_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
         let gang_t1 = t1_snap.faction(gang_id).unwrap();
-        assert_eq!(gang_t1.opinion, -25);
         assert_eq!(gang_t1.doctrine, RaidDoctrine::NonLethalStunBonkLootCapture);
         assert!(!gang_t1.doctrine.allows_lethal_weapons());
         assert_eq!(gang_t1.active_raid_count, 1);
@@ -4250,11 +4250,13 @@ capabilities = ["fs:isolated"]
             "2 raiders must physically depart, depleting base garrison"
         );
 
-        // 17d. Severe hostility (-35 more -> -60) -> Tier 2 LethalBladesFirearms escalation.
-        fsim.dispatch_contract_command(&AdjustFactionOpinionCmd {
-            faction_id: gang_id,
-            delta: -35,
-            actor_id: Some(starter_blade_pawn),
+        // 17d. Higher DeadOrAlive bounty escalates to LethalBladesFirearms hit squad.
+        fsim.dispatch_contract_command(&PostBountyCmd {
+            issuer_faction: gang_id,
+            target_pawn: starter_blade_pawn,
+            target_faceplate_id: Some("fp-starter".into()),
+            amount_credits: 600,
+            condition: BountyCondition::DeadOrAlive,
             reason: "Looted gang armory".into(),
         });
         fsim.dispatch_contract_command(&TriggerRaidCheckCmd {
@@ -4275,6 +4277,66 @@ capabilities = ["fs:isolated"]
                 .allows_lethal_weapons()
         );
         assert!(t2_snap.base(gang_base_id).unwrap().garrison_ids.is_empty());
+
+        // 17d2. Public Bounty Kiosk turn-in Alive -> holding cell + building-only Rescue quest,
+        //       plus Starter Ring 3-unique Megacorps and Two-Path Basement Vault Breach (#72).
+        let kiosk_id = EntityId::from_u64(0x57E0);
+        fsim.dispatch_contract_command(&RegisterBountyKioskCmd {
+            kiosk_id,
+            label: "Street Bounty Chute".into(),
+            pos: VoxelPos::new(28, 5, 2),
+            linked_tube_network: Some(1),
+            linked_megacorp: None,
+        });
+        fsim.dispatch_contract_command(&SubmitBountyAtKioskCmd {
+            bounty_id: BountyId::new(1),
+            kiosk_id,
+            claimant_id: persistent_raider,
+            target_pawn: starter_blade_pawn,
+            delivered_alive: true,
+            scanned_faceplate_id: Some("fp-starter".into()),
+            proof_of_kill_entity: None,
+        });
+        fsim.dispatch_contract_command(&GenerateMegacorpWorldCmd {
+            seed: 7201,
+            starter_base_pos: VoxelPos::new(10, 5, 2),
+            outer_ring_count: 1,
+        });
+        fsim.sim_tick();
+        let bn_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(bn_snap.rescue_quests.len(), 1);
+        assert_eq!(bn_snap.rescue_quests[0].status, RescueQuestStatus::Active);
+        assert!(!bn_snap.rescue_quests[0].exact_room_revealed);
+        let starter_vaults: Vec<_> = bn_snap
+            .vaults
+            .iter()
+            .filter(|v| v.ring == MegacorpRing::Starter)
+            .collect();
+        assert_eq!(starter_vaults.len(), 3);
+        let va = starter_vaults[0].clone();
+        let vb = starter_vaults[1].clone();
+        fsim.dispatch_contract_command(&AttemptVaultBruteHackCmd {
+            base_id: va.base_id,
+            netrunner_id: starter_blade_pawn,
+            encounter_pawns: vec![starter_blade_pawn],
+            hack_skill: 15,
+            roll_seed: 1,
+        });
+        let ks = vb.keystick_item_id.unwrap();
+        fsim.dispatch_contract_command(&LootBossKeystickCmd {
+            base_id: vb.base_id,
+            actor_id: starter_blade_pawn,
+            keystick_id: ks,
+        });
+        fsim.dispatch_contract_command(&UnlockVaultWithKeystickCmd {
+            base_id: vb.base_id,
+            actor_id: starter_blade_pawn,
+            keystick_id: ks,
+        });
+        fsim.sim_tick();
+        let breach_snap = fsim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        assert!(breach_snap.vault(va.base_id).unwrap().vault_sealed);
+        assert!(!breach_snap.vault(vb.base_id).unwrap().vault_sealed);
 
         // 17e. Bidirectional NPC boundary crossing (FullFidelity -> AbstractAsync -> FullFidelity)
         //      preserving exact EntityId, 42-part anatomy, inventory, and provenance.
@@ -4335,7 +4397,7 @@ capabilities = ["fs:isolated"]
             slice_factions::AbstractBaseSnapshot {
                 base_id: FactionBaseId::new(902),
                 faction_id: gang_id,
-                opinion: -60,
+                active_bounty_credits: 1200,
                 doctrine: RaidDoctrine::LethalBladesFirearms,
                 garrison_count: 3,
                 supplies: 40,
@@ -4345,7 +4407,7 @@ capabilities = ["fs:isolated"]
             slice_factions::AbstractBaseSnapshot {
                 base_id: FactionBaseId::new(901),
                 faction_id: gang_id,
-                opinion: -25,
+                active_bounty_credits: 300,
                 doctrine: RaidDoctrine::NonLethalStunBonkLootCapture,
                 garrison_count: 2,
                 supplies: 18,
