@@ -189,6 +189,10 @@ impl UiTree {
                         for h in &mut v.hints {
                             apply(h);
                         }
+                        for callout in &mut v.callouts {
+                            apply(&mut callout.role_label);
+                            apply(&mut callout.callsign);
+                        }
                         continue;
                     }
                     UiNode::SectionHeader(text)

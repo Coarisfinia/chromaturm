@@ -25,6 +25,7 @@ use chromaturm_slice_sdk::{
     ContractTopic, CoreEvent, EventTopic, RawTypedStore, Slice, SliceError, Snapshot, TickOutput,
     WorldQuery,
 };
+use lib_identity_contract::PawnIdentityChangedEvent;
 use lib_stat_contract::{RemoveRigAttachmentCmd, SetRigAttachmentCmd, StatChangedEvent};
 use lib_ui_contract::UiTreeUpdatedEvent;
 
@@ -48,6 +49,7 @@ impl Slice for AnatomySlice {
         const SUBS: &[ContractTopic] = &[
             ContractTopic::of::<StatChangedEvent>(),
             ContractTopic::of::<UiTreeUpdatedEvent>(),
+            ContractTopic::of::<PawnIdentityChangedEvent>(),
         ];
         SUBS
     }

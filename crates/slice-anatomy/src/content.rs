@@ -1,6 +1,9 @@
 //! Pure content definitions, stat contribution tables, and procedural rig projection for `slice-anatomy`.
 
-use lib_render_desc::{AttachmentDesc, HoloFaceplateState, PawnRigSnapshot, SocketId};
+use lib_identity_contract::PawnIdentitySnapshot;
+use lib_render_desc::{
+    AttachmentDesc, HoloFaceplateState, PawnRigSnapshot, SilhouetteProfile, SocketId,
+};
 use lib_stat_contract::tags::{MOOD, STABILITY};
 use lib_stat_contract::{
     BodyPartId, BodyPartKind, RegisterStatCmd, StatId, StatTableSnapshot, body_part_to_socket,
@@ -175,6 +178,16 @@ pub fn project_pawn_rig(
     snap: &StatTableSnapshot,
     attachments: &[AttachmentDesc],
 ) -> PawnRigSnapshot {
+    project_pawn_rig_with_identity(snap, attachments, None)
+}
+
+/// Projects a pawn's live [`StatTableSnapshot`], [`AttachmentDesc`]s, and optional
+/// [`PawnIdentitySnapshot`] (from `slice-pawn-identity`) into a [`PawnRigSnapshot`].
+pub fn project_pawn_rig_with_identity(
+    snap: &StatTableSnapshot,
+    attachments: &[AttachmentDesc],
+    identity: Option<&PawnIdentitySnapshot>,
+) -> PawnRigSnapshot {
     let mut missing_body = [false; BodyPartId::COUNT];
     let mut missing_mask: u64 = 0;
     let mut damaged_parts: Vec<(SocketId, f32)> = Vec::new();
@@ -221,7 +234,7 @@ pub fn project_pawn_rig(
         0.0
     };
 
-    let faceplate = HoloFaceplateState::from_stats(
+    let mut faceplate = HoloFaceplateState::from_stats(
         mood_score,
         caffeinated,
         stability,
@@ -229,6 +242,13 @@ pub fn project_pawn_rig(
         BodyPartId::HoloFaceplate.max_hp(),
         faceplate_intact,
     );
+    let (palette, silhouette) = if let Some(id) = identity {
+        faceplate =
+            faceplate.with_identity(id.lineage, id.consumer_chassis, id.glyph, id.mod_flags);
+        (Some(id.palette), id.silhouette.clamped())
+    } else {
+        (None, SilhouetteProfile::default())
+    };
 
     PawnRigSnapshot {
         missing_mask,
@@ -241,5 +261,7 @@ pub fn project_pawn_rig(
         global_outerwear_offset: DEFAULT_OUTERWEAR_OFFSET_METERS,
         faceplate,
         attachments: attachments.to_vec(),
+        palette,
+        silhouette,
     }
 }

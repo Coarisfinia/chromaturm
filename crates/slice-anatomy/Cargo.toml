@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 lib-i18n-contract.workspace = true
+lib-identity-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-render-desc.workspace = true
 lib-stat-contract.workspace = true

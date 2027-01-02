@@ -1,6 +1,8 @@
 //! Stat-driven OLED / Holo-Faceplate state descriptor (Architecture Option 2B ONLY:
 //! zero vanilla human eyes or eye bionics).
 
+use super::identity::{ConsumerChassisStyle, FaceplateLineage, OledGlyph};
+
 /// Discrete high-level expression mode rendered on a pawn's OLED holo-faceplate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
@@ -47,6 +49,14 @@ pub struct HoloFaceplateState {
     pub damage_ratio: f32,
     /// `true` while `HoloFaceplate` (and parent `Head`) have `HP > 0`.
     pub intact: bool,
+    /// Hardware lineage (Megacorp Vat vs. Consumer/Street vs. DIY Workshop).
+    pub lineage: FaceplateLineage,
+    /// Sub-chassis shape used when `lineage == FaceplateLineage::ConsumerStreet`.
+    pub consumer_chassis: ConsumerChassisStyle,
+    /// Personal persistent emissive OLED glyph/pattern.
+    pub glyph: OledGlyph,
+    /// Bitmask of `FACEPLATE_MOD_*` modular bolt-ons and weathering cues.
+    pub mod_flags: u8,
 }
 
 impl Default for HoloFaceplateState {
@@ -58,6 +68,10 @@ impl Default for HoloFaceplateState {
             stability: 15.0,
             damage_ratio: 0.0,
             intact: true,
+            lineage: FaceplateLineage::ConsumerStreet,
+            consumer_chassis: ConsumerChassisStyle::BulkyCrt,
+            glyph: OledGlyph::HorizontalVisorBar,
+            mod_flags: 0,
         }
     }
 }
@@ -100,7 +114,29 @@ impl HoloFaceplateState {
             stability: stability.max(0.0),
             damage_ratio,
             intact,
+            lineage: FaceplateLineage::ConsumerStreet,
+            consumer_chassis: ConsumerChassisStyle::BulkyCrt,
+            glyph: OledGlyph::HorizontalVisorBar,
+            mod_flags: 0,
         }
+    }
+
+    pub const fn with_identity(
+        mut self,
+        lineage: FaceplateLineage,
+        consumer_chassis: ConsumerChassisStyle,
+        glyph: OledGlyph,
+        mod_flags: u8,
+    ) -> Self {
+        self.lineage = lineage;
+        self.consumer_chassis = consumer_chassis;
+        self.glyph = glyph;
+        self.mod_flags = mod_flags;
+        self
+    }
+
+    pub const fn has_mod(&self, flag: u8) -> bool {
+        (self.mod_flags & flag) != 0
     }
 
     pub fn is_damaged(&self) -> bool {

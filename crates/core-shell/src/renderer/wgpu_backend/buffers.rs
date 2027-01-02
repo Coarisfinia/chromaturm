@@ -162,6 +162,7 @@ impl WgpuBackend {
             out.push(v.uv[1].to_bits());
             out.push(v.ao.to_bits());
             out.push(slot);
+            out.push(v.tint_packed);
         }
         out
     }

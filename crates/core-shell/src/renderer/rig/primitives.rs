@@ -19,6 +19,20 @@ pub fn push_voxel_box(
     max: Vec3f,
     material: VoxelMaterialId,
 ) {
+    push_voxel_box_tinted(mesh, min, max, material, 0);
+}
+
+/// Emits one axis-aligned blocky voxel box with an optional packed sRGB vertex tint.
+pub fn push_voxel_box_tinted(
+    mesh: &mut DynamicVoxelMesh,
+    min: Vec3f,
+    max: Vec3f,
+    material: VoxelMaterialId,
+    tint_packed: u32,
+) {
+    let lo = Vec3f::new(min.x.min(max.x), min.y.min(max.y), min.z.min(max.z));
+    let hi = Vec3f::new(min.x.max(max.x), min.y.max(max.y), min.z.max(max.z));
+    let (min, max) = (lo, hi);
     struct BoxFace {
         normal: [f32; 3],
         corners: [[f32; 3]; 4],
@@ -100,6 +114,7 @@ pub fn push_voxel_box(
                 uv: UVS[i],
                 ao: face.aos[i],
                 material,
+                tint_packed,
             });
         }
         mesh.indices.extend_from_slice(&[
@@ -148,6 +163,18 @@ pub(super) fn push_oriented_primitive(
     shape: PrimitiveShape,
     material: VoxelMaterialId,
 ) {
+    push_oriented_primitive_tinted(mesh, center, scale, euler, shape, material, 0);
+}
+
+pub(super) fn push_oriented_primitive_tinted(
+    mesh: &mut DynamicVoxelMesh,
+    center: Vec3f,
+    scale: [f32; 3],
+    euler: [f32; 3],
+    shape: PrimitiveShape,
+    material: VoxelMaterialId,
+    tint_packed: u32,
+) {
     let hx = (scale[0] * 0.5).max(0.002);
     let hy = (scale[1] * 0.5).max(0.002);
     let hz = (scale[2] * 0.5).max(0.002);
@@ -156,18 +183,19 @@ pub(super) fn push_oriented_primitive(
     match shape {
         PrimitiveShape::Box => {
             if euler[0].abs() < 1e-4 && euler[1].abs() < 1e-4 && euler[2].abs() < 1e-4 {
-                push_voxel_box(
+                push_voxel_box_tinted(
                     mesh,
                     Vec3f::new(center.x - hx, center.y - hy, center.z - hz),
                     Vec3f::new(center.x + hx, center.y + hy, center.z + hz),
                     material,
+                    tint_packed,
                 );
                 return;
             }
-            push_frustum(mesh, &xform, hx, hy, hz, 1.0, material);
+            push_frustum(mesh, &xform, hx, hy, hz, 1.0, material, tint_packed);
         }
         PrimitiveShape::TaperedPrism => {
-            push_frustum(mesh, &xform, hx, hy, hz, 0.55, material);
+            push_frustum(mesh, &xform, hx, hy, hz, 0.55, material, tint_packed);
         }
         PrimitiveShape::Wedge => {
             let b0 = xform(-hx, -hy, 0.0);
@@ -176,11 +204,11 @@ pub(super) fn push_oriented_primitive(
             let t1 = xform(hx, hy, -hz);
             let t2 = xform(hx, hy, hz);
             let t3 = xform(-hx, hy, hz);
-            push_quad(mesh, t3, t2, t1, t0, material);
-            push_quad(mesh, b0, b1, t2, t3, material);
-            push_quad(mesh, b1, b0, t0, t1, material);
-            push_tri(mesh, b0, t3, t0, material);
-            push_tri(mesh, b1, t1, t2, material);
+            push_quad(mesh, t3, t2, t1, t0, material, tint_packed);
+            push_quad(mesh, b0, b1, t2, t3, material, tint_packed);
+            push_quad(mesh, b1, b0, t0, t1, material, tint_packed);
+            push_tri(mesh, b0, t3, t0, material, tint_packed);
+            push_tri(mesh, b1, t1, t2, material, tint_packed);
         }
         PrimitiveShape::Cylinder | PrimitiveShape::Capsule => {
             let sides = 6usize;
@@ -200,9 +228,9 @@ pub(super) fn push_oriented_primitive(
                 let br = xform(c1 * hx, -body_hy, s1 * hz);
                 let tr = xform(c1 * hx, body_hy, s1 * hz);
                 let tl = xform(c0 * hx, body_hy, s0 * hz);
-                push_quad(mesh, br, bl, tl, tr, material);
-                push_tri(mesh, tr, tl, top_apex, material);
-                push_tri(mesh, bl, br, bot_apex, material);
+                push_quad(mesh, br, bl, tl, tr, material, tint_packed);
+                push_tri(mesh, tr, tl, top_apex, material, tint_packed);
+                push_tri(mesh, bl, br, bot_apex, material, tint_packed);
             }
         }
     }
@@ -219,7 +247,14 @@ fn rotate_euler(v: Vec3f, euler: [f32; 3]) -> Vec3f {
     Vec3f::new(p2.x * cz - p2.y * sz, p2.x * sz + p2.y * cz, p2.z)
 }
 
-fn push_tri(mesh: &mut DynamicVoxelMesh, a: Vec3f, b: Vec3f, c: Vec3f, material: VoxelMaterialId) {
+fn push_tri(
+    mesh: &mut DynamicVoxelMesh,
+    a: Vec3f,
+    b: Vec3f,
+    c: Vec3f,
+    material: VoxelMaterialId,
+    tint_packed: u32,
+) {
     let ab = Vec3f::new(b.x - a.x, b.y - a.y, b.z - a.z);
     let ac = Vec3f::new(c.x - a.x, c.y - a.y, c.z - a.z);
     let normal = ab.cross(ac).normalize();
@@ -232,6 +267,7 @@ fn push_tri(mesh: &mut DynamicVoxelMesh, a: Vec3f, b: Vec3f, c: Vec3f, material:
             uv: uvs[i],
             ao: 0.92,
             material,
+            tint_packed,
         });
     }
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
@@ -244,11 +280,13 @@ fn push_quad(
     c: Vec3f,
     d: Vec3f,
     material: VoxelMaterialId,
+    tint_packed: u32,
 ) {
-    push_tri(mesh, a, b, c, material);
-    push_tri(mesh, a, c, d, material);
+    push_tri(mesh, a, b, c, material, tint_packed);
+    push_tri(mesh, a, c, d, material, tint_packed);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_frustum(
     mesh: &mut DynamicVoxelMesh,
     xform: &dyn Fn(f32, f32, f32) -> Vec3f,
@@ -257,6 +295,7 @@ fn push_frustum(
     hz: f32,
     top_scale: f32,
     material: VoxelMaterialId,
+    tint_packed: u32,
 ) {
     let thx = hx * top_scale;
     let thz = hz * top_scale;
@@ -268,10 +307,10 @@ fn push_frustum(
     let t1 = xform(thx, hy, -thz);
     let t2 = xform(thx, hy, thz);
     let t3 = xform(-thx, hy, thz);
-    push_quad(mesh, b3, b2, t2, t3, material);
-    push_quad(mesh, b1, b0, t0, t1, material);
-    push_quad(mesh, b2, b1, t1, t2, material);
-    push_quad(mesh, b0, b3, t3, t0, material);
-    push_quad(mesh, t3, t2, t1, t0, material);
-    push_quad(mesh, b0, b1, b2, b3, material);
+    push_quad(mesh, b3, b2, t2, t3, material, tint_packed);
+    push_quad(mesh, b1, b0, t0, t1, material, tint_packed);
+    push_quad(mesh, b2, b1, t1, t2, material, tint_packed);
+    push_quad(mesh, b0, b3, t3, t0, material, tint_packed);
+    push_quad(mesh, t3, t2, t1, t0, material, tint_packed);
+    push_quad(mesh, b0, b1, b2, b3, material, tint_packed);
 }

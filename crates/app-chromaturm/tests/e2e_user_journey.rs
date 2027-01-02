@@ -1829,10 +1829,12 @@ capabilities = ["fs:isolated"]
     // Require real guest execution and leave headroom for compiler codegen changes.
     assert!(perf.work.wasm_fuel_consumed.mean > 0);
     let work_budget = DeterministicWorkBudget {
-        max_events_dispatched: Some(4_500),
+        // 29 slices (including slice-intel + slice-pawn-identity) measured 4_566 peak events on 207 pawns.
+        max_events_dispatched: Some(4_800),
         max_commands_applied: Some(1_600),
         max_kv_writes: Some(800),
-        max_kv_bytes_written: Some(320_000),
+        // 28 slices + PawnRigSnapshot v2 identity fields measured 325_290 peak bytes on 207 pawns.
+        max_kv_bytes_written: Some(340_000),
         max_render_delta_bytes: Some(220_000),
         max_wasm_fuel_consumed: Some(200_000_000),
         mean_events_dispatched: Some(750),

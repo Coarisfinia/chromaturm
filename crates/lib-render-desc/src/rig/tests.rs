@@ -63,6 +63,19 @@ fn rig_snapshot_round_trips_binary_codec_losslessly() {
                     .with_emissive([0.08, 0.92, 1.0]),
             ),
         ],
+        palette: Some(PawnPalette::new(
+            [40, 80, 120],
+            [180, 140, 60],
+            [20, 236, 255],
+        )),
+        silhouette: SilhouetteProfile {
+            headgear: HeadgearStyle::Hood,
+            outerwear: OuterwearStyle::Trenchcoat,
+            posture: PostureStyle::SlouchedNetrunner,
+            height_scale: 1.04,
+            shoulder_scale: 0.96,
+            gear_flags: SILHOUETTE_GEAR_NETRUNNER_DECK | SILHOUETTE_GEAR_BACKPACK_POUCHES,
+        },
     };
     let encoded = rig.encode_bytes();
     let decoded = PawnRigSnapshot::decode_bytes(&encoded).expect("decode rig snapshot");

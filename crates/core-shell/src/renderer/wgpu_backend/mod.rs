@@ -17,7 +17,7 @@ use crate::renderer::{FrameStats, PointLight, RenderFrameInput, RendererBackend}
 use pipelines::{create_offscreen_targets, pack_material};
 
 const MAX_GPU_LIGHTS: usize = 64;
-const VOXEL_VERTEX_STRIDE_U32: usize = 10; // pos(3) + normal(3) + uv(2) + ao(1) + mat_slot(1)
+const VOXEL_VERTEX_STRIDE_U32: usize = 11; // pos(3) + normal(3) + uv(2) + ao(1) + mat_slot(1) + tint(1)
 const VOXEL_VERTEX_STRIDE_BYTES: wgpu::BufferAddress = (VOXEL_VERTEX_STRIDE_U32 * 4) as u64;
 const GPU_MATERIAL_STRIDE_U32: usize = 12; // 3 x vec4<f32> = 48 bytes
 const GPU_LIGHT_STRIDE_U32: usize = 8; // 2 x vec4<f32> = 32 bytes

@@ -148,3 +148,105 @@ fn cylinder_and_capsule_primitives_emit_outward_ccw_normals() {
         }
     }
 }
+
+#[test]
+fn faceplate_lineages_oled_glyphs_palette_and_silhouettes_emit_tinted_geometry() {
+    use lib_render_desc::{
+        ConsumerChassisStyle, FACEPLATE_MOD_ANTENNA_STUB, FACEPLATE_MOD_BANDANA_TRIM,
+        FACEPLATE_MOD_FARADAY_MESH, FACEPLATE_MOD_STATUS_LED_STRIP, FaceplateLineage,
+        HeadgearStyle, OledGlyph, OuterwearStyle, PawnPalette, PostureStyle,
+        SILHOUETTE_GEAR_BACKPACK_POUCHES, SILHOUETTE_GEAR_JURY_RIG_PROSTHETIC,
+        SILHOUETTE_GEAR_NETRUNNER_DECK, SILHOUETTE_GEAR_SLUNG_RIFLE,
+        SILHOUETTE_GEAR_TEAM_LEAD_CREST, SilhouetteProfile,
+    };
+
+    let prefab = VoxelPrefab::generic_fallback(5, 6);
+    let effects = EffectMaterials::default();
+    let palette = PawnPalette::new([148, 36, 48], [46, 52, 68], [255, 168, 28]);
+
+    for (lineage, glyph, headgear, outerwear, posture) in [
+        (
+            FaceplateLineage::MegacorpVat,
+            OledGlyph::CorpBarcode,
+            HeadgearStyle::CorpHelmet,
+            OuterwearStyle::SleekCorpJumpsuit,
+            PostureStyle::Standard,
+        ),
+        (
+            FaceplateLineage::ConsumerStreet,
+            OledGlyph::GlitchWave,
+            HeadgearStyle::Mohawk,
+            OuterwearStyle::Trenchcoat,
+            PostureStyle::BroadBruiser,
+        ),
+        (
+            FaceplateLineage::WorkshopDiy,
+            OledGlyph::ColonyCrest,
+            HeadgearStyle::Hood,
+            OuterwearStyle::BulkyHazmat,
+            PostureStyle::SlouchedNetrunner,
+        ),
+    ] {
+        let mut rig = PawnRigSnapshot {
+            palette: Some(palette),
+            silhouette: SilhouetteProfile {
+                headgear,
+                outerwear,
+                posture,
+                height_scale: 1.04,
+                shoulder_scale: 1.06,
+                gear_flags: SILHOUETTE_GEAR_SLUNG_RIFLE
+                    | SILHOUETTE_GEAR_NETRUNNER_DECK
+                    | SILHOUETTE_GEAR_BACKPACK_POUCHES
+                    | SILHOUETTE_GEAR_JURY_RIG_PROSTHETIC
+                    | SILHOUETTE_GEAR_TEAM_LEAD_CREST,
+            },
+            ..PawnRigSnapshot::default()
+        };
+        rig.faceplate = rig.faceplate.with_identity(
+            lineage,
+            ConsumerChassisStyle::DualLensOptics,
+            glyph,
+            FACEPLATE_MOD_ANTENNA_STUB
+                | FACEPLATE_MOD_STATUS_LED_STRIP
+                | FACEPLATE_MOD_FARADAY_MESH
+                | FACEPLATE_MOD_BANDANA_TRIM,
+        );
+        let mut mesh = DynamicVoxelMesh::default();
+        let stats = append_procedural_pawn_rig(
+            &mut mesh,
+            Vec3f::ZERO,
+            &rig,
+            ExpressionVisual::Neutral,
+            &prefab,
+            effects,
+            false,
+        );
+        assert!(stats.faceplate_emitted);
+        assert!(
+            mesh.vertices.iter().any(|v| v.tint_packed != 0),
+            "3-color palette should emit tinted vertices for {lineage:?}"
+        );
+        assert!(mesh.triangle_count() > 80);
+        // Verify every emitted triangle has positive CCW winding aligned with its declared normal.
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            let v0 = mesh.vertices[tri[0] as usize];
+            let v1 = mesh.vertices[tri[1] as usize];
+            let v2 = mesh.vertices[tri[2] as usize];
+            let ab = Vec3f::new(
+                v1.position.x - v0.position.x,
+                v1.position.y - v0.position.y,
+                v1.position.z - v0.position.z,
+            );
+            let ac = Vec3f::new(
+                v2.position.x - v0.position.x,
+                v2.position.y - v0.position.y,
+                v2.position.z - v0.position.z,
+            );
+            assert!(
+                ab.cross(ac).dot(v0.normal) > 0.0,
+                "inside-out / inverted triangle detected for {lineage:?}"
+            );
+        }
+    }
+}

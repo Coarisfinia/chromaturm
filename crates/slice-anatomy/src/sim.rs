@@ -15,6 +15,7 @@ use chromaturm_slice_sdk::{
     TickOutput, TypedStore, WorldQuery, decode_contract_commands, decode_contract_events,
     entity_pawn_rig_key, fnv1a_64,
 };
+use lib_identity_contract::{PawnIdentityChangedEvent, entity_pawn_identity_key};
 use lib_render_desc::AttachmentDesc;
 use lib_stat_contract::tags::{BANDWIDTH, MOOD, STABILITY, TEMPO};
 use lib_stat_contract::{
@@ -24,7 +25,7 @@ use lib_stat_contract::{
 };
 use lib_ui_contract::{RemoveUiPanelCmd, UI_FOCUS_KEY, UiTreeUpdatedEvent};
 
-use crate::content::{body_part_contribution, build_register_cmd, project_pawn_rig};
+use crate::content::{body_part_contribution, build_register_cmd, project_pawn_rig_with_identity};
 use crate::state::{AnatomySlice, AppliedAnatomyBonuses};
 use crate::ui;
 use crate::{MODIFIER_ANATOMY_INTEGRITY, SLICE_ID};
@@ -96,10 +97,12 @@ impl AnatomySlice {
 
         let stat_changed_id = ContractTopic::of::<StatChangedEvent>().interface_id;
         let ui_updated_id = ContractTopic::of::<UiTreeUpdatedEvent>().interface_id;
+        let id_changed_id = ContractTopic::of::<PawnIdentityChangedEvent>().interface_id;
         let set_att_id = ContractTopic::of_command::<SetRigAttachmentCmd>().interface_id;
         let remove_att_id = ContractTopic::of_command::<RemoveRigAttachmentCmd>().interface_id;
         let mut has_stat_changed = false;
         let mut has_ui_updated = false;
+        let mut has_id_changed = false;
         let mut has_att_cmds = false;
 
         for event in events {
@@ -140,6 +143,9 @@ impl AnatomySlice {
                 }
                 CoreEvent::Contract(ev) if ev.interface_id == ui_updated_id => {
                     has_ui_updated = true;
+                }
+                CoreEvent::Contract(ev) if ev.interface_id == id_changed_id => {
+                    has_id_changed = true;
                 }
                 CoreEvent::ContractCommand(cmd)
                     if cmd.interface_id == set_att_id || cmd.interface_id == remove_att_id =>
@@ -218,6 +224,15 @@ impl AnatomySlice {
             }
         }
 
+        if has_id_changed {
+            for ev in decode_contract_events::<PawnIdentityChangedEvent>(events)
+                .into_iter()
+                .flatten()
+            {
+                dirty_pawns.insert(ev.entity);
+            }
+        }
+
         let live_pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
         if saw_tick_started {
             self.applied.retain(|&id, _| {
@@ -239,7 +254,9 @@ impl AnatomySlice {
         // Evaluate only dirty pawns (or newly discovered pawns) to stay O(changed) per sub-pass.
         let snapshots =
             store.read_projections(dirty_pawns.iter().copied().map(entity_stat_snapshot_key));
-        for (&pawn, snap) in dirty_pawns.iter().zip(snapshots) {
+        let identities =
+            store.read_projections(dirty_pawns.iter().copied().map(entity_pawn_identity_key));
+        for ((&pawn, snap), identity) in dirty_pawns.iter().zip(snapshots).zip(identities) {
             let Some(mut snap) = snap else {
                 continue;
             };
@@ -263,7 +280,7 @@ impl AnatomySlice {
                 .get(&pawn)
                 .map(|m| m.values().cloned().collect())
                 .unwrap_or_default();
-            let rig = project_pawn_rig(&snap, &atts);
+            let rig = project_pawn_rig_with_identity(&snap, &atts, identity.as_ref());
             let rig_hash = rig.fnv1a_hash();
             if self.last_rig_hashes.get(&pawn).copied() != Some(rig_hash)
                 && store.set(entity_pawn_rig_key(pawn), &rig).is_ok()

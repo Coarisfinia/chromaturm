@@ -1,6 +1,41 @@
 //! Orders identify an entity or a point in the target room.
-use chromaturm_slice_sdk::{CodecError, EntityId, SliceContractCommand, Vec3, fnv1a_64_str};
+use std::collections::BTreeSet;
+
+use chromaturm_slice_sdk::{
+    CodecError, EntityId, SchemaTyped, SliceContractCommand, TypedKey, Vec3, fnv1a_64_str,
+};
 use serde::{Deserialize, Serialize};
+
+/// Canonical Tier 3 `TypedStore` namespace owned by `slice-combat`.
+pub const COMBAT_NAMESPACE: &str = "slice_combat";
+
+/// Tier 3 key publishing currently engaged combatants for HUD & callout overlays.
+pub const ACTIVE_COMBATANTS_KEY: TypedKey<ActiveCombatantsSnapshot> =
+    TypedKey::new(COMBAT_NAMESPACE, 1);
+
+/// Snapshot of entities currently engaged in active room combat or alert contact.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveCombatantsSnapshot {
+    pub entities: BTreeSet<EntityId>,
+}
+
+impl SchemaTyped for ActiveCombatantsSnapshot {
+    const SCHEMA_NAME: &'static str = "slice_combat:ActiveCombatantsSnapshot:v1";
+    const SCHEMA_HASH: u64 = fnv1a_64_str("combat:v1:active_combatants(entities)");
+
+    fn encode(&self) -> Vec<u8> {
+        postcard::to_allocvec(self).expect("serializable ActiveCombatantsSnapshot")
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let (snap, tail) = postcard::take_from_bytes::<Self>(bytes)
+            .map_err(|_| CodecError::InvalidValue("ActiveCombatantsSnapshot"))?;
+        if !tail.is_empty() {
+            return Err(CodecError::InvalidValue("ActiveCombatantsSnapshot"));
+        }
+        Ok(snap)
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stance {

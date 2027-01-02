@@ -22,6 +22,14 @@ pub struct VoxelVertex {
     pub uv: [f32; 2],
     pub ao: f32,
     pub material: VoxelMaterialId,
+    /// Optional packed sRGB tint (`r | g<<8 | b<<16 | mode<<24`: `0`=none, `1`=albedo, `2`=emissive).
+    pub tint_packed: u32,
+}
+
+/// Packs an sRGB `[u8; 3]` color override into [`VoxelVertex::tint_packed`].
+pub const fn pack_vertex_tint(rgb: [u8; 3], emissive: bool) -> u32 {
+    let mode: u32 = if emissive { 2 } else { 1 };
+    (rgb[0] as u32) | ((rgb[1] as u32) << 8) | ((rgb[2] as u32) << 16) | (mode << 24)
 }
 
 /// Meshed geometry and derived emissive lights for a single `32x32x32` [`ChunkCoord`].
@@ -303,6 +311,7 @@ pub fn mesh_chunk_with_cutaways(
                             uv: face.uvs[i],
                             ao,
                             material,
+                            tint_packed: 0,
                         });
                     }
 

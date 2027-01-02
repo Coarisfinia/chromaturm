@@ -167,6 +167,7 @@ impl SoftwareRenderer {
         v2: ScreenVertex,
         normal: Vec3f,
         material: VoxelMaterialId,
+        tint_packed: u32,
         eye: Vec3f,
         lights: &[PointLight],
         storm_intensity: f32,
@@ -215,7 +216,22 @@ impl SoftwareRenderer {
         let mut row_e2 = edge_fn(v0.sx, v0.sy, v1.sx, v1.sy, start_x, start_y);
 
         let mut shaded_any = false;
-        let def = self.palette.get(material);
+        let mut def = self.palette.get(material);
+        let tint_mode = (tint_packed >> 24) & 255;
+        if tint_mode > 0 {
+            let rgb = [
+                (tint_packed & 255) as u8,
+                ((tint_packed >> 8) & 255) as u8,
+                ((tint_packed >> 16) & 255) as u8,
+            ];
+            let linear = lib_render_desc::PawnPalette::srgb_to_linear(rgb);
+            def.albedo = linear;
+            def.pattern = lib_render_desc::SurfacePattern::Plain;
+            if tint_mode >= 2 {
+                def.emissive_rgb = linear;
+                def.emissive_strength = def.emissive_strength.max(2.4);
+            }
+        }
 
         for py in min_y..=max_y {
             let mut e0 = row_e0;

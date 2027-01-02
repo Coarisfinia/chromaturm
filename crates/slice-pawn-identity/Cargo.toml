@@ -1,0 +1,29 @@
+[package]
+name = "slice-pawn-identity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Visual pawn identity: faceplate lineages, OLED signatures, 3-color palettes, silhouettes, and open role pips"
+
+[[bin]]
+name = "slice_pawn_identity"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-combat-contract.workspace = true
+lib-disassembly-contract.workspace = true
+lib-i18n-contract.workspace = true
+lib-identity-contract.workspace = true
+lib-inventory-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-render-desc.workspace = true
+lib-ui-contract.workspace = true
+postcard.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true

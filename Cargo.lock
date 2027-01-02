@@ -1721,6 +1721,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lib-identity-contract"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-slice-sdk",
+ "lib-render-desc",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "lib-intel-contract"
 version = "0.1.0"
 dependencies = [
@@ -1769,6 +1779,7 @@ dependencies = [
  "lib-door-contract",
  "lib-factions-contract",
  "lib-firmware-contract",
+ "lib-identity-contract",
  "lib-intel-contract",
  "lib-inventory-contract",
  "lib-jobs-contract",
@@ -2993,6 +3004,7 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-i18n-contract",
+ "lib-identity-contract",
  "lib-render-desc",
  "lib-stat-contract",
  "lib-ui-contract",
@@ -3223,6 +3235,24 @@ dependencies = [
  "chromaturm-core",
  "chromaturm-slice-sdk",
  "lib-render-desc",
+]
+
+[[package]]
+name = "slice-pawn-identity"
+version = "0.1.0"
+dependencies = [
+ "chromaturm-core",
+ "chromaturm-slice-sdk",
+ "lib-combat-contract",
+ "lib-disassembly-contract",
+ "lib-i18n-contract",
+ "lib-identity-contract",
+ "lib-inventory-contract",
+ "lib-provenance-contract",
+ "lib-render-desc",
+ "lib-ui-contract",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

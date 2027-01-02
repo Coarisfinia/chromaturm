@@ -21,6 +21,13 @@ pub(crate) fn draw(
     let painter = ctx
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(ctx.available_rect());
+    let cam_dist = {
+        let d = camera.position;
+        let t = camera.target;
+        ((d.x - t.x).powi(2) + (d.y - t.y).powi(2) + (d.z - t.z).powi(2)).sqrt()
+    };
+    let zoomed_out = cam_dist >= 26.0;
+    let hover_pos = ctx.input(|i| i.pointer.hover_pos());
     let panels: Vec<_> = tree
         .panels
         .iter()
@@ -38,6 +45,9 @@ pub(crate) fn draw(
     let phase = ctx.input(|i| i.time as f32 * 1.6).fract();
 
     for (index, (_, view)) in panels.iter().enumerate() {
+        if !view.callouts.is_empty() && view.callout_mode != ViewportCalloutMode::Off {
+            draw_pawn_callouts(&painter, view, &project, hover_pos, zoomed_out);
+        }
         for accent in &view.accents {
             if let Some(at) = project(accent.anchor) {
                 draw_accent(&painter, accent, at, phase, &project);
@@ -282,5 +292,86 @@ fn draw_accent(
             Color32::BLACK,
         );
         p.galley(xy, g, color(255));
+    }
+}
+
+fn draw_pawn_callouts(
+    painter: &egui::Painter,
+    view: &Viewport,
+    project: &impl Fn(Vec3) -> Option<Pos2>,
+    hover_pos: Option<Pos2>,
+    zoomed_out: bool,
+) {
+    let font_role = egui::FontId::monospace(9.5);
+    let font_name = egui::FontId::monospace(10.0);
+    for c in &view.callouts {
+        let Some(anchor) = project(c.position) else {
+            continue;
+        };
+        let hovered = hover_pos.is_some_and(|hp| hp.distance(anchor) <= 26.0);
+        let visible = match view.callout_mode {
+            ViewportCalloutMode::Off => false,
+            ViewportCalloutMode::Always => true,
+            ViewportCalloutMode::Auto => c.selected || hovered || zoomed_out || c.in_combat,
+        };
+        if !visible {
+            continue;
+        }
+        let accent = super::theme::signal_color(c.accent_rgb, 255);
+        let role_col = super::theme::signal_color(c.role_rgb, 255);
+        let bg = if c.selected || hovered {
+            super::theme::BG_CARD
+        } else {
+            super::theme::BG_GLASS
+        };
+        let border = if c.selected { accent } else { role_col };
+
+        let label_text = if hovered || c.selected {
+            format!("{} · {}", c.callsign, c.role_label)
+        } else {
+            c.callsign.clone()
+        };
+        let galley_name =
+            painter.layout_no_wrap(label_text, font_name.clone(), super::theme::TEXT_PRIMARY);
+        let galley_pip = painter.layout_no_wrap(
+            c.role_glyph.clone(),
+            font_role.clone(),
+            super::theme::BG_CARD,
+        );
+        let pip_w = (galley_pip.size().x + 6.0).max(13.0);
+        let total_w = pip_w + 5.0 + galley_name.size().x + 8.0;
+        let total_h = galley_name.size().y.max(13.0) + 4.0;
+        let top_left = Pos2::new(anchor.x - total_w * 0.5, anchor.y - total_h - 6.0);
+        let rect = Rect::from_min_size(top_left, egui::vec2(total_w, total_h));
+
+        painter.rect_filled(rect, 3.0, bg);
+        painter.rect_stroke(
+            rect,
+            3.0,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let pip_rect = Rect::from_min_size(
+            Pos2::new(rect.min.x + 2.0, rect.min.y + 2.0),
+            egui::vec2(pip_w, total_h - 4.0),
+        );
+        painter.rect_filled(pip_rect, 2.0, role_col);
+        painter.galley(
+            Pos2::new(
+                pip_rect.center().x - galley_pip.size().x * 0.5,
+                pip_rect.center().y - galley_pip.size().y * 0.5,
+            ),
+            galley_pip,
+            Color32::BLACK,
+        );
+        painter.galley(
+            Pos2::new(
+                pip_rect.max.x + 4.0,
+                rect.center().y - galley_name.size().y * 0.5,
+            ),
+            galley_name,
+            Color32::WHITE,
+        );
     }
 }

@@ -9,7 +9,7 @@ use lib_render_desc::{MaterialDef, SurfacePattern};
 
 #[test]
 fn gpu_vertex_and_material_packing_matches_wgsl_layouts() {
-    assert_eq!(VOXEL_VERTEX_STRIDE_BYTES, 40);
+    assert_eq!(VOXEL_VERTEX_STRIDE_BYTES, 44);
     assert_eq!(GPU_MATERIAL_STRIDE_U32 * 4, 48);
     assert_eq!(GPU_LIGHT_STRIDE_U32 * 4, 32);
     assert_eq!(FRAME_UNIFORM_U32_LEN * 4, 112);

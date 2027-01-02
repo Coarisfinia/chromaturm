@@ -5,23 +5,27 @@
 //! for fingers/toes at extreme macro zoom. Works identically on both `WgpuBackend` and
 //! `SoftwareRenderer` via [`DynamicVoxelMesh`].
 
+mod faceplate;
+mod glyphs;
 mod primitives;
+mod silhouette;
 
-pub use primitives::{push_primitive_desc, push_voxel_box};
+pub use primitives::{push_primitive_desc, push_voxel_box, push_voxel_box_tinted};
 
 use std::ops::Add;
 
 use chromaturm_core::VoxelMaterialId;
 use lib_render_desc::{
-    EffectMaterials, ExpressionVisual, FaceplateMood, HoloFaceplateState, PawnRigSnapshot,
-    PrimitiveShape, SocketId, VoxelPrefab, default_socket_layout,
+    EffectMaterials, ExpressionVisual, FaceplateMood, PawnRigSnapshot, PostureStyle, SocketId,
+    VoxelPrefab, default_socket_layout,
 };
 
-use super::PointLight;
 use super::entities::DynamicVoxelMesh;
 use super::math::Vec3f;
+use super::mesher::pack_vertex_tint;
 
-use self::primitives::push_oriented_primitive;
+use self::faceplate::{append_holo_faceplate, resolve_faceplate_visor_material};
+use self::silhouette::append_silhouette_geometry;
 
 /// Camera distance threshold beyond which tiny sub-pixel leaf digits (fingers/toes) are culled.
 pub const MACRO_LEAF_DIGIT_CULL_DISTANCE: f32 = 24.0;
@@ -38,15 +42,15 @@ pub struct RigEmitStats {
 
 /// Slice-agnostic material ID bindings resolved from the active prefab & palette effects.
 #[derive(Debug, Clone, Copy)]
-struct RigMaterialBindings {
-    body_primary: VoxelMaterialId,
-    limb_secondary: VoxelMaterialId,
-    visor_neutral: VoxelMaterialId,
-    visor_caffeinated: VoxelMaterialId,
-    visor_damaged: VoxelMaterialId,
-    visor_alert: VoxelMaterialId,
-    led_bright: VoxelMaterialId,
-    dermal_sheen: VoxelMaterialId,
+pub(super) struct RigMaterialBindings {
+    pub(super) body_primary: VoxelMaterialId,
+    pub(super) limb_secondary: VoxelMaterialId,
+    pub(super) visor_neutral: VoxelMaterialId,
+    pub(super) visor_caffeinated: VoxelMaterialId,
+    pub(super) visor_damaged: VoxelMaterialId,
+    pub(super) visor_alert: VoxelMaterialId,
+    pub(super) led_bright: VoxelMaterialId,
+    pub(super) dermal_sheen: VoxelMaterialId,
 }
 
 impl RigMaterialBindings {
@@ -82,7 +86,7 @@ impl RigMaterialBindings {
 }
 
 /// Emits a complete procedural pawn rig + OLED holo-faceplate + 3-tier dynamic socket
-/// attachments into `mesh` at world position `base`.
+/// attachments + silhouette & 3-color palette into `mesh` at world position `base`.
 pub fn append_procedural_pawn_rig(
     mesh: &mut DynamicVoxelMesh,
     base: Vec3f,
@@ -95,12 +99,27 @@ pub fn append_procedural_pawn_rig(
     let mats = RigMaterialBindings::from_prefab(prefab, effects);
     let mut stats = RigEmitStats::default();
     let has_nanomesh = rig.global_dermal_offset > 1e-4;
+    let sil = rig.silhouette.clamped();
+    let (posture_h, posture_w, head_shift) = match sil.posture {
+        PostureStyle::Standard => (1.0_f32, 1.0_f32, Vec3f::ZERO),
+        PostureStyle::SlouchedNetrunner => (0.96, 0.96, Vec3f::new(0.0, -0.05, 0.06)),
+        PostureStyle::BroadBruiser => (1.04, 1.14, Vec3f::new(0.0, 0.02, 0.0)),
+        PostureStyle::WiryRunner => (1.02, 0.88, Vec3f::ZERO),
+    };
+    let height_scale = (sil.height_scale * posture_h).clamp(0.88, 1.14);
+    let shoulder_scale = (sil.shoulder_scale * posture_w).clamp(0.82, 1.24);
+    let primary_tint = rig
+        .palette
+        .map_or(0, |p| pack_vertex_tint(p.primary, false));
+    let secondary_tint = rig
+        .palette
+        .map_or(0, |p| pack_vertex_tint(p.secondary, false));
+    let accent_emissive = rig.palette.map_or(0, |p| pack_vertex_tint(p.accent, true));
 
     for socket in SocketId::ALL {
         if !rig.is_socket_present(socket) {
             continue;
         }
-        // Optional 1-line sub-pixel leaf-socket culling for fingers/toes at extreme macro zoom.
         if cull_leaf_digits && socket.is_leaf_digit() {
             stats.leaf_digits_culled += 1;
             continue;
@@ -110,48 +129,86 @@ pub fn append_procedural_pawn_rig(
         }
 
         if socket == SocketId::HoloFaceplate {
-            append_holo_faceplate(mesh, base, rig, expression, mats, &mut stats);
+            append_holo_faceplate(
+                mesh,
+                base,
+                rig,
+                expression,
+                mats,
+                height_scale,
+                head_shift,
+                &mut stats,
+            );
             stats.sockets_emitted.push(socket);
             stats.faceplate_emitted = true;
             continue;
         }
-        // Option 2B: OLED faceplate covers front facial features; skip organic nose/mouth boxes
-        // while the faceplate is intact so the glowing visor stays clean and readable.
         if matches!(socket, SocketId::Nose | SocketId::Mouth) && rig.faceplate.intact {
             continue;
         }
 
         let layout = default_socket_layout(socket);
-        let origin = base.add(Vec3f::from(layout.origin));
-        let mut half = Vec3f::from(layout.half_extents);
+        let is_head_group = matches!(
+            socket,
+            SocketId::Head
+                | SocketId::LeftEar
+                | SocketId::RightEar
+                | SocketId::Nose
+                | SocketId::Mouth
+        );
+        let mut origin = Vec3f::new(
+            base.x
+                + layout.origin[0]
+                    * if socket == SocketId::LeftArm || socket == SocketId::RightArm {
+                        shoulder_scale
+                    } else {
+                        1.0
+                    },
+            base.y + layout.origin[1] * height_scale,
+            base.z + layout.origin[2],
+        );
+        if is_head_group {
+            origin = origin.add(head_shift);
+        }
+        let mut half = Vec3f::new(
+            layout.half_extents[0]
+                * if socket == SocketId::Torso {
+                    shoulder_scale
+                } else {
+                    1.0
+                },
+            layout.half_extents[1] * height_scale,
+            layout.half_extents[2],
+        );
         if socket.wears_outerwear() {
             let pad = rig.global_outerwear_offset.clamp(0.0, 0.05) * 0.65;
             half = Vec3f::new(half.x + pad, half.y, half.z + pad);
         }
 
         let hp_ratio = rig.socket_hp_ratio(socket);
-        let mat = match socket {
+        let (mat, tint) = match socket {
             SocketId::Torso
             | SocketId::Head
             | SocketId::LeftEar
             | SocketId::RightEar
             | SocketId::LeftFoot
-            | SocketId::RightFoot => mats.body_primary,
-            _ => mats.limb_secondary,
+            | SocketId::RightFoot => (mats.body_primary, primary_tint),
+            _ => (mats.limb_secondary, secondary_tint),
         };
 
-        push_voxel_box(
+        push_voxel_box_tinted(
             mesh,
             Vec3f::new(origin.x - half.x, origin.y - half.y, origin.z - half.z),
             Vec3f::new(origin.x + half.x, origin.y + half.y, origin.z + half.z),
             mat,
+            tint,
         );
         stats.sockets_emitted.push(socket);
         stats.primitive_count += 1;
 
         if socket == SocketId::Torso {
             let collar_mat = resolve_faceplate_visor_material(&rig.faceplate, expression, mats);
-            push_voxel_box(
+            push_voxel_box_tinted(
                 mesh,
                 Vec3f::new(
                     origin.x - half.x * 0.92,
@@ -164,6 +221,7 @@ pub fn append_procedural_pawn_rig(
                     origin.z + half.z + 0.015,
                 ),
                 collar_mat,
+                accent_emissive,
             );
             stats.primitive_count += 1;
         }
@@ -210,6 +268,17 @@ pub fn append_procedural_pawn_rig(
         }
     }
 
+    append_silhouette_geometry(
+        mesh,
+        base,
+        rig,
+        mats,
+        height_scale,
+        shoulder_scale,
+        head_shift,
+        &mut stats,
+    );
+
     for att in &rig.attachments {
         if !rig.is_socket_present(att.socket) {
             continue;
@@ -230,186 +299,23 @@ pub fn append_procedural_pawn_rig(
         FaceplateMood::Annoyed | FaceplateMood::Glitch
     );
     if show_alert && rig.is_socket_present(SocketId::Head) {
+        let top_y = 1.92 * height_scale;
         push_voxel_box(
             mesh,
-            base.add(Vec3f::new(-0.06, 1.92, -0.06)),
-            base.add(Vec3f::new(0.06, 2.04, 0.06)),
+            base.add(Vec3f::new(-0.06, top_y, -0.06)),
+            base.add(Vec3f::new(0.06, top_y + 0.12, 0.06)),
             mats.visor_alert,
         );
         push_voxel_box(
             mesh,
-            base.add(Vec3f::new(-0.06, 2.10, -0.06)),
-            base.add(Vec3f::new(0.06, 2.38, 0.06)),
+            base.add(Vec3f::new(-0.06, top_y + 0.18, -0.06)),
+            base.add(Vec3f::new(0.06, top_y + 0.46, 0.06)),
             mats.visor_alert,
         );
         stats.primitive_count += 2;
     }
 
     stats
-}
-
-fn resolve_faceplate_visor_material(
-    fp: &HoloFaceplateState,
-    expression: ExpressionVisual,
-    mats: RigMaterialBindings,
-) -> VoxelMaterialId {
-    if !fp.intact {
-        return mats.body_primary;
-    }
-    if fp.is_damaged() {
-        return mats.visor_damaged;
-    }
-    match expression {
-        ExpressionVisual::Annoyed | ExpressionVisual::CyberpsychosisTwitch => mats.visor_alert,
-        ExpressionVisual::Caffeinated => mats.visor_caffeinated,
-        ExpressionVisual::Exhausted => mats.visor_damaged,
-        ExpressionVisual::Happy | ExpressionVisual::Neutral => match fp.mood {
-            FaceplateMood::Caffeinated => mats.visor_caffeinated,
-            FaceplateMood::Annoyed | FaceplateMood::Glitch => mats.visor_alert,
-            FaceplateMood::Exhausted => mats.visor_damaged,
-            FaceplateMood::Happy | FaceplateMood::Neutral => mats.visor_neutral,
-        },
-    }
-}
-
-/// Renders the glowing OLED / Holo-Faceplate (Option 2B ONLY — zero organic eyes) with
-/// expressive geometric LED eye-bars, mood-driven mouth curve, damage crack, and glitch scanline.
-fn append_holo_faceplate(
-    mesh: &mut DynamicVoxelMesh,
-    base: Vec3f,
-    rig: &PawnRigSnapshot,
-    expression: ExpressionVisual,
-    mats: RigMaterialBindings,
-    stats: &mut RigEmitStats,
-) {
-    let fp = &rig.faceplate;
-    let layout = default_socket_layout(SocketId::HoloFaceplate);
-    let center = base.add(Vec3f::from(layout.origin));
-    let visor_mat = resolve_faceplate_visor_material(fp, expression, mats);
-
-    push_voxel_box(
-        mesh,
-        Vec3f::new(center.x - 0.21, center.y - 0.125, center.z - 0.045),
-        Vec3f::new(center.x + 0.21, center.y + 0.125, center.z + 0.015),
-        mats.body_primary,
-    );
-    push_voxel_box(
-        mesh,
-        Vec3f::new(center.x - 0.185, center.y - 0.10, center.z + 0.005),
-        Vec3f::new(center.x + 0.185, center.y + 0.10, center.z + 0.035),
-        visor_mat,
-    );
-    stats.primitive_count += 2;
-
-    if fp.intact {
-        let led_z0 = center.z + 0.034;
-        let led_z1 = center.z + 0.050;
-        let glitch_shift = if fp.is_glitching() { 0.028 } else { 0.0 };
-        let eye_h = if fp.is_caffeinated() || expression == ExpressionVisual::Caffeinated {
-            0.034
-        } else if matches!(expression, ExpressionVisual::Exhausted)
-            || fp.mood == FaceplateMood::Exhausted
-        {
-            0.012
-        } else {
-            0.022
-        };
-
-        let is_annoyed = matches!(
-            expression,
-            ExpressionVisual::Annoyed | ExpressionVisual::CyberpsychosisTwitch
-        ) || matches!(fp.mood, FaceplateMood::Annoyed | FaceplateMood::Glitch);
-        let eye_y = center.y + 0.030;
-        if is_annoyed {
-            push_oriented_primitive(
-                mesh,
-                Vec3f::new(center.x - 0.075 + glitch_shift, eye_y, led_z0 + 0.008),
-                [0.075, eye_h * 1.2, 0.018],
-                [0.0, 0.0, -0.28],
-                PrimitiveShape::Wedge,
-                mats.led_bright,
-            );
-            push_oriented_primitive(
-                mesh,
-                Vec3f::new(center.x + 0.075 - glitch_shift, eye_y, led_z0 + 0.008),
-                [0.075, eye_h * 1.2, 0.018],
-                [0.0, 0.0, 0.28],
-                PrimitiveShape::Wedge,
-                mats.led_bright,
-            );
-        } else {
-            push_voxel_box(
-                mesh,
-                Vec3f::new(center.x - 0.115 + glitch_shift, eye_y - eye_h, led_z0),
-                Vec3f::new(center.x - 0.035 + glitch_shift, eye_y + eye_h, led_z1),
-                mats.led_bright,
-            );
-            push_voxel_box(
-                mesh,
-                Vec3f::new(center.x + 0.035, eye_y - eye_h, led_z0),
-                Vec3f::new(center.x + 0.115, eye_y + eye_h, led_z1),
-                mats.led_bright,
-            );
-        }
-        stats.primitive_count += 2;
-
-        let curve = if is_annoyed { -0.8 } else { fp.mouth_curve() };
-        let mouth_y = center.y - 0.048;
-        let corner_dy = curve * 0.022;
-        push_voxel_box(
-            mesh,
-            Vec3f::new(center.x - 0.055, mouth_y - 0.010, led_z0),
-            Vec3f::new(center.x + 0.055, mouth_y + 0.010, led_z1),
-            mats.led_bright,
-        );
-        if corner_dy.abs() > 0.005 {
-            push_voxel_box(
-                mesh,
-                Vec3f::new(center.x - 0.095, mouth_y + corner_dy - 0.010, led_z0),
-                Vec3f::new(center.x - 0.055, mouth_y + corner_dy + 0.010, led_z1),
-                mats.led_bright,
-            );
-            push_voxel_box(
-                mesh,
-                Vec3f::new(center.x + 0.055, mouth_y + corner_dy - 0.010, led_z0),
-                Vec3f::new(center.x + 0.095, mouth_y + corner_dy + 0.010, led_z1),
-                mats.led_bright,
-            );
-            stats.primitive_count += 2;
-        }
-        stats.primitive_count += 1;
-
-        if fp.is_damaged() {
-            push_oriented_primitive(
-                mesh,
-                Vec3f::new(center.x + 0.03, center.y + 0.005, led_z1 + 0.004),
-                [0.024, 0.21, 0.016],
-                [0.0, 0.0, 0.55],
-                PrimitiveShape::Box,
-                mats.body_primary,
-            );
-            stats.primitive_count += 1;
-        }
-
-        if fp.is_glitching() {
-            push_voxel_box(
-                mesh,
-                Vec3f::new(center.x - 0.17, center.y - 0.012, led_z1 + 0.002),
-                Vec3f::new(center.x + 0.19, center.y + 0.006, led_z1 + 0.014),
-                mats.visor_alert,
-            );
-            stats.primitive_count += 1;
-        }
-
-        if mesh.lights.len() < 48 {
-            mesh.lights.push(PointLight {
-                position: Vec3f::new(center.x, center.y + 0.06, center.z + 0.36),
-                color: Vec3f::from(fp.visor_rgb()),
-                intensity: if fp.is_caffeinated() { 1.35 } else { 1.05 },
-                radius: 4.0,
-            });
-        }
-    }
 }
 
 #[cfg(test)]
