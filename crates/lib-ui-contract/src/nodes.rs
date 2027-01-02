@@ -305,7 +305,11 @@ impl UiNode {
                 out.push(tone.as_u8());
             }
             Self::Viewport(v) => {
-                let bytes = if v.accents.is_empty() && v.hints.is_empty() {
+                let bytes = if v.accents.is_empty()
+                    && v.hints.is_empty()
+                    && v.callouts.is_empty()
+                    && v.callout_mode == crate::viewport::ViewportCalloutMode::Auto
+                {
                     out.push(6);
                     postcard::to_allocvec(&(&v.points, &v.signals, v.context))
                 } else {

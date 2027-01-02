@@ -133,6 +133,7 @@ struct VoxelVertexIn {
     @location(2) uv: vec2<f32>,
     @location(3) ao: f32,
     @location(4) material_slot: u32,
+    @location(5) tint_packed: u32,
 }
 
 struct VoxelVertexOut {
@@ -142,6 +143,7 @@ struct VoxelVertexOut {
     @location(2) uv: vec2<f32>,
     @location(3) ao: f32,
     @location(4) @interpolate(flat) material_slot: u32,
+    @location(5) @interpolate(flat) tint_packed: u32,
 }
 
 @vertex
@@ -153,7 +155,13 @@ fn vs_voxel(in: VoxelVertexIn) -> VoxelVertexOut {
     out.uv = in.uv;
     out.ao = in.ao;
     out.material_slot = in.material_slot;
+    out.tint_packed = in.tint_packed;
     return out;
+}
+
+fn srgb_u8_to_linear(v: u32) -> f32 {
+    let s = f32(v & 255u) / 255.0;
+    return select(pow((s + 0.055) / 1.055, 2.4), s / 12.92, s <= 0.04045);
 }
 
 fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
@@ -173,11 +181,24 @@ fn shade_voxel_fragment(in: VoxelVertexOut) -> vec4<f32> {
     let edge_dist = min(edge_u, edge_v);
     let bevel = smoothstep(0.0, 0.065, edge_dist);
 
-    let base_albedo = def.albedo_roughness.rgb;
-    let emissive_color = def.emissive_strength.rgb;
-    let emissive_strength = def.emissive_strength.a;
+    var base_albedo = def.albedo_roughness.rgb;
+    var emissive_color = def.emissive_strength.rgb;
+    var emissive_strength = def.emissive_strength.a;
+    let tint_mode = (in.tint_packed >> 24u) & 255u;
+    if (tint_mode > 0u) {
+        let tint_rgb = vec3<f32>(
+            srgb_u8_to_linear(in.tint_packed),
+            srgb_u8_to_linear(in.tint_packed >> 8u),
+            srgb_u8_to_linear(in.tint_packed >> 16u),
+        );
+        base_albedo = tint_rgb;
+        if (tint_mode >= 2u) {
+            emissive_color = tint_rgb;
+            emissive_strength = max(emissive_strength, 2.4);
+        }
+    }
     let neon_white_mix = def.spec_params.z;
-    let pattern_id = u32(def.spec_params.w + 0.5);
+    let pattern_id = select(u32(def.spec_params.w + 0.5), 0u, tint_mode > 0u);
 
     var albedo = base_albedo;
     var spec_strength = def.spec_params.x;

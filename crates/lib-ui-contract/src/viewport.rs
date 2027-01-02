@@ -16,6 +16,32 @@ pub struct SignalArc {
     pub rgb: [u8; 3],
 }
 
+/// Toggleable visibility mode for world-space callsign + role pip overlays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewportCalloutMode {
+    /// Show on hover, selection, or zoomed-out combat / tower zoom.
+    #[default]
+    Auto,
+    /// Show for all visible pawns.
+    Always,
+    /// Hide all callsign + role pip overlays.
+    Off,
+}
+
+/// Subtle world-space callsign + open role pip pill projected above a pawn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PawnCallout {
+    pub id: EntityId,
+    pub position: Vec3,
+    pub callsign: String,
+    pub role_glyph: String,
+    pub role_label: String,
+    pub role_rgb: [u8; 3],
+    pub accent_rgb: [u8; 3],
+    pub selected: bool,
+    pub in_combat: bool,
+}
+
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
     pub accents: Vec<WorldAccent>,
@@ -23,6 +49,10 @@ pub struct Viewport {
     pub points: Vec<PickPoint>,
     pub signals: Vec<SignalArc>,
     pub context: Option<Vec3>,
+    #[serde(default)]
+    pub callouts: Vec<PawnCallout>,
+    #[serde(default)]
+    pub callout_mode: ViewportCalloutMode,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ViewportCmd {

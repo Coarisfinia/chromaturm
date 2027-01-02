@@ -12,6 +12,7 @@ lib-door-contract.workspace = true
 lib-factions-contract.workspace = true
 lib-intel-contract.workspace = true
 lib-firmware-contract.workspace = true
+lib-identity-contract.workspace = true
 lib-inventory-contract.workspace = true
 lib-jobs-contract.workspace = true
 lib-provenance-contract.workspace = true

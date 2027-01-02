@@ -6,7 +6,9 @@ members = [
     "crates/slice-combat",
     "crates/slice-intel",
     "crates/lib-i18n-contract",
+    "crates/lib-identity-contract",
     "crates/slice-i18n",
+    "crates/slice-pawn-identity",
     "crates/lib-common-sense-contract",
     "crates/lib-crypto",
     "crates/lib-disassembly-contract",
@@ -68,6 +70,7 @@ lib-intel-contract = { path = "crates/lib-intel-contract", version = "0.1.0" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 lib-i18n-contract = { path = "crates/lib-i18n-contract", version = "0.1.0" }
+lib-identity-contract = { path = "crates/lib-identity-contract", version = "0.1.0" }
 slice-stat-mood = { path = "crates/slice-stat-mood", version = "0.1.0" }
 slice-stat-thirst = { path = "crates/slice-stat-thirst", version = "0.1.0" }
 slice-coffee = { path = "crates/slice-coffee", version = "0.1.0" }

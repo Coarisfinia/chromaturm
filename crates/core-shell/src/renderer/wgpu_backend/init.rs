@@ -230,7 +230,7 @@ impl WgpuBackend {
             cache: None,
         });
 
-        const VOXEL_ATTRS: [wgpu::VertexAttribute; 5] = [
+        const VOXEL_ATTRS: [wgpu::VertexAttribute; 6] = [
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x3,
                 offset: 0,
@@ -255,6 +255,11 @@ impl WgpuBackend {
                 format: wgpu::VertexFormat::Uint32,
                 offset: 36,
                 shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 40,
+                shader_location: 5,
             },
         ];
 

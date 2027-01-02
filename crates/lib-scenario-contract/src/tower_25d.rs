@@ -2,6 +2,11 @@ use crate::{Actors, ScenarioHost};
 use crate::{tower_25d_street::*, tower_25d_voxels::*};
 use chromaturm_slice_sdk::*;
 use lib_disassembly_contract::{ASSEMBLY_XP, WRIST_TORCH_HP};
+use lib_identity_contract::CraftWorkshopFaceplateCmd;
+use lib_render_desc::{
+    FACEPLATE_MOD_ANTENNA_STUB, FACEPLATE_MOD_FARADAY_MESH, FACEPLATE_MOD_STATUS_LED_STRIP,
+    OledGlyph,
+};
 use lib_stat_contract::anatomy::tags as anatomy_tags;
 use lib_stat_contract::augment::*;
 use lib_stat_contract::tags::{HEALTH, TEMPO};
@@ -148,6 +153,17 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
         transform: Transform::from_xyz(8.5, 5., 2.),
         mesh: None,
     }));
+    // Identical pair of Megacorp Factory-Vat grunts patrolling the outer street (#68/#67).
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_pawn_identity:megacorp_vat_grunt".into(),
+        transform: Transform::from_xyz(26.0, 5.0, 2.6),
+        mesh: None,
+    }));
+    sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+        element_id: "slice_pawn_identity:megacorp_vat_grunt".into(),
+        transform: Transform::from_xyz(27.5, 5.0, 2.6),
+        mesh: None,
+    }));
     if acid_rain {
         // Acid puddles on the exposed rooftop terrace.
         sim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
@@ -246,6 +262,14 @@ pub fn tower(sim: &mut impl ScenarioHost, acid_rain: bool) -> Actors {
     for id in [ids[16], ids[17]] {
         sim.dispatch_contract_command(&lib_intel_contract::IntelCmd::Link(id, 2));
     }
+    sim.dispatch_contract_command(&CraftWorkshopFaceplateCmd {
+        crafter: runner_flat_left,
+        target: runner_ramen,
+        glyph: OledGlyph::ColonyCrest,
+        mod_flags: FACEPLATE_MOD_ANTENNA_STUB
+            | FACEPLATE_MOD_STATUS_LED_STRIP
+            | FACEPLATE_MOD_FARADAY_MESH,
+    });
     sim.dispatch_contract_command(
         &ApplyStatModifierCmd::new(
             runner_ramen,

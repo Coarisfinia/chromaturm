@@ -79,7 +79,26 @@ impl Slice for CombatSlice {
         q: &dyn WorldQuery,
         s: &mut dyn RawTypedStore,
     ) -> TickOutput {
-        self.run(tick, events, q, s)
+        let out = self.run(tick, events, q, s);
+        let mut active = std::collections::BTreeSet::new();
+        for m in &self.missions {
+            active.extend(m.squad.iter().copied());
+            if let lib_combat_contract::Target::Entity(e) = m.target {
+                active.insert(e);
+            }
+        }
+        if let Some((enemy, _, _)) = &self.alert {
+            active.insert(*enemy);
+        }
+        let snap = lib_combat_contract::ActiveCombatantsSnapshot { entities: active };
+        let prev = s
+            .get(lib_combat_contract::ACTIVE_COMBATANTS_KEY)
+            .ok()
+            .flatten();
+        if prev.as_ref() != Some(&snap) {
+            let _ = s.set(lib_combat_contract::ACTIVE_COMBATANTS_KEY, &snap);
+        }
+        out
     }
     fn save(&self) -> Result<Snapshot, SliceError> {
         postcard::to_allocvec(self)
