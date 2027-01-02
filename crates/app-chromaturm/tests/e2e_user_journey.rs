@@ -3592,7 +3592,17 @@ capabilities = ["fs:isolated"]
             let camera = sim.entities_with_tag("security_camera")[0];
             let lead = sim.entities_with_tag("team_lead")[0];
             let deck = sim.entities_with_tag("cyberdeck")[0];
-            sim.dispatch_contract_command(&SetStatCmd::new(deck, BANDWIDTH, 90.));
+            sim.dispatch_contract_command(
+                &lib_stat_contract::ApplyStatModifierCmd::new(
+                    deck,
+                    BANDWIDTH,
+                    "deck_overclock",
+                    50.,
+                    None,
+                    "slice-stat-baseline",
+                )
+                .with_max_delta(50.),
+            );
             for cmd in [
                 IntelCmd::Blind(camera),
                 IntelCmd::Spoof(camera),
@@ -3606,7 +3616,9 @@ capabilities = ["fs:isolated"]
                 let v = view(sim);
                 match cmd {
                     IntelCmd::Blind(_) => assert!(
-                        v.accents.iter().any(|a| matches!(a.shape, Accent::Burst)),
+                        v.accents.iter().any(|a| a.anchor
+                            == sim.entity_transform(camera).unwrap().position
+                            && matches!(a.shape, Accent::Burst)),
                         "{v:?}"
                     ),
                     IntelCmd::Spoof(_) => assert!(
@@ -3621,7 +3633,8 @@ capabilities = ["fs:isolated"]
                             .get(WORLDGEN_FOG_VISIBILITY_KEY)
                             .unwrap()
                             .unwrap()
-                            .is_voxel_revealed(VoxelPos::new(60, 14, 2))
+                            .is_voxel_revealed(VoxelPos::new(60, 14, 2)),
+                        "missing base intel {v:?}"
                     ),
                 }
             }
@@ -3823,6 +3836,39 @@ capabilities = ["fs:isolated"]
             let pawn = sim.entities_with_tag("ranged")[0];
             assert_ne!(front, pawn);
             let sentry = sim.entities_with_tag("sleeping")[0];
+            let garrison = sim
+                .store()
+                .get(lib_factions_contract::FACTIONS_SUMMARY_KEY)
+                .unwrap()
+                .unwrap()
+                .bases
+                .into_iter()
+                .find(|b| b.faction_id.0 == 1)
+                .unwrap()
+                .garrison_ids;
+            // The first sighting at the open door can already dispatch the
+            // garrison. The captive call must not duplicate those passengers.
+            let mut saw_callout = false;
+            let mut saw_passengers = false;
+            let mut observe_response = |sim: &Simulation| {
+                let mut anchor = sim.entity_transform(sentry).unwrap().position;
+                anchor.y += 1.4;
+                let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
+                saw_callout |= tree.panels.iter().flat_map(|p| &p.nodes).any(|n| {
+                    matches!(n, UiNode::Viewport(v) if v.accents.iter().any(|a|
+                        a.anchor == anchor && a.label == lib_i18n_contract::LocalizedText::key("intel.incoming").wire()))
+                });
+                let transit = sim
+                    .store()
+                    .get(lib_transit_contract::TRANSIT_SUMMARY_KEY)
+                    .unwrap()
+                    .unwrap();
+                saw_passengers |= transit.vehicles.iter().any(|v| {
+                    v.passenger_ids
+                        .iter()
+                        .any(|id| *id != sentry && garrison.contains(id))
+                });
+            };
             let evidence = lib_provenance_contract::entity_provenance_key(sentry);
             let stunned = |sim: &Simulation| {
                 sim.store().get(evidence).unwrap().is_some_and(|s| {
@@ -3844,6 +3890,7 @@ capabilities = ["fs:isolated"]
                 for _ in 0..3 {
                     door_scene.consumer.consume(sim.sim_tick());
                     assert_guests_active(sim);
+                    observe_response(sim);
                 }
                 let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
                 let action = tree
@@ -3870,6 +3917,7 @@ capabilities = ["fs:isolated"]
                 for _ in 0..80 {
                     door_scene.consumer.consume(sim.sim_tick());
                     assert_guests_active(sim);
+                    observe_response(sim);
                     if order == Order::TakePosition
                         && sim
                             .entity_transform(front)
@@ -3918,6 +3966,7 @@ capabilities = ["fs:isolated"]
             for _ in 0..4 {
                 door_scene.consumer.consume(sim.sim_tick());
                 assert_guests_active(sim);
+                observe_response(sim);
             }
             let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
             let controls: Vec<_> = tree
@@ -3937,13 +3986,39 @@ capabilities = ["fs:isolated"]
                 .iter()
                 .find(|c| matches!(c, IntelCmd::InstallJammer(_)))
                 .unwrap();
-            sim.dispatch_contract_command(jammer);
+            let projected = app_chromaturm::scene::project_hud(sim, None)
+                .unwrap()
+                .unwrap();
+            let label = projected
+                .panels
+                .iter()
+                .flat_map(|p| &p.nodes)
+                .find_map(|n| match n {
+                    UiNode::Button {
+                        label,
+                        action: UiAction::Dispatch(c),
+                    } if c.decode::<IntelCmd>().as_ref().ok() == Some(jammer) => Some(label),
+                    _ => None,
+                })
+                .unwrap();
+            let actions = chromaturm_shell::egui_hud::click_context_headless(
+                &projected,
+                &door_scene.camera,
+                label,
+            );
+            let [UiAction::Dispatch(clicked)] = actions.as_slice() else {
+                panic!("context click missed {label} {actions:?}")
+            };
+            let clicked = clicked.decode::<IntelCmd>().unwrap();
+            assert_eq!(&clicked, jammer);
+            sim.dispatch_contract_command(&clicked);
             for _ in 0..4 {
                 door_scene.consumer.consume(sim.sim_tick());
                 assert_guests_active(sim);
+                observe_response(sim);
             }
             let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
-            assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.accents.iter().any(|a|matches!(a.shape,lib_render_desc::Accent::Burst)))));
+            assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.accents.iter().any(|a|a.label==lib_i18n_contract::LocalizedText::key("intel.blocked").wire()&&matches!(a.shape,lib_render_desc::Accent::Burst)))));
             let IntelCmd::InstallJammer(zone) = *jammer else {
                 unreachable!()
             };
@@ -3951,35 +4026,17 @@ capabilities = ["fs:isolated"]
             for _ in 0..24 {
                 door_scene.consumer.consume(sim.sim_tick());
                 assert_guests_active(sim);
+                observe_response(sim);
             }
             let tree = sim.store().get(UI_TREE_KEY).unwrap().unwrap();
-            assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.accents.iter().any(|a|a.label=="BACKUP INBOUND"))),"No backup callout on blackout");
-            let garrison = sim
-                .store()
-                .get(lib_factions_contract::FACTIONS_SUMMARY_KEY)
-                .unwrap()
-                .unwrap()
-                .bases
-                .into_iter()
-                .find(|b| b.faction_id.0 == 1)
-                .unwrap()
-                .garrison_ids;
+            assert!(tree.panels.iter().flat_map(|p|&p.nodes).any(|n|matches!(n,UiNode::Viewport(v) if v.accents.iter().any(|a|["intel.alert","intel.incoming"].iter().any(|key|a.label==lib_i18n_contract::LocalizedText::key(key).wire())))),"No HQ report on blackout");
             for _ in 0..36 {
                 door_scene.consumer.consume(sim.sim_tick());
                 assert_guests_active(sim);
+                observe_response(sim);
             }
-            let transit = sim
-                .store()
-                .get(lib_transit_contract::TRANSIT_SUMMARY_KEY)
-                .unwrap()
-                .unwrap();
-            assert!(
-                transit.vehicles.iter().any(|v| v
-                    .passenger_ids
-                    .iter()
-                    .any(|id| *id != sentry && garrison.contains(id))),
-                "missing extraction passengers"
-            );
+            assert!(saw_callout, "no reinforcement callout on the sentry");
+            assert!(saw_passengers, "missing extraction passengers {garrison:?}");
         }
     }
 

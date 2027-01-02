@@ -36,8 +36,8 @@ pub(crate) fn draw(
         .filter_map(|p| Some((p, project(p.position)?)))
         .collect();
     let phase = ctx.input(|i| i.time as f32 * 1.6).fract();
-    let mut menus = 0;
-    for (index, (panel, view)) in panels.iter().enumerate() {
+
+    for (index, (_, view)) in panels.iter().enumerate() {
         for accent in &view.accents {
             if let Some(at) = project(accent.anchor) {
                 draw_accent(&painter, accent, at, phase, &project);
@@ -91,32 +91,35 @@ pub(crate) fn draw(
                 Stroke::new(2.0_f32, Color32::WHITE),
             );
         }
-        if let Some(mut pos) = view.context.and_then(project) {
-            pos.y += menus as f32;
-            menus += panel.nodes.len() * 23;
-            egui::Area::new(egui::Id::new(&panel.panel_id))
+        if index + 1 != panels.len() {
+            continue;
+        }
+        if let Some(pos) = panels.iter().find_map(|(_, v)| v.context.and_then(project)) {
+            egui::Area::new(egui::Id::new("world_context"))
                 .fixed_pos(pos)
                 .constrain_to(ctx.available_rect())
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        for (i, node) in panel.nodes.iter().skip(1).enumerate() {
-                            if let UiNode::Button { label, action } = node
-                                && {
+                        for (panel, v) in &panels {
+                            if v.context.is_none() {
+                                continue;
+                            }
+                            for (i, node) in panel.nodes.iter().skip(1).enumerate() {
+                                if let UiNode::Button { label, action } = node {
                                     let mut response = ui.button(label);
-                                    if let Some(hint) = view.hints.get(i).filter(|s| !s.is_empty())
-                                    {
+                                    if let Some(hint) = v.hints.get(i).filter(|s| !s.is_empty()) {
                                         response = response.on_hover_text(hint);
                                     }
-                                    response.clicked()
+                                    if response.clicked() {
+                                        actions.push(action.clone())
+                                    }
                                 }
-                            {
-                                actions.push(action.clone())
                             }
                         }
                     });
                 });
         }
-        if index + 1 != panels.len() || ctx.is_pointer_over_area() {
+        if ctx.is_pointer_over_area() {
             continue;
         }
         let (pointer, mods) = ctx.input(|i| (i.pointer.clone(), i.modifiers));
@@ -238,14 +241,19 @@ fn draw_accent(
             }
         }
         Accent::Cone { length } => {
-            let mut end = a.anchor;
-            end.x -= length;
-            end.y -= 2.4;
-            if let Some(b) = project(end) {
-                let c = Pos2::new(b.x, at.y + 6.);
-                let d = Pos2::new(b.x + at.distance(b) * 0.55, b.y);
+            let mut fan = vec![at];
+            for i in 0..=16 {
+                let angle = 0.65_f32.atan() + (i as f32 / 8. - 1.) * 0.8_f32.acos();
+                let mut end = a.anchor;
+                end.x -= angle.cos() * length;
+                end.y -= angle.sin() * length;
+                if let Some(edge) = project(end) {
+                    fan.push(edge);
+                }
+            }
+            if fan.len() > 2 {
                 p.add(egui::Shape::convex_polygon(
-                    vec![at, c, d],
+                    fan,
                     color(32),
                     Stroke::new(1_f32, color(145)),
                 ));

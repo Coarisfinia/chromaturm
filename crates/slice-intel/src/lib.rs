@@ -58,6 +58,10 @@ impl Slice for IntelSlice {
     fn contract_subscriptions(&self) -> &[ContractTopic] {
         const S: &[ContractTopic] = &[
             ContractTopic::of::<Incapacitated>(),
+            ContractTopic::of::<lib_firmware_contract::FirmwarePatchedEvent>(),
+            ContractTopic::of::<lib_inventory_contract::EntityLocationChangedEvent>(),
+            ContractTopic::of::<GuardReserved>(),
+            ContractTopic::of::<lib_transit_contract::TransitVehicleDispatchedEvent>(),
             ContractTopic::of::<lib_door_contract::DoorStateChangedEvent>(),
             ContractTopic::of::<RaidDispatchedEvent>(),
             ContractTopic::of::<NpcBoundaryCrossedEvent>(),

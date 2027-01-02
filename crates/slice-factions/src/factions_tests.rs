@@ -292,3 +292,45 @@ fn entity_despawn_prunes_npc_tiers_garrisons_and_captives() {
     assert_eq!(after.full_fidelity_npc_count, 0);
     assert_ne!(after.elbow_blade_holder, Some(victim));
 }
+
+#[test]
+fn call_reservation_precedes_concurrent_raid_and_is_not_reusable() {
+    let (mut sim, ids) = spawn_test_sim();
+    let faction_id = FactionId(91);
+    let base_id = FactionBaseId(10);
+    sim.dispatch_contract_command(&RegisterFactionCmd {
+        faction_id,
+        name: "Watch".into(),
+        kind: FactionKind::Gang,
+        initial_opinion: -60,
+        base_id: Some(base_id),
+    });
+    let p = VoxelPos::new(20, 4, 0);
+    sim.dispatch_contract_command(&RegisterFactionBaseCmd {
+        faction_id,
+        base_id,
+        bounds: BasePerimeterBounds::new(p, VoxelPos::new(30, 8, 5), p),
+        initial_hydration: BaseHydrationState::AbstractDormant,
+        garrison_ids: vec![ids[0]],
+        supplies: 4,
+        morale: 80,
+        raid_readiness: 90,
+    });
+    sim.sim_tick();
+    let reserve = lib_intel_contract::ReserveGuard {
+        pawn: ids[0],
+        ticket: 1,
+        base: base_id.0,
+    };
+    sim.dispatch_contract_command(&TriggerRaidCheckCmd {
+        target_pos: p,
+        force_dispatch: true,
+    });
+    sim.dispatch_contract_command(&reserve);
+    sim.sim_tick();
+    sim.dispatch_contract_command(&reserve);
+    sim.sim_tick();
+    let summary = sim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+    assert!(summary.base(base_id).unwrap().garrison_ids.is_empty());
+    assert_eq!(summary.faction(faction_id).unwrap().active_raid_count, 0);
+}

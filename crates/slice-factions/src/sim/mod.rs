@@ -293,6 +293,7 @@ impl Slice for FactionsSlice {
     fn published_contracts(&self) -> &[ContractTopic] {
         const PUBLISHED: &[ContractTopic] = &[
             ContractTopic::of::<FactionOpinionChangedEvent>(),
+            ContractTopic::of::<lib_intel_contract::GuardReserved>(),
             ContractTopic::of::<RaidDispatchedEvent>(),
             ContractTopic::of::<BreakoutCompletedEvent>(),
             ContractTopic::of::<BaseHydratedEvent>(),
@@ -304,6 +305,7 @@ impl Slice for FactionsSlice {
     fn handled_contract_commands(&self) -> &[ContractTopic] {
         const COMMANDS: &[ContractTopic] = &[
             ContractTopic::of_command::<RegisterFactionCmd>(),
+            ContractTopic::of_command::<lib_intel_contract::ReserveGuard>(),
             ContractTopic::of_command::<RegisterFactionBaseCmd>(),
             ContractTopic::of_command::<AdjustFactionOpinionCmd>(),
             ContractTopic::of_command::<TriggerRaidCheckCmd>(),
@@ -431,6 +433,20 @@ impl Slice for FactionsSlice {
             hydration::handle_demote_npc(&mut self.state, cmd, &mut out);
         }
 
+        for request in decode_contract_commands::<lib_intel_contract::ReserveGuard>(events)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(base) = self
+                .state
+                .bases
+                .get_mut(&lib_factions_contract::FactionBaseId(request.base))
+                && let Some(index) = base.garrison_ids.iter().position(|id| *id == request.pawn)
+            {
+                base.garrison_ids.remove(index);
+                out.push_contract_event(&lib_intel_contract::GuardReserved(request));
+            }
+        }
         // React to fog reveal / halo expansion events for lazy base hydration.
         let saw_fog_or_halo = !decode_contract_events::<FogRevealedEvent>(events).is_empty()
             || !decode_contract_events::<HaloBufferUpdatedEvent>(events).is_empty();

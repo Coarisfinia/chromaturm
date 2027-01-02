@@ -4,7 +4,7 @@ use lib_stat_contract::{ModifyStatCmd, tags::STABILITY};
 
 impl IntelSlice {
     fn enqueue(&mut self, f: &mut Frame<'_>, id: EntityId) {
-        if self.jobs.values().any(|&v| v == id) || self.muted.contains(&id) {
+        if !self.jobs.is_empty() || self.muted.contains(&id) {
             return;
         }
         let Some(p) = pos(f.q, id) else { return };
@@ -13,6 +13,7 @@ impl IntelSlice {
         };
         self.serial += 1;
         let job = 0x6640_0000_0000_0000 + self.serial;
+        self.pending.remove(&id);
         self.jobs.insert(job, id);
         f.out.push_contract_command(&AssignPawnJobCmd {
             pawn,
@@ -35,7 +36,7 @@ impl IntelSlice {
         self.calls.remove(&id);
         self.start(f, id, p, true);
         if self.zones.get(&zone).is_some_and(|z| z.policy) {
-            self.enqueue(f, id);
+            self.pending.insert(id);
         }
     }
     fn hack(&mut self, f: &mut Frame<'_>, id: EntityId, r: EntityId, cmd: IntelCmd) {
@@ -66,6 +67,7 @@ impl IntelSlice {
                         -BodyPartId::HoloFaceplate.max_hp(),
                     ));
                     self.muted.insert(id);
+                    self.tapped.remove(&id);
                     self.label(f, id, "intel.fried");
                 }
                 33..=65 => {
@@ -80,15 +82,26 @@ impl IntelSlice {
         match cmd {
             Scramble(_) => {
                 self.muted.insert(id);
+                self.tapped.remove(&id);
                 self.calls.remove(&id);
                 self.label(f, id, "intel.muted");
             }
             AllClear(_) => {
                 self.calls.remove(&id);
-                self.opinion(f, id, 15);
+                if self.cleared.insert(id)
+                    && let Some(&fid) = self.faction.get(&id)
+                    && let Some(record) = f.factions.faction(FactionId(fid))
+                    && record.opinion < 0
+                {
+                    self.opinion(f, id, record.opinion.saturating_neg().min(15));
+                }
                 self.label(f, id, "intel.clear");
             }
-            Tap(_) | Extract(_) => self.extract(f, id),
+            Tap(_) => {
+                self.tapped.insert(id);
+                self.extract(f, id);
+            }
+            Extract(_) => self.extract(f, id),
             Lure(_) => {
                 self.calls.remove(&id);
                 self.report(f, id, p, true);
@@ -144,6 +157,7 @@ impl IntelSlice {
                     pos: gap,
                     material: lib_render_desc::slots::MAT_CATWALK_GRATE,
                 }));
+                self.lining.insert(gap, z);
                 self.zones.entry(z).or_default().mesh = true;
             }
             InstallJammer(z) => {
@@ -156,7 +170,6 @@ impl IntelSlice {
                         mesh: None,
                     }));
                 }
-                self.zones.entry(z).or_default().jammer = true;
             }
             Power(z, on) => {
                 let a = self.zones.entry(z).or_default();
@@ -171,6 +184,7 @@ impl IntelSlice {
                     && let Some(r) = self.runner(f, p)
                 {
                     let spoof = matches!(cmd, Spoof(_));
+                    self.wake.insert((f.tick + 120, id));
                     self.cameras.insert(id, (f.tick + 120, spoof));
                     self.arc(
                         f,
@@ -195,7 +209,7 @@ impl IntelSlice {
                     return;
                 }
                 if matches!(cmd, Scramble(_)) {
-                    self.enqueue(f, id);
+                    self.pending.insert(id);
                 } else if let Some(p) = pos(f.q, id)
                     && let Some(r) = self.runner(f, p)
                 {
@@ -208,10 +222,13 @@ impl IntelSlice {
     pub(super) fn custody(&mut self, f: &mut Frame<'_>, events: &[CoreEvent]) {
         for ev in events {
             match ev {
-                CoreEvent::EntitySpawned(e) if f.q.entity_has_tag(e.entity, "signal_jammer") => {
-                    let z = room(f.q, e.transform.position);
-                    self.devices.insert(e.entity, z);
-                    self.zones.entry(z).or_default().jammer = true;
+                CoreEvent::VoxelChanged(e)
+                    if e.new_material != lib_render_desc::slots::MAT_CATWALK_GRATE =>
+                {
+                    if let Some(z) = self.lining.remove(&e.pos) {
+                        self.zones.entry(z).or_default().mesh = false;
+                        self.retry(f, z);
+                    }
                 }
                 CoreEvent::EntityDespawned(id) => {
                     if let Some(z) = self.devices.remove(id)
@@ -267,7 +284,9 @@ impl IntelSlice {
             .into_iter()
             .flatten()
         {
-            self.jobs.remove(&e.job_id.0);
+            if let Some(id) = self.jobs.remove(&e.job_id.0) {
+                self.pending.insert(id);
+            }
         }
         for e in decode_contract_events::<JobCompletedEvent>(events)
             .into_iter()
@@ -276,7 +295,20 @@ impl IntelSlice {
             if let Some(id) = self.jobs.remove(&e.job_id.0)
                 && self.captive.contains_key(&id)
             {
-                self.hack(f, id, e.pawn, Scramble(id));
+                if self.runner(f, pos(f.q, id).unwrap_or_default()) == Some(e.pawn) {
+                    self.hack(f, id, e.pawn, Scramble(id));
+                } else {
+                    self.pending.insert(id);
+                }
+            }
+        }
+
+        if self.jobs.is_empty() {
+            for id in self.pending.clone() {
+                self.enqueue(f, id);
+                if !self.jobs.is_empty() {
+                    break;
+                }
             }
         }
     }

@@ -13,6 +13,7 @@ path = "src/main.rs"
 lib-i18n-contract.workspace = true
 chromaturm-slice-sdk.workspace = true
 lib-factions-contract.workspace = true
+lib-intel-contract.workspace = true
 lib-provenance-contract.workspace = true
 lib-render-desc.workspace = true
 lib-stat-contract.workspace = true

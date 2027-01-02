@@ -226,5 +226,53 @@ fn draw_side_dock(
         });
 }
 
+/// Resolve a contextual button through layout and pointer hit testing in a headless HUD.
+pub fn click_context_headless(
+    tree: &UiTree,
+    camera: &crate::renderer::Camera,
+    label: &str,
+) -> Vec<UiAction> {
+    let ctx = egui::Context::default();
+    let mut actions = Vec::new();
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 720.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                actions = draw_ui_tree(ctx, tree);
+                viewport::draw(ctx, tree, camera, &mut actions);
+            },
+        )
+    };
+    // Floating areas measure once before constraining their final position.
+    let _ = frame(vec![]);
+    let _ = frame(vec![]);
+    let output = frame(vec![]);
+    let Some(pos) = output.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+        _ => None,
+    }) else {
+        return vec![];
+    };
+    for pressed in [true, false] {
+        let _ = frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]);
+    }
+    actions
+}
+
 #[cfg(test)]
 mod tests;

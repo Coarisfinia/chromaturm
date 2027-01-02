@@ -3091,6 +3091,7 @@ dependencies = [
  "chromaturm-slice-sdk",
  "lib-factions-contract",
  "lib-i18n-contract",
+ "lib-intel-contract",
  "lib-provenance-contract",
  "lib-render-desc",
  "lib-stat-contract",

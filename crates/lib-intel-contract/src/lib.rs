@@ -55,3 +55,25 @@ contract!(
     "chromaturm:intel/incapacitated@0.1.0",
     "incapacitated:v1:id,lethal,faction?"
 );
+
+/// Transfer one garrison member to a response before raid selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReserveGuard {
+    pub base: u64,
+    pub pawn: EntityId,
+    pub ticket: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardReserved(pub ReserveGuard);
+contract!(
+    ReserveGuard,
+    SliceContractCommand,
+    "chromaturm:intel/reserve-guard@0.1.0",
+    "reserve-guard:v1:base,pawn,ticket"
+);
+contract!(
+    GuardReserved,
+    SliceContractEvent,
+    "chromaturm:intel/guard-reserved@0.1.0",
+    "guard-reserved:v1:base,pawn,ticket"
+);

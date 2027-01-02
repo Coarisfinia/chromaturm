@@ -23,7 +23,7 @@ impl IntelSlice {
             ..Default::default()
         };
         for (&id, c) in &self.calls {
-            if let Some(p) = pos(f.q, id) {
+            if let Some(p) = self.position(f.q, id) {
                 v.accents.push(WorldAccent {
                     anchor: head(p),
                     shape: Accent::TwoFingersToEar {
@@ -32,7 +32,7 @@ impl IntelSlice {
                     rgb: [255, 190, 40],
                     label: text("intel.call"),
                 });
-                if let Some(a) = c.runner.and_then(|r| pos(f.q, r)) {
+                if let Some(a) = c.runner.and_then(|r| self.position(f.q, r)) {
                     v.signals.push(SignalArc {
                         from: head(a),
                         to: head(p),
@@ -42,7 +42,7 @@ impl IntelSlice {
             }
         }
         for (&id, (_, key)) in &self.labels {
-            if let Some(p) = pos(f.q, id) {
+            if let Some(p) = self.position(f.q, id) {
                 v.accents.push(WorldAccent {
                     anchor: if self.cameras.contains_key(&id) {
                         p
@@ -60,9 +60,8 @@ impl IntelSlice {
             }
         }
         for (&id, &(until, spoof)) in &self.cameras {
-            if let Some(p) = pos(f.q, id) {
-                let dark = self.zones.get(&room(f.q, p)).is_some_and(|z| z.blackout)
-                    || until > f.tick && !spoof;
+            if let Some(p) = self.position(f.q, id) {
+                let dark = self.unpowered.contains(&id) || until > f.tick && !spoof;
                 v.points.push(PickPoint {
                     id,
                     position: p,
@@ -74,7 +73,9 @@ impl IntelSlice {
                     shape: if dark {
                         Accent::Burst
                     } else {
-                        Accent::Cone { length: 4. }
+                        Accent::Cone {
+                            length: CAMERA_RANGE,
+                        }
                     },
                     rgb: if dark {
                         [95, 105, 125]
@@ -89,7 +90,10 @@ impl IntelSlice {
         }
         let mut nodes = vec![];
         if let Some((entity, p)) = self.context {
-            let z = room(f.q, entity.and_then(|id| pos(f.q, id)).unwrap_or(p));
+            let z = room(
+                f.q,
+                entity.and_then(|id| self.position(f.q, id)).unwrap_or(p),
+            );
             let zone = self.zones.get(&z);
             let mut hint = String::new();
             if let Some(id) = entity {
@@ -97,14 +101,17 @@ impl IntelSlice {
                     nodes.push(UiPanelProjection::button("intel.blind", Blind(id)));
                     nodes.push(UiPanelProjection::button("intel.spoof", Spoof(id)));
                 } else if !self.muted.contains(&id) {
-                    hint = pos(f.q, id).and_then(|a| self.runner(f, a)).map_or_else(
-                        || text("intel.range"),
-                        |r| {
-                            LocalizedText::key("intel.odds")
-                                .arg("chance", self.odds(f, id, r))
-                                .wire()
-                        },
-                    );
+                    hint = self
+                        .position(f.q, id)
+                        .and_then(|a| self.runner(f, a))
+                        .map_or_else(
+                            || text("intel.range"),
+                            |r| {
+                                LocalizedText::key("intel.odds")
+                                    .arg("chance", self.odds(f, id, r))
+                                    .wire()
+                            },
+                        );
                     if self.contacts.contains(&id) || f.q.entity_has_tag(id, "team_lead") {
                         nodes.push(UiPanelProjection::button("intel.extract", Extract(id)));
                     }

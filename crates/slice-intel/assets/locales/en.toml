@@ -25,3 +25,4 @@
 "intel.outage" = "Cut power"
 "intel.range" = "Netrunner out of range"
 "intel.odds" = "{chance}% success · Failure risks faceplate damage, instability, or an HQ alert"
+"intel.raid" = "Wiretap · Raid dispatched"
