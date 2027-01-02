@@ -307,3 +307,65 @@ fn skyline_region_in_chunk_y0_reports_skyline_stratum() {
     assert_eq!(meta.primary_biome_id, TEST_SKYLINE.id());
     assert_eq!(meta.stratum, StratumLayer::Skyline);
 }
+
+#[test]
+fn exodus_superflat_and_city_transfer_landing_modes() {
+    use lib_worldgen_contract::{
+        DEFAULT_ROOFTOP_LANDING_Y, DEFAULT_ROOFTOP_PAD_MATERIAL, DEFAULT_SUPERFLAT_STONE_MATERIAL,
+        DEFAULT_SUPERFLAT_SURFACE_MATERIAL, SetWorldGenModeCmd, WorldGenMode,
+    };
+
+    // 1. Different Planet: Minecraft Superflat-style flat plains with infinite stone downwards.
+    let mut sim = Simulation::new(SimulationConfig::default());
+    sim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(9001))))
+        .unwrap();
+    sim.dispatch_contract_command(&SetWorldGenModeCmd::planetary_superflat(0));
+    sim.dispatch_contract_command(&GenerateRegionCmd::new(
+        VoxelPos::new(-4, -8, 0),
+        VoxelPos::new(4, 4, 2),
+    ));
+    sim.sim_tick();
+
+    let summary = sim.store().get(WORLDGEN_STATUS_KEY).unwrap().unwrap();
+    assert_eq!(summary.mode, WorldGenMode::PlanetarySuperflat);
+    assert_eq!(
+        sim.voxels().get(VoxelPos::new(0, 0, 1)),
+        DEFAULT_SUPERFLAT_SURFACE_MATERIAL
+    );
+    assert_eq!(
+        sim.voxels().get(VoxelPos::new(0, -7, 1)),
+        DEFAULT_SUPERFLAT_STONE_MATERIAL
+    );
+    assert_eq!(sim.voxels().get(VoxelPos::new(0, 3, 1)), 0);
+
+    // 2. Different City (100 km away): fresh city seed + neutral Megacorp rooftop landing pad.
+    register_test_biomes(&mut sim);
+    sim.dispatch_contract_command(&SetWorldGenModeCmd::city_transfer_landing(
+        DEFAULT_ROOFTOP_LANDING_Y,
+    ));
+    sim.dispatch_contract_command(&GenerateRegionCmd::new(
+        VoxelPos::new(-6, DEFAULT_ROOFTOP_LANDING_Y - 2, 0),
+        VoxelPos::new(6, DEFAULT_ROOFTOP_LANDING_Y + 4, 2),
+    ));
+    sim.sim_tick();
+
+    let city_summary = sim.store().get(WORLDGEN_STATUS_KEY).unwrap().unwrap();
+    assert_eq!(city_summary.mode, WorldGenMode::CityTransferLanding);
+    assert_eq!(
+        sim.voxels()
+            .get(VoxelPos::new(0, DEFAULT_ROOFTOP_LANDING_Y, 1)),
+        DEFAULT_ROOFTOP_PAD_MATERIAL
+    );
+    assert_eq!(
+        sim.voxels()
+            .get(VoxelPos::new(0, DEFAULT_ROOFTOP_LANDING_Y + 1, 1)),
+        0
+    );
+
+    // Save/load preserves WorldGenMode cleanly.
+    let saved = sim.capture_save_snapshot();
+    let blob = saved.slice_snapshots.get("slice-worldgen").unwrap().clone();
+    let mut restored = WorldgenSlice::new(WorldSeed(1));
+    restored.load(blob).unwrap();
+    assert_eq!(restored.mode(), WorldGenMode::CityTransferLanding);
+}

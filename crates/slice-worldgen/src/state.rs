@@ -2,15 +2,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chromaturm_slice_sdk::{ChunkCoord, CodecError, SliceError, Snapshot, VoxelPos};
+use chromaturm_slice_sdk::{
+    ChunkCoord, CodecError, SliceError, Snapshot, VoxelMaterialId, VoxelPos,
+};
 use lib_worldgen_contract::codec::{
     ByteReader, write_chunk_coord, write_i32, write_u16, write_u32, write_u64,
 };
 use lib_worldgen_contract::{
-    BiomeId, BiomeSpec, FOG_CELL_SIZE, PrefabId, RoomPrefabDesc, StratumLayer, WorldSeed,
+    BiomeId, BiomeSpec, DEFAULT_SUPERFLAT_STONE_MATERIAL, DEFAULT_SUPERFLAT_SURFACE_MATERIAL,
+    DEFAULT_SUPERFLAT_SURFACE_Y, FOG_CELL_SIZE, PrefabId, RoomPrefabDesc, StratumLayer,
+    WorldGenMode, WorldSeed,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
+const LEGACY_SNAPSHOT_VERSION_V1: u32 = 1;
 const MAX_SNAPSHOT_BIOMES: usize = 512;
 const MAX_SNAPSHOT_PREFABS: usize = 512;
 const MAX_SNAPSHOT_CHUNKS: usize = 65_536;
@@ -51,6 +56,13 @@ pub struct GeneratedChunkRecord {
 #[derive(Debug, Clone)]
 pub struct WorldgenState {
     pub seed: WorldSeed,
+    pub mode: WorldGenMode,
+    pub surface_y: i32,
+    pub surface_material: VoxelMaterialId,
+    pub subsurface_material: VoxelMaterialId,
+    /// When `true` (after an Exodus world transition), air voxels (`0`) are explicitly written
+    /// so previous-world solid blocks do not float in the new world's open sky/clearance.
+    pub force_clear_air: bool,
     pub biomes: BTreeMap<BiomeId, BiomeSpec>,
     pub prefabs: BTreeMap<PrefabId, RoomPrefabDesc>,
     pub generated_chunks: BTreeMap<ChunkCoord, GeneratedChunkRecord>,
@@ -73,6 +85,11 @@ impl WorldgenState {
     pub fn new(seed: WorldSeed) -> Self {
         Self {
             seed,
+            mode: WorldGenMode::CyberpunkCity,
+            surface_y: DEFAULT_SUPERFLAT_SURFACE_Y,
+            surface_material: DEFAULT_SUPERFLAT_SURFACE_MATERIAL,
+            subsurface_material: DEFAULT_SUPERFLAT_STONE_MATERIAL,
+            force_clear_air: false,
             biomes: BTreeMap::new(),
             prefabs: BTreeMap::new(),
             generated_chunks: BTreeMap::new(),
@@ -137,21 +154,28 @@ impl WorldgenState {
             write_i32(&mut out, cell.cell_y);
         }
 
+        out.push(self.mode.as_u8());
+        write_i32(&mut out, self.surface_y);
+        write_u16(&mut out, self.surface_material);
+        write_u16(&mut out, self.subsurface_material);
+
         Ok(Snapshot::new(SNAPSHOT_VERSION, out))
     }
 
     pub fn decode_snapshot(&mut self, snapshot: Snapshot) -> Result<(), SliceError> {
-        if snapshot.schema_version != SNAPSHOT_VERSION {
+        if snapshot.schema_version != SNAPSHOT_VERSION
+            && snapshot.schema_version != LEGACY_SNAPSHOT_VERSION_V1
+        {
             return Err(SliceError::new(format!(
                 "unsupported slice-worldgen snapshot version {}",
                 snapshot.schema_version
             )));
         }
-        decode_payload(&snapshot.payload).map(|restored| *self = restored)
+        decode_payload(&snapshot.payload, snapshot.schema_version).map(|restored| *self = restored)
     }
 }
 
-fn decode_payload(bytes: &[u8]) -> Result<WorldgenState, SliceError> {
+fn decode_payload(bytes: &[u8], version: u32) -> Result<WorldgenState, SliceError> {
     let map_err = |e: CodecError| SliceError::new(format!("corrupt slice-worldgen snapshot: {e}"));
     let mut r = ByteReader::new(bytes);
 
@@ -224,6 +248,13 @@ fn decode_payload(bytes: &[u8]) -> Result<WorldgenState, SliceError> {
             .insert(FogCellCoord { cell_x, cell_y });
     }
     state.rebuild_halo_from_revealed();
+
+    if version >= SNAPSHOT_VERSION {
+        state.mode = WorldGenMode::from_u8(r.read_u8().map_err(map_err)?).map_err(map_err)?;
+        state.surface_y = r.read_i32().map_err(map_err)?;
+        state.surface_material = r.read_u16().map_err(map_err)?;
+        state.subsurface_material = r.read_u16().map_err(map_err)?;
+    }
 
     r.finish().map_err(map_err)?;
     state.dirty_summary = true;

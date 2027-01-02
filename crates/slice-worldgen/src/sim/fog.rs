@@ -190,6 +190,7 @@ pub fn flush_store_snapshots(state: &mut WorldgenState, store: &mut dyn RawTyped
     if state.dirty_summary {
         let summary = WorldgenSummarySnapshot {
             seed: state.seed,
+            mode: state.mode,
             registered_biomes: state.biomes.len() as u32,
             registered_prefabs: state.prefabs.len() as u32,
             generated_chunks: state.generated_chunks.len() as u32,

@@ -1,0 +1,29 @@
+[package]
+name = "slice-story"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Uniform vertical slice implementing Overarching Story & City Ecology: Megacorp basement fabrication vats, soft-cap proxy wars, Zero-Day Firmware Recall & multi-world Exodus (GitHub Issue #67)"
+
+[[bin]]
+name = "slice_story"
+path = "src/main.rs"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-factions-contract.workspace = true
+lib-firmware-contract.workspace = true
+lib-i18n-contract.workspace = true
+lib-identity-contract.workspace = true
+lib-inventory-contract.workspace = true
+lib-provenance-contract.workspace = true
+lib-stat-contract.workspace = true
+lib-story-contract.workspace = true
+lib-ui-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[dev-dependencies]
+chromaturm-core.workspace = true
+
+[lints]
+workspace = true
