@@ -4288,13 +4288,18 @@ capabilities = ["fs:isolated"]
             linked_tube_network: Some(1),
             linked_megacorp: None,
         });
+        let bounty1_faceplate = t2_snap
+            .bounty(BountyId::new(1))
+            .expect("starter call-in bounty must exist")
+            .target_faceplate_id
+            .clone();
         fsim.dispatch_contract_command(&SubmitBountyAtKioskCmd {
             bounty_id: BountyId::new(1),
             kiosk_id,
             claimant_id: persistent_raider,
             target_pawn: starter_blade_pawn,
             delivered_alive: true,
-            scanned_faceplate_id: Some("fp-starter".into()),
+            scanned_faceplate_id: Some(bounty1_faceplate),
             proof_of_kill_entity: None,
         });
         fsim.dispatch_contract_command(&GenerateMegacorpWorldCmd {
