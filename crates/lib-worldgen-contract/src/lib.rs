@@ -39,6 +39,7 @@ pub const MAX_PREFAB_DIM: u8 = 24;
 pub mod codec;
 mod commands;
 mod events;
+mod mode;
 mod prefab;
 mod types;
 
@@ -50,6 +51,11 @@ pub use commands::{
 pub use events::{
     ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent, FogVisibilitySnapshot,
     HaloBufferSnapshot, HaloBufferUpdatedEvent, WorldgenSummarySnapshot,
+};
+pub use mode::{
+    DEFAULT_ROOFTOP_LANDING_Y, DEFAULT_ROOFTOP_PAD_MATERIAL, DEFAULT_SUPERFLAT_STONE_MATERIAL,
+    DEFAULT_SUPERFLAT_SURFACE_MATERIAL, DEFAULT_SUPERFLAT_SURFACE_Y, SetWorldGenModeCmd,
+    WorldGenMode, WorldGenModeChangedEvent,
 };
 pub use prefab::{
     PrefabId, PrefabKey, PrefabMarker, PrefabMarkerKind, PrefabTag, PrefabVoxel, RoomPrefabDesc,

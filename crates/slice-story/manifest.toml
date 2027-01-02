@@ -1,0 +1,26 @@
+mount_order = 280
+id = "slice-story"
+version = "0.1.0"
+description = "Overarching story & city ecology: Megacorp basement fabrication vats, soft-cap proxy wars, Zero-Day Firmware Recall & multi-world Exodus"
+wasm = "slice.wasm"
+capabilities = ["fs:isolated"]
+
+[[elements]]
+id = "slice_story:fabrication_vat"
+tags = ["fabrication_vat", "megacorp_basement", "powered_electronic"]
+fallbacks = ["tag:powered_electronic", "core:prop_static"]
+
+[[elements]]
+id = "slice_story:broadcast_spire"
+tags = ["broadcast_spire", "rooftop_relay", "powered_electronic"]
+fallbacks = ["tag:powered_electronic", "core:prop_static"]
+
+[[elements]]
+id = "slice_story:orbital_shuttle"
+tags = ["orbital_shuttle", "sky_liner", "rooftop_vehicle"]
+fallbacks = ["core:prop_static"]
+
+[[elements]]
+id = "slice_story:root_signing_key"
+tags = ["root_signing_key", "keystick", "encrypted_data"]
+fallbacks = ["core:item_generic"]

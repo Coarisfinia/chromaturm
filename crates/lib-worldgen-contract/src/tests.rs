@@ -6,9 +6,10 @@ use crate::{
     AmbientHazardKind, BiomeSpec, ChunkGeneratedEvent, ChunkWorldgenSnapshot, FogRevealedEvent,
     GenerateRegionCmd, MarkChunkModifiedCmd, PrefabMarker, PrefabMarkerKind, PrefabVoxel,
     PrefabWeight, RegisterBiomeCmd, RegisterPrefabCmd, RevealFogCmd, RoomPrefabDesc,
-    SetWorldSeedCmd, StratumLayer, UnregisterBiomeCmd, UnregisterPrefabCmd, WorldSeed,
-    WorldgenSummarySnapshot, chunk_coord_for_voxel, chunk_metadata_key, chunk_origin_voxel,
-    define_biome_tag, define_prefab_tag,
+    SetWorldGenModeCmd, SetWorldSeedCmd, StratumLayer, UnregisterBiomeCmd, UnregisterPrefabCmd,
+    WorldGenMode, WorldGenModeChangedEvent, WorldSeed, WorldgenSummarySnapshot,
+    chunk_coord_for_voxel, chunk_metadata_key, chunk_origin_voxel, define_biome_tag,
+    define_prefab_tag,
 };
 
 define_biome_tag!(pub struct TestUndercity = "test:undercity", const TEST_UNDERCITY);
@@ -154,6 +155,7 @@ fn contract_commands_and_events_roundtrip_wire_encoding() {
 
     let summary = WorldgenSummarySnapshot {
         seed: WorldSeed(99),
+        mode: WorldGenMode::PlanetarySuperflat,
         registered_biomes: 9,
         registered_prefabs: 5,
         generated_chunks: 4,
@@ -163,6 +165,22 @@ fn contract_commands_and_events_roundtrip_wire_encoding() {
     assert_eq!(
         WorldgenSummarySnapshot::decode(&summary.encode()).unwrap(),
         summary
+    );
+
+    let mode_cmd = SetWorldGenModeCmd::planetary_superflat(0);
+    assert_eq!(
+        SetWorldGenModeCmd::decode_contract(&mode_cmd.encode_contract()).unwrap(),
+        mode_cmd
+    );
+    let mode_ev = WorldGenModeChangedEvent {
+        mode: WorldGenMode::CityTransferLanding,
+        seed: WorldSeed(99),
+        surface_y: 20,
+        landing_pos: VoxelPos::new(0, 21, 2),
+    };
+    assert_eq!(
+        WorldGenModeChangedEvent::decode_contract(&mode_ev.encode_contract()).unwrap(),
+        mode_ev
     );
 
     let chunk_snap = ChunkWorldgenSnapshot {

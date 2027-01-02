@@ -15,8 +15,9 @@ use chromaturm_slice_sdk::{
 use lib_door_contract::{DOORS_SUMMARY_KEY, RevealZoneBounds};
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, GenerateRegionCmd, MarkChunkModifiedCmd, PrefabId, RegisterBiomeCmd,
-    RegisterPrefabCmd, RevealFogCmd, RevealZoneCmd, RoomPrefabDesc, SetWorldSeedCmd,
-    UnregisterBiomeCmd, UnregisterPrefabCmd, WorldSeed, chunk_coord_for_voxel,
+    RegisterPrefabCmd, RevealFogCmd, RevealZoneCmd, RoomPrefabDesc, SetWorldGenModeCmd,
+    SetWorldSeedCmd, UnregisterBiomeCmd, UnregisterPrefabCmd, WorldGenMode,
+    WorldGenModeChangedEvent, WorldSeed, chunk_coord_for_voxel,
 };
 
 mod sim;
@@ -51,6 +52,10 @@ impl WorldgenSlice {
 
     pub const fn seed(&self) -> WorldSeed {
         self.state.seed
+    }
+
+    pub const fn mode(&self) -> WorldGenMode {
+        self.state.mode
     }
 
     pub fn biome_count(&self) -> usize {
@@ -107,6 +112,7 @@ impl Slice for WorldgenSlice {
     fn handled_contract_commands(&self) -> &[ContractTopic] {
         const COMMANDS: &[ContractTopic] = &[
             ContractTopic::of_command::<SetWorldSeedCmd>(),
+            ContractTopic::of_command::<SetWorldGenModeCmd>(),
             ContractTopic::of_command::<RegisterBiomeCmd>(),
             ContractTopic::of_command::<UnregisterBiomeCmd>(),
             ContractTopic::of_command::<RegisterPrefabCmd>(),
@@ -147,7 +153,7 @@ impl Slice for WorldgenSlice {
             self.state.last_suppress_tick = None;
         }
 
-        // 1. Apply seed, biome, prefab, and modified-chunk administrative commands first.
+        // 1. Apply seed, mode, biome, prefab, and modified-chunk administrative commands first.
         for cmd in decode_contract_commands::<SetWorldSeedCmd>(events)
             .into_iter()
             .flatten()
@@ -156,6 +162,32 @@ impl Slice for WorldgenSlice {
                 self.state.seed = cmd.seed;
                 self.state.dirty_summary = true;
             }
+        }
+
+        for cmd in decode_contract_commands::<SetWorldGenModeCmd>(events)
+            .into_iter()
+            .flatten()
+        {
+            self.state.mode = cmd.mode;
+            self.state.surface_y = cmd.surface_y;
+            self.state.surface_material = cmd.surface_material;
+            self.state.subsurface_material = cmd.subsurface_material;
+            if cmd.reset_generated_chunks {
+                self.state.generated_chunks.clear();
+                self.state.modified_chunks.clear();
+                self.state.revealed_fog_cells.clear();
+                self.state.halo_fog_cells.clear();
+                self.state.dirty_chunks.clear();
+                self.state.force_clear_air = true;
+            }
+            self.state.dirty_summary = true;
+            let landing_pos = VoxelPos::new(0, cmd.surface_y.saturating_add(1), 2);
+            out.push_contract_event(&WorldGenModeChangedEvent {
+                mode: cmd.mode,
+                seed: self.state.seed,
+                surface_y: cmd.surface_y,
+                landing_pos,
+            });
         }
 
         for cmd in decode_contract_commands::<RegisterBiomeCmd>(events)

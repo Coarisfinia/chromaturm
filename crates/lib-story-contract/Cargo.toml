@@ -1,0 +1,14 @@
+[package]
+name = "lib-story-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Tier 3 / Tier 4 contract library for Overarching Story & City Ecology: Megacorp basement fabrication vats, soft-cap proxy wars, Zero-Day Firmware Recall & multi-world Exodus (GitHub Issue #67)"
+
+[dependencies]
+chromaturm-slice-sdk.workspace = true
+lib-factions-contract.workspace = true
+lib-worldgen-contract.workspace = true
+
+[lints]
+workspace = true

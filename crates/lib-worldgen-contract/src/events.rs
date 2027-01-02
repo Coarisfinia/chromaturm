@@ -7,7 +7,7 @@ use chromaturm_slice_sdk::{
 use crate::codec::{
     ByteReader, write_chunk_coord, write_i32, write_u16, write_u32, write_u64, write_voxel_pos,
 };
-use crate::{BiomeId, FOG_CELL_SIZE, StratumLayer, WorldSeed};
+use crate::{BiomeId, FOG_CELL_SIZE, StratumLayer, WorldGenMode, WorldSeed};
 
 /// Published on the Central Event Bus whenever `slice-worldgen` generates a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +105,7 @@ impl SliceContractEvent for FogRevealedEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WorldgenSummarySnapshot {
     pub seed: WorldSeed,
+    pub mode: WorldGenMode,
     pub registered_biomes: u32,
     pub registered_prefabs: u32,
     pub generated_chunks: u32,
@@ -114,11 +115,12 @@ pub struct WorldgenSummarySnapshot {
 
 impl SchemaTyped for WorldgenSummarySnapshot {
     const SCHEMA_NAME: &'static str =
-        "chromaturm:worldgen/WorldgenSummarySnapshot@0.1.0(u64,u32,u32,u32,u32,u32)";
+        "chromaturm:worldgen/WorldgenSummarySnapshot@0.2.0(u64,u8,u32,u32,u32,u32,u32)";
 
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(28);
+        let mut out = Vec::with_capacity(29);
         write_u64(&mut out, self.seed.as_u64());
+        out.push(self.mode.as_u8());
         write_u32(&mut out, self.registered_biomes);
         write_u32(&mut out, self.registered_prefabs);
         write_u32(&mut out, self.generated_chunks);
@@ -130,6 +132,7 @@ impl SchemaTyped for WorldgenSummarySnapshot {
     fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = ByteReader::new(bytes);
         let seed = r.read_world_seed()?;
+        let mode = WorldGenMode::from_u8(r.read_u8()?)?;
         let registered_biomes = r.read_u32()?;
         let registered_prefabs = r.read_u32()?;
         let generated_chunks = r.read_u32()?;
@@ -138,6 +141,7 @@ impl SchemaTyped for WorldgenSummarySnapshot {
         r.finish()?;
         Ok(Self {
             seed,
+            mode,
             registered_biomes,
             registered_prefabs,
             generated_chunks,

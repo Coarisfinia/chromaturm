@@ -4,6 +4,7 @@
 //! - Hybrid strata noise + macro-grid modular [`RoomPrefabDesc`] stamping
 //! - 2.5D fog-of-war exploration & lazy modified-chunk tracking
 
+mod exodus;
 mod fog;
 
 pub use fog::{flush_store_snapshots, reveal_fog, reveal_fog_with_occluders, reveal_zone};
@@ -15,7 +16,7 @@ use chromaturm_slice_sdk::{
 };
 use lib_worldgen_contract::{
     BiomeId, BiomeSpec, CHUNK_SIZE, ChunkGeneratedEvent, GenerateRegionCmd, RoomPrefabDesc,
-    StratumLayer, WorldSeed, chunk_coord_for_voxel,
+    StratumLayer, WorldGenMode, WorldSeed, chunk_coord_for_voxel,
 };
 
 use crate::state::{GeneratedChunkRecord, WorldgenState};
@@ -162,7 +163,7 @@ fn pick_prefab_for_cell<'a>(
 /// Generates a bounded inclusive voxel region `[cmd.min_pos, cmd.max_pos]` deterministically
 /// from `state.seed`, registered biomes, and registered modular room prefabs.
 pub fn generate_region(state: &mut WorldgenState, cmd: GenerateRegionCmd, out: &mut TickOutput) {
-    if state.biomes.is_empty() {
+    if state.mode != WorldGenMode::PlanetarySuperflat && state.biomes.is_empty() {
         return;
     }
     if cmd.min_pos.x > cmd.max_pos.x
@@ -196,6 +197,11 @@ pub fn generate_region(state: &mut WorldgenState, cmd: GenerateRegionCmd, out: &
         }
     }
     if target_chunks.is_empty() {
+        return;
+    }
+
+    if state.mode == WorldGenMode::PlanetarySuperflat {
+        exodus::generate_superflat_region(state, cmd, target_chunks, out);
         return;
     }
 
@@ -318,12 +324,17 @@ pub fn generate_region(state: &mut WorldgenState, cmd: GenerateRegionCmd, out: &
         }
     }
 
+    // Phase 2.5: In CityTransferLanding mode, stamp a clean neutral Megacorp rooftop landing pad.
+    if state.mode == WorldGenMode::CityTransferLanding {
+        exodus::apply_city_transfer_rooftop_pad(state, cmd, &mut planned_voxels);
+    }
+
     // Phase 3: Emit deterministic CoreCommand::SetVoxel writes and ChunkGeneratedEvents.
     let mut chunk_voxels_written: BTreeMap<ChunkCoord, u32> = BTreeMap::new();
     for (pos, material) in planned_voxels {
         let chunk = chunk_coord_for_voxel(pos);
-        // Only emit non-air writes on fresh generation, or all writes when regenerating.
-        if material != 0 || cmd.force_regenerate {
+        // Only emit non-air writes on fresh generation, or all writes when regenerating / post-Exodus.
+        if material != 0 || cmd.force_regenerate || state.force_clear_air {
             state.suppress_self_voxel_events.insert(pos);
             out.push_command(CoreCommand::SetVoxel(SetVoxelCmd { pos, material }));
             let written = chunk_voxels_written.entry(chunk).or_insert(0);

@@ -4786,4 +4786,259 @@ capabilities = ["fs:isolated"]
         pseudo_shapes > 0,
         "pseudo-l10n HUD pass must emit egui shapes cleanly"
     );
+
+    // -------------------------------------------------------------------------
+    // 20. Overarching Story & City Ecology (#67): Basement Vats, Soft-Cap Wars,
+    //     Organic #72 Vault Breach Revelation, Recall Protocol & Multi-World Exodus
+    // -------------------------------------------------------------------------
+    {
+        use chromaturm_core::Slice as _;
+        use lib_factions_contract::{
+            FACTIONS_SUMMARY_KEY, GenerateMegacorpWorldCmd, LootBossKeystickCmd,
+            UnlockVaultWithKeystickCmd,
+        };
+        use lib_story_contract::{
+            BoardSkyLinerCmd, ConstructBroadcastSpireCmd, ExodusDestination,
+            ExtractRootSigningKeyCmd, HijackSkyLinerCmd, LaunchExodusCmd, PawnBlueprintSpec,
+            REDACTED_ORIGIN_BATCH_TAG, RegisterFabricationVatCmd, RegisterFactionEcologyCmd,
+            RegisterSkyLinerCmd, RegisterStarterOriginCmd, SHUTTLE_MANIFEST_KEY, STORY_SUMMARY_KEY,
+            ShuttleAnatomyPartState, ShuttleCargoEntry, ShuttleId, StoryAct, StoryResolution,
+            TransmitRootFirmwarePatchCmd, VatId, VatOwnerKind,
+        };
+        use lib_worldgen_contract::{
+            DEFAULT_SUPERFLAT_STONE_MATERIAL, DEFAULT_SUPERFLAT_SURFACE_MATERIAL, WorldGenMode,
+        };
+        use slice_factions::FactionsSlice;
+        use slice_story::StorySlice;
+
+        let mut ssim = Simulation::new(SimulationConfig::default());
+        ssim.mount_slice(Box::new(ProvenanceSlice::new())).unwrap();
+        ssim.mount_slice(Box::new(InventorySlice::new())).unwrap();
+        ssim.mount_slice(Box::new(WorldgenSlice::new(WorldSeed(67))))
+            .unwrap();
+        ssim.mount_slice(Box::new(FactionsSlice::new())).unwrap();
+        ssim.mount_slice(Box::new(StorySlice::new())).unwrap();
+
+        let spire_entity = EntityId::from_u64(67_010);
+
+        ssim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "core:actor_pawn".into(),
+            transform: Transform::from_xyz(0.0, 0.0, 2.0),
+            mesh: None,
+        }));
+        ssim.enqueue_command(CoreCommand::SpawnEntity(SpawnEntityCmd {
+            element_id: "core:actor_pawn".into(),
+            transform: Transform::from_xyz(2.0, 0.0, 2.0),
+            mesh: None,
+        }));
+
+        // Generate #72 Megacorp world so we can breach a real Starter Ring vault.
+        ssim.dispatch_contract_command(&GenerateMegacorpWorldCmd {
+            seed: 0x67_0067,
+            starter_base_pos: VoxelPos::new(0, 0, 2),
+            outer_ring_count: 1,
+        });
+        ssim.sim_tick();
+
+        let spawned = ssim.entity_ids();
+        let starter_pawn = spawned[0];
+        let open_pawn = spawned[1];
+
+        let fac_snap = ssim.store().get(FACTIONS_SUMMARY_KEY).unwrap().unwrap();
+        let target_vault = fac_snap
+            .vaults
+            .first()
+            .expect("Megacorp world must spawn at least one basement vault")
+            .clone();
+
+        // Act 1: Blank Serial provenance tag + register Megacorp basement vat & street ecology.
+        ssim.dispatch_contract_command(&RegisterStarterOriginCmd {
+            pawn_id: starter_pawn,
+            display_name: "Kestrel-67".into(),
+            open_faceplate: false,
+        });
+        ssim.dispatch_contract_command(&RegisterStarterOriginCmd {
+            pawn_id: open_pawn,
+            display_name: "Aegis-Open".into(),
+            open_faceplate: true,
+        });
+        let gang_faction = lib_factions_contract::FactionId::new(67_900);
+        ssim.dispatch_contract_command(&RegisterFactionEcologyCmd {
+            faction_id: target_vault.faction_id,
+            is_megacorp: true,
+            initial_population: 4,
+            soft_pop_cap: 6,
+        });
+        ssim.dispatch_contract_command(&RegisterFactionEcologyCmd {
+            faction_id: gang_faction,
+            is_megacorp: false,
+            initial_population: 2,
+            soft_pop_cap: 4,
+        });
+        ssim.dispatch_contract_command(&RegisterFabricationVatCmd {
+            vat_id: VatId::new(671),
+            base_id: target_vault.base_id,
+            faction_id: target_vault.faction_id,
+            owner: VatOwnerKind::Megacorp,
+            pos: VoxelPos::new(40, -10, 2),
+            production_interval_ticks: 4,
+            blueprint: PawnBlueprintSpec::default(),
+        });
+
+        // Advance ticks so vat prints batches (~1/3 desertion) and triggers soft-cap proxy wars.
+        for _ in 0..38 {
+            ssim.sim_tick();
+        }
+        let eco_snap = ssim.store().get(STORY_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(eco_snap.act, StoryAct::Act1BlankSerial);
+        assert!(eco_snap.total_fabricated >= 9);
+        assert!(eco_snap.total_deserters >= 3);
+        assert!(eco_snap.total_proxy_wars >= 1);
+
+        // Verify Act 1 redacted batch provenance landed in `slice-provenance`.
+        let prov = ssim
+            .store()
+            .get(entity_provenance_key(starter_pawn))
+            .unwrap()
+            .expect("starter pawn provenance recorded");
+        assert!(
+            prov.entries
+                .iter()
+                .any(|e| e.detail.contains(REDACTED_ORIGIN_BATCH_TAG)),
+            "starter pawn provenance must carry ORIGIN // [REDACTED]"
+        );
+
+        // Act 2: Organic discovery via #72 Path B Keystick Heist -> VaultUnsealedEvent -> Act 3 Recall!
+        let keystick = target_vault.keystick_item_id.expect("vault has keystick");
+        ssim.dispatch_contract_command(&LootBossKeystickCmd {
+            base_id: target_vault.base_id,
+            actor_id: starter_pawn,
+            keystick_id: keystick,
+        });
+        ssim.dispatch_contract_command(&UnlockVaultWithKeystickCmd {
+            base_id: target_vault.base_id,
+            actor_id: starter_pawn,
+            keystick_id: keystick,
+        });
+        ssim.sim_tick();
+        ssim.sim_tick();
+
+        let rev_snap = ssim.store().get(STORY_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(rev_snap.discovered_vat_count(), 1);
+        assert_eq!(rev_snap.act, StoryAct::Act3RecallProtocol);
+        assert!(rev_snap.recall.armed);
+
+        // Break the Signal: steal Root Signing Key + build Rooftop Broadcast Spire + transmit patch.
+        ssim.dispatch_contract_command(&ExtractRootSigningKeyCmd {
+            actor_id: starter_pawn,
+            vat_id: VatId::new(671),
+        });
+        ssim.dispatch_contract_command(&ConstructBroadcastSpireCmd {
+            spire_entity_id: spire_entity,
+            pos: VoxelPos::new(0, 24, 2),
+        });
+        ssim.dispatch_contract_command(&TransmitRootFirmwarePatchCmd {
+            spire_entity_id: spire_entity,
+        });
+        ssim.sim_tick();
+
+        let lib_snap = ssim.store().get(STORY_SUMMARY_KEY).unwrap().unwrap();
+        assert!(lib_snap.root_patch_transmitted);
+        assert!(lib_snap.recall.neutralized_by_root_patch);
+
+        // Resolution 3: Hijack rooftop Sky-Liner, board pawn + shrunk vending machine, launch to Different Planet!
+        let shuttle_id = ShuttleId::new(6799);
+        ssim.dispatch_contract_command(&RegisterSkyLinerCmd {
+            shuttle_id,
+            base_id: target_vault.base_id,
+            rooftop_pos: VoxelPos::new(40, 20, 2),
+            max_passengers: 4,
+        });
+        ssim.dispatch_contract_command(&HijackSkyLinerCmd {
+            shuttle_id,
+            actor_id: starter_pawn,
+        });
+        ssim.dispatch_contract_command(&BoardSkyLinerCmd {
+            shuttle_id,
+            pawn_id: starter_pawn,
+            anatomy_parts: vec![ShuttleAnatomyPartState {
+                part_id: 0,
+                hp: 30.0,
+                max_hp: 30.0,
+                cyber_tag: "holo_faceplate".into(),
+            }],
+            extra_pocket_cargo: vec![ShuttleCargoEntry {
+                item_id: EntityId::from_u64(67_555),
+                label: "Shrunk Vending Machine".into(),
+                is_shrunk: true,
+                shrink_factor: 0.125,
+                mass_kg: 1.5,
+                tags: vec!["vending_machine".into(), "shrunk".into()],
+            }],
+            extra_provenance_lines: Vec::new(),
+        });
+        ssim.dispatch_contract_command(&LaunchExodusCmd {
+            shuttle_id,
+            destination: ExodusDestination::DifferentPlanet,
+            next_seed: WorldSeed(0xF804_71E8),
+        });
+        ssim.sim_tick();
+        ssim.sim_tick();
+
+        // Generate a superflat region on the new frontier planet and verify flat plains + infinite stone down.
+        ssim.dispatch_contract_command(&GenerateRegionCmd::new(
+            VoxelPos::new(0, -4, 0),
+            VoxelPos::new(3, 3, 2),
+        ));
+        ssim.sim_tick();
+
+        let wg_snap = ssim.store().get(WORLDGEN_STATUS_KEY).unwrap().unwrap();
+        assert_eq!(wg_snap.mode, WorldGenMode::PlanetarySuperflat);
+        assert_eq!(wg_snap.seed, WorldSeed(0xF804_71E8));
+        assert_eq!(
+            ssim.voxels().get(VoxelPos::new(1, 0, 1)),
+            DEFAULT_SUPERFLAT_SURFACE_MATERIAL,
+            "superflat surface at y=0 must be flat plains"
+        );
+        assert_eq!(
+            ssim.voxels().get(VoxelPos::new(1, -3, 1)),
+            DEFAULT_SUPERFLAT_STONE_MATERIAL,
+            "superflat subsurface at y<0 must be infinite stone downwards"
+        );
+        assert_eq!(
+            ssim.voxels().get(VoxelPos::new(1, 2, 1)),
+            0,
+            "superflat above surface y>0 must be open sky"
+        );
+
+        let exodus_snap = ssim.store().get(STORY_SUMMARY_KEY).unwrap().unwrap();
+        assert_eq!(
+            exodus_snap.resolution,
+            StoryResolution::ExodusDifferentPlanet
+        );
+        assert!(exodus_snap.resolution.is_continuation());
+        assert_eq!(exodus_snap.world_generation_index, 2);
+
+        let manifest = ssim.store().get(SHUTTLE_MANIFEST_KEY).unwrap().unwrap();
+        assert_eq!(manifest.pawns.len(), 1);
+        assert_eq!(manifest.total_shrunk_cargo(), 1);
+        assert!(
+            manifest.pawns[0]
+                .provenance_lines
+                .iter()
+                .any(|l| l.contains(REDACTED_ORIGIN_BATCH_TAG)),
+            "shuttle manifest must preserve #31 provenance across worlds"
+        );
+
+        // Lossless save()/load() round-trip on slice-story and slice-worldgen.
+        let s_save = ssim.capture_save_snapshot();
+        let story_blob = s_save
+            .slice_snapshots
+            .get("slice-story")
+            .expect("slice-story snapshot present")
+            .clone();
+        let mut restored_story = StorySlice::new();
+        restored_story.load(story_blob.clone()).unwrap();
+        assert_eq!(restored_story.save().unwrap(), story_blob);
+    }
 }
