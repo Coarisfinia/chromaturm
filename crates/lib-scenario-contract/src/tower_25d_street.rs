@@ -2,8 +2,9 @@ use crate::ScenarioHost;
 use chromaturm_slice_sdk::{build::DesignateBuild, *};
 use lib_door_contract::{DoorState, RegisterDoorCmd, RevealZoneBounds};
 use lib_factions_contract::{
-    AdjustFactionOpinionCmd, BaseHydrationState, BasePerimeterBounds, BreakoutCutFreeCmd,
-    FactionBaseId, FactionId, FactionKind, RegisterFactionBaseCmd, RegisterFactionCmd,
+    BaseHydrationState, BasePerimeterBounds, BreakoutCutFreeCmd, FactionBaseId, FactionId,
+    FactionKind, RegisterBountyKioskCmd, RegisterFactionBaseCmd, RegisterFactionCmd,
+    ReportStarterThugCallInCmd,
 };
 use lib_render_desc::slots::*;
 use lib_worldgen_contract::RevealZoneCmd;
@@ -127,7 +128,6 @@ pub(super) fn seed_tower_showcase_factions(
         faction_id: gang_id,
         name: "Rust Vipers".into(),
         kind: FactionKind::Gang,
-        initial_opinion: 0,
         base_id: Some(gang_base_id),
     });
     sim.dispatch_contract_command(&RegisterFactionBaseCmd {
@@ -148,7 +148,6 @@ pub(super) fn seed_tower_showcase_factions(
         faction_id: corp_id,
         name: "Kurogane Sec".into(),
         kind: FactionKind::Megacorp,
-        initial_opinion: 10,
         base_id: Some(corp_base_id),
     });
     sim.dispatch_contract_command(&RegisterFactionBaseCmd {
@@ -165,15 +164,23 @@ pub(super) fn seed_tower_showcase_factions(
         morale: 90,
         raid_readiness: 20,
     });
+    sim.dispatch_contract_command(&RegisterBountyKioskCmd {
+        kiosk_id: EntityId::from_u64(0xB001),
+        label: "Street Bounty Chute".into(),
+        pos: VoxelPos::new(28, 5, 4),
+        linked_tube_network: Some(1),
+        linked_megacorp: Some(corp_id),
+    });
 
-    // Cut the 3 starter pawns free using 1/2 durability on the Elbow Blade, and stir mild Tier 1 hostility.
+    // Cut the 3 starter pawns free using 1/2 durability on the Elbow Blade, and post a small
+    // local Alive bounty from a starter thug call-in (teaching the Public Bounty Board).
     sim.dispatch_contract_command(&BreakoutCutFreeCmd {
         actor_id: blade_holder,
     });
-    sim.dispatch_contract_command(&AdjustFactionOpinionCmd {
+    sim.dispatch_contract_command(&ReportStarterThugCallInCmd {
         faction_id: gang_id,
-        delta: -20,
-        actor_id: Some(blade_holder),
+        target_pawn: blade_holder,
+        caller_thug_id: sentry,
         reason: "Escaped derelict outskirts lockup past sleeping gang thugs".into(),
     });
 }

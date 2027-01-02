@@ -1,7 +1,8 @@
-//! Strictly typed domain primitives and Tier 3 snapshots for `lib-factions-contract`.
+//! Strictly typed domain primitives for `lib-factions-contract`.
 
 use chromaturm_slice_sdk::{CodecError, TypedKey, VoxelPos, fnv1a_64_str};
 
+use crate::bounty::BountyCondition;
 use crate::codec::{ByteReader, write_voxel};
 use crate::summary::FactionsSummarySnapshot;
 
@@ -11,9 +12,6 @@ pub const FACTIONS_NAMESPACE: &str = "slice_factions";
 /// Tier 3 `TypedKey` storing the live [`FactionsSummarySnapshot`] published by `slice-factions`.
 pub const FACTIONS_SUMMARY_KEY: TypedKey<FactionsSummarySnapshot> =
     TypedKey::new(FACTIONS_NAMESPACE, 1);
-
-/// Opinion threshold at or below which a hostile faction escalates to Tier 2 lethal raids.
-pub const SEVERE_HOSTILE_OPINION_THRESHOLD: i32 = -50;
 
 /// Default starter Elbow Blade maximum durability (`2/2`; cutting free uses 1).
 pub const DEFAULT_ELBOW_BLADE_MAX_DURABILITY: u8 = 2;
@@ -107,16 +105,16 @@ impl FactionKind {
     }
 }
 
-/// Escalating raid engagement rules derived strictly from faction opinion.
+/// Escalating raid engagement rules derived strictly from active Public Bounty Board payouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(u8)]
 pub enum RaidDoctrine {
-    /// Non-hostile (`opinion >= 0`): no faction raids dispatched.
+    /// Zero active bounties: no faction raids dispatched.
     #[default]
     Peaceful = 0,
-    /// Tier 1 mild hostility (`-49..=-1`): stun, bonk, loot, and capture ONLY — zero lethal weapons.
+    /// Active highest-payout bounty requires `Alive`: stun, bonk, aim for legs, and haul to kiosk.
     NonLethalStunBonkLootCapture = 1,
-    /// Tier 2 severe hostility (`<= -50`): full lethal escalation (blades & firearms).
+    /// Active highest-payout bounty permits `Dead` / `DeadOrAlive`: lethal hit squads.
     LethalBladesFirearms = 2,
 }
 
@@ -136,14 +134,14 @@ impl RaidDoctrine {
         }
     }
 
-    /// Maps a faction's signed opinion to its authoritative [`RaidDoctrine`].
-    pub const fn from_opinion(opinion: i32) -> Self {
-        if opinion >= 0 {
-            Self::Peaceful
-        } else if opinion > SEVERE_HOSTILE_OPINION_THRESHOLD {
-            Self::NonLethalStunBonkLootCapture
-        } else {
-            Self::LethalBladesFirearms
+    /// Maps the highest active [`BountyCondition`] (if any) to its authoritative [`RaidDoctrine`].
+    pub const fn from_bounty_condition(condition: Option<BountyCondition>) -> Self {
+        match condition {
+            None => Self::Peaceful,
+            Some(BountyCondition::Alive) => Self::NonLethalStunBonkLootCapture,
+            Some(BountyCondition::Dead | BountyCondition::DeadOrAlive) => {
+                Self::LethalBladesFirearms
+            }
         }
     }
 
@@ -158,8 +156,8 @@ impl RaidDoctrine {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Peaceful => "PEACEFUL",
-            Self::NonLethalStunBonkLootCapture => "TIER 1 NON-LETHAL",
-            Self::LethalBladesFirearms => "TIER 2 LETHAL",
+            Self::NonLethalStunBonkLootCapture => "ALIVE CAPTURE",
+            Self::LethalBladesFirearms => "LETHAL HIT",
         }
     }
 }

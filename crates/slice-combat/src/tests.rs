@@ -153,8 +153,9 @@ fn neutral_garrison_does_not_trigger_assist() {
                     id,
                     name: "Allies".into(),
                     kind: FactionKind::Gang,
-                    opinion: 15,
                     doctrine: RaidDoctrine::Peaceful,
+                    active_bounty_count: 0,
+                    highest_active_bounty_credits: 0,
                     active_raid_count: 0,
                     base_id: None,
                 }],
@@ -203,4 +204,53 @@ fn confirmed_blind_blocks_attacks_until_patch() {
     };
     c.on_tick(2, &[CoreEvent::contract(&patch)], &Room(true), &mut store);
     assert!(c.disabled_pawn(ENEMY));
+}
+
+#[test]
+fn highest_alive_bounty_forces_hunter_nonlethal_leg_strike() {
+    use lib_factions_contract::*;
+    let mut store = InMemoryTypedStore::new();
+    let mut c = CombatSlice::default();
+    let corp = FactionId(9);
+    store.begin_tick();
+    store
+        .set(
+            FACTIONS_SUMMARY_KEY,
+            &FactionsSummarySnapshot {
+                bounties: vec![BountyRecord {
+                    id: BountyId::new(1),
+                    issuer_faction: corp,
+                    target_pawn: FRONT,
+                    target_faceplate_id: "fp-front".into(),
+                    amount_credits: 900,
+                    condition: BountyCondition::Alive,
+                    reason: "Capture alive".into(),
+                    status: BountyStatus::Active,
+                    posted_tick: 1,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.commit_tick();
+
+    // Even when a raid arrives with lethal doctrine, the highest Alive bounty on FRONT
+    // forces the hunter to strike non-lethally (never despawning FRONT).
+    let raid = RaidDispatchedEvent {
+        raid_id: 1,
+        faction_id: corp,
+        faction_kind: FactionKind::Gang,
+        doctrine: RaidDoctrine::LethalBladesFirearms,
+        origin_base_id: None,
+        target_pos: VoxelPos::new(1, 0, 0),
+        raider_entity_ids: vec![ENEMY],
+        is_fallback_ecology: false,
+    };
+    let out = c.on_tick(1, &[CoreEvent::contract(&raid)], &Room(true), &mut store);
+    assert!(
+        !out.commands
+            .iter()
+            .any(|cmd| matches!(cmd, CoreCommand::DespawnEntity(e) if *e == FRONT)),
+        "highest Alive bounty must prevent lethal despawn"
+    );
 }

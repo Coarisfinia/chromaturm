@@ -51,7 +51,7 @@ fn pools(sim: &Simulation, pawns: &[EntityId]) -> Result<(), Error> {
             .map(|id| AbstractBaseSnapshot {
                 base_id: FactionBaseId(id.to_u64()),
                 faction_id: FactionId(1),
-                opinion: -10,
+                active_bounty_credits: 500,
                 doctrine: RaidDoctrine::NonLethalStunBonkLootCapture,
                 garrison_count: 1,
                 supplies: 31,

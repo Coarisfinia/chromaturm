@@ -135,7 +135,7 @@ fn one_caller_per_room_and_intercept_survives_restore() {
     let out = restored.on_tick(21, &[spawn(OTHER)], &DECK, &mut s);
     assert!(restored.calls.is_empty());
     assert_eq!(restored.labels[&FIRST].1, "intel.jammed");
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_none());
+    assert!(decoded::<PostBountyCmd>(&out).is_none());
 }
 #[test]
 fn los_and_physical_interruption_gate_hq() {
@@ -155,7 +155,7 @@ fn los_and_physical_interruption_gate_hq() {
     assert_eq!(i.calls.len(), 1);
     i.on_tick(3, &[CoreEvent::EntityDespawned(FIRST)], &OPEN, &mut s);
     let out = i.on_tick(23, &[], &OPEN, &mut s);
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_none());
+    assert!(decoded::<PostBountyCmd>(&out).is_none());
 }
 #[test]
 fn physical_response_then_disembark_and_extract() {
@@ -163,7 +163,9 @@ fn physical_response_then_disembark_and_extract() {
     let mut s = store();
     i.on_tick(1, &[spawn(FIRST)], &OPEN, &mut s);
     let out = i.on_tick(21, &[], &OPEN, &mut s);
-    assert_eq!(decoded::<AdjustFactionOpinionCmd>(&out).unwrap().delta, -25);
+    let posted = decoded::<PostBountyCmd>(&out).unwrap();
+    assert_eq!(posted.amount_credits, DEFAULT_STARTER_CALLIN_BOUNTY_CREDITS);
+    assert_eq!(posted.condition, BountyCondition::Alive);
     assert_eq!(i.labels[&FIRST].1, "intel.incoming");
     assert!(decoded::<DispatchTransitVehicleCmd>(&out).is_none());
     let reservation = decoded::<ReserveGuard>(&out).unwrap();
@@ -253,12 +255,12 @@ fn powered_camera_sees_through_failed_call_only_while_live() {
         &DECK,
         &mut s,
     );
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_none());
+    assert!(decoded::<PostBountyCmd>(&out).is_none());
     assert!(i.cameras[&CAM].1);
     i.on_tick(3, &[cmd(IntelCmd::Blind(CAM))], &DECK, &mut s);
     assert!(!i.cameras[&CAM].1);
     let out = i.on_tick(123, &[], &DECK, &mut s);
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_some());
+    assert!(decoded::<PostBountyCmd>(&out).is_some());
 }
 
 #[test]
@@ -275,7 +277,7 @@ fn ownership_is_required_for_recording_and_survivors_remember() {
     i.on_tick(1, &[spawn(CAM), spawn(FIRST)], &DECK, &mut s);
     assert!(!i.recorded.contains(&CAM));
     let out = i.on_tick(2, &[cmd(IntelCmd::Link(CAM, 1))], &DECK, &mut s);
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_some());
+    assert!(decoded::<PostBountyCmd>(&out).is_some());
     i.on_tick(
         3,
         &[spawn(FIRST)],
@@ -297,7 +299,7 @@ fn ownership_is_required_for_recording_and_survivors_remember() {
         &DECK,
         &mut s,
     );
-    assert!(decoded::<AdjustFactionOpinionCmd>(&out).is_some());
+    assert!(decoded::<PostBountyCmd>(&out).is_some());
 }
 #[test]
 fn pending_group_intake_retries_and_serializes_work() {

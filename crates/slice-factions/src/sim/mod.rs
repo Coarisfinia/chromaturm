@@ -1,6 +1,9 @@
 //! Simulation logic and [`Slice`] implementation for `slice-factions`.
 
+mod bounty;
+mod dispatch;
 mod hydration;
+mod megacorp;
 mod raids;
 
 pub use lib_factions_contract::async_pool::{AbstractBaseSnapshot, AsyncFactionPool};
@@ -8,31 +11,39 @@ pub use lib_factions_contract::async_pool::{AbstractBaseSnapshot, AsyncFactionPo
 use std::sync::Arc;
 
 use chromaturm_slice_sdk::{
-    ContractTopic, CoreEvent, CorePrimitive, ElementRegistration, EntityId, EventTopic,
-    FallbackChain, RawTypedStore, Slice, SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput,
-    TypedStore, WorldQuery, decode_contract_commands, decode_contract_events,
+    ContractTopic, CoreEvent, ElementRegistration, EntityId, EventTopic, RawTypedStore, Slice,
+    SliceError, Snapshot, TAG_ACTOR_PAWN, TickOutput, TypedStore, WorldQuery,
+    decode_contract_commands, decode_contract_events,
 };
 use lib_factions_contract::{
-    AdjustFactionOpinionCmd, BaseHydratedEvent, BaseHydrationState, BreakoutCompletedEvent,
-    BreakoutCutFreeCmd, BreakoutState, DemoteNpcToAbstractSimCmd, FACTIONS_SUMMARY_KEY,
-    FactionOpinionChangedEvent, NpcBoundaryCrossedEvent, NpcSimTier, PromoteNpcToFullSimCmd,
-    RaidDispatchedEvent, RaidDoctrine, RegisterFactionBaseCmd, RegisterFactionCmd,
-    RequestBaseHydrationCmd, TriggerRaidCheckCmd,
+    AmbushRescueInTransitCmd, AttemptVaultBruteHackCmd, BaseHydratedEvent, BaseHydrationState,
+    BountyPostedEvent, BountyTargetCapturedEvent, BountyTransitAmbushRescuedEvent,
+    BountyTurnInRejectedEvent, BountyTurnedInEvent, BreakoutCompletedEvent, BreakoutCutFreeCmd,
+    BreakoutState, CameraIdEvaluatedEvent, CancelBountyCmd, CaptureBountyTargetCmd,
+    CompleteRescueQuestCmd, DemoteNpcToAbstractSimCmd, EvaluateCameraIdCmd, FACTIONS_SUMMARY_KEY,
+    FactionBountyPulseEvent, GenerateMegacorpWorldCmd, KeystickAcquiredEvent, LootBossKeystickCmd,
+    NpcBoundaryCrossedEvent, NpcSimTier, PostBountyCmd, PromoteNpcToFullSimCmd,
+    RaidDispatchedEvent, RaidDoctrine, RegisterBossArchetypeCmd, RegisterBountyKioskCmd,
+    RegisterFactionBaseCmd, RegisterFactionCmd, ReportStarterThugCallInCmd,
+    RequestBaseHydrationCmd, RescueQuestCompletedEvent, RescueQuestGeneratedEvent,
+    SubmitBountyAtKioskCmd, TriggerRaidCheckCmd, UnlockVaultWithKeystickCmd, VaultUnsealedEvent,
 };
 use lib_provenance_contract::{ProvenanceEventKind, RecordProvenanceCmd};
 use lib_render_desc::elbow_blade_attachment;
 use lib_stat_contract::SetRigAttachmentCmd;
 use lib_worldgen_contract::{FogRevealedEvent, HaloBufferUpdatedEvent};
 
+use crate::SLICE_ID;
+use crate::content;
 use crate::state::{FactionBaseRecord, FactionRecord, FactionsState, NpcTierRecord};
 use crate::ui::project_factions_panel;
-use crate::{ELEMENT_CYBERFAUNA, ELEMENT_GANG_THUG, ELEMENT_ROGUE_BOT, SLICE_ID};
 
 /// Default palette material IDs for the starter low-tier `ElbowBlade` rig attachment.
 const ELBOW_BLADE_MOUNT_MAT: u16 = 2;
 const ELBOW_BLADE_EDGE_MAT: u16 = 5;
 
-/// Uniform vertical slice implementing Issue #57 (Breakout, Emergent Factions, Tiered Raids,
+/// Uniform vertical slice implementing Issues #57 & #72 (Public Bounty Network, Two-Path
+/// Megacorp Basement Breaches, Megaguards, 4+ Open Boss Archetypes, Breakout Starter,
 /// Persistent Async Faction Bases, and Bidirectional NPC Boundary Crossing).
 #[derive(Debug)]
 pub struct FactionsSlice {
@@ -70,7 +81,6 @@ impl FactionsSlice {
     }
 
     fn handle_register_faction(&mut self, cmd: RegisterFactionCmd) {
-        let doctrine = RaidDoctrine::from_opinion(cmd.initial_opinion);
         let active_raid_count = self
             .state
             .factions
@@ -82,8 +92,6 @@ impl FactionsSlice {
                 id: cmd.faction_id,
                 name: cmd.name,
                 kind: cmd.kind,
-                opinion: cmd.initial_opinion,
-                doctrine,
                 active_raid_count,
                 base_id: cmd.base_id,
             },
@@ -136,51 +144,15 @@ impl FactionsSlice {
         );
     }
 
-    fn handle_adjust_opinion(&mut self, cmd: AdjustFactionOpinionCmd, out: &mut TickOutput) {
-        let Some(faction) = self.state.factions.get_mut(&cmd.faction_id) else {
-            return;
-        };
-        let previous_opinion = faction.opinion;
-        let previous_doctrine = faction.doctrine;
-        let new_opinion = previous_opinion.saturating_add(cmd.delta);
-        let new_doctrine = RaidDoctrine::from_opinion(new_opinion);
-        faction.opinion = new_opinion;
-        faction.doctrine = new_doctrine;
-
-        out.push_contract_event(&FactionOpinionChangedEvent {
-            faction_id: cmd.faction_id,
-            previous_opinion,
-            new_opinion,
-            previous_doctrine,
-            new_doctrine,
-            actor_id: cmd.actor_id,
-        });
-
-        if let Some(actor) = cmd.actor_id
-            && cmd.delta < 0
-        {
-            let detail = format!(
-                "Hostility with {} ({} -> {}): {}",
-                faction.name, previous_opinion, new_opinion, cmd.reason
-            );
-            out.push_contract_command(&RecordProvenanceCmd::new(
-                actor,
-                ProvenanceEventKind::Custom,
-                detail,
-            ));
-        }
-    }
-
     fn handle_breakout_cut_free(
         &mut self,
         cmd: BreakoutCutFreeCmd,
         query: &dyn WorldQuery,
         out: &mut TickOutput,
     ) {
-        if self.state.breakout_state == BreakoutState::Free {
-            return;
-        }
-        if self.state.elbow_blade_durability == 0 {
+        if self.state.breakout_state == BreakoutState::Free
+            || self.state.elbow_blade_durability == 0
+        {
             return;
         }
         if self.state.elbow_blade_holder.is_none() {
@@ -228,16 +200,16 @@ impl FactionsSlice {
             .values()
             .filter(|b| b.hydration_state == BaseHydrationState::AbstractDormant)
             .map(|b| {
-                let (opinion, doctrine) = self
-                    .state
-                    .factions
-                    .get(&b.faction_id)
-                    .map_or((0, RaidDoctrine::Peaceful), |f| (f.opinion, f.doctrine));
+                let (doctrine, _cnt, highest) = self.state.faction_bounty_doctrine(b.faction_id);
                 AbstractBaseSnapshot {
                     base_id: b.id,
                     faction_id: b.faction_id,
-                    opinion,
-                    doctrine,
+                    active_bounty_credits: highest,
+                    doctrine: if self.state.factions.contains_key(&b.faction_id) {
+                        doctrine
+                    } else {
+                        RaidDoctrine::Peaceful
+                    },
                     garrison_count: b.garrison_ids.len() as u32,
                     supplies: b.supplies,
                     morale: b.morale,
@@ -292,12 +264,22 @@ impl Slice for FactionsSlice {
 
     fn published_contracts(&self) -> &[ContractTopic] {
         const PUBLISHED: &[ContractTopic] = &[
-            ContractTopic::of::<FactionOpinionChangedEvent>(),
             ContractTopic::of::<lib_intel_contract::GuardReserved>(),
             ContractTopic::of::<RaidDispatchedEvent>(),
             ContractTopic::of::<BreakoutCompletedEvent>(),
             ContractTopic::of::<BaseHydratedEvent>(),
             ContractTopic::of::<NpcBoundaryCrossedEvent>(),
+            ContractTopic::of::<BountyPostedEvent>(),
+            ContractTopic::of::<BountyTargetCapturedEvent>(),
+            ContractTopic::of::<BountyTransitAmbushRescuedEvent>(),
+            ContractTopic::of::<BountyTurnedInEvent>(),
+            ContractTopic::of::<BountyTurnInRejectedEvent>(),
+            ContractTopic::of::<RescueQuestGeneratedEvent>(),
+            ContractTopic::of::<RescueQuestCompletedEvent>(),
+            ContractTopic::of::<CameraIdEvaluatedEvent>(),
+            ContractTopic::of::<FactionBountyPulseEvent>(),
+            ContractTopic::of::<VaultUnsealedEvent>(),
+            ContractTopic::of::<KeystickAcquiredEvent>(),
         ];
         PUBLISHED
     }
@@ -307,46 +289,31 @@ impl Slice for FactionsSlice {
             ContractTopic::of_command::<RegisterFactionCmd>(),
             ContractTopic::of_command::<lib_intel_contract::ReserveGuard>(),
             ContractTopic::of_command::<RegisterFactionBaseCmd>(),
-            ContractTopic::of_command::<AdjustFactionOpinionCmd>(),
             ContractTopic::of_command::<TriggerRaidCheckCmd>(),
             ContractTopic::of_command::<BreakoutCutFreeCmd>(),
             ContractTopic::of_command::<RequestBaseHydrationCmd>(),
             ContractTopic::of_command::<PromoteNpcToFullSimCmd>(),
             ContractTopic::of_command::<DemoteNpcToAbstractSimCmd>(),
+            ContractTopic::of_command::<PostBountyCmd>(),
+            ContractTopic::of_command::<CancelBountyCmd>(),
+            ContractTopic::of_command::<RegisterBountyKioskCmd>(),
+            ContractTopic::of_command::<CaptureBountyTargetCmd>(),
+            ContractTopic::of_command::<AmbushRescueInTransitCmd>(),
+            ContractTopic::of_command::<SubmitBountyAtKioskCmd>(),
+            ContractTopic::of_command::<CompleteRescueQuestCmd>(),
+            ContractTopic::of_command::<ReportStarterThugCallInCmd>(),
+            ContractTopic::of_command::<EvaluateCameraIdCmd>(),
+            ContractTopic::of_command::<RegisterBossArchetypeCmd>(),
+            ContractTopic::of_command::<GenerateMegacorpWorldCmd>(),
+            ContractTopic::of_command::<AttemptVaultBruteHackCmd>(),
+            ContractTopic::of_command::<LootBossKeystickCmd>(),
+            ContractTopic::of_command::<UnlockVaultWithKeystickCmd>(),
         ];
         COMMANDS
     }
 
     fn registered_elements(&self) -> Vec<ElementRegistration> {
-        vec![
-            ElementRegistration::new(
-                ELEMENT_GANG_THUG,
-                FallbackChain::builder()
-                    .prefer_tag(TAG_ACTOR_PAWN)
-                    .floor(CorePrimitive::ActorPawn),
-            )
-            .with_tag(TAG_ACTOR_PAWN)
-            .with_tag("faction_npc")
-            .with_tag("gang_thug"),
-            ElementRegistration::new(
-                ELEMENT_ROGUE_BOT,
-                FallbackChain::builder()
-                    .prefer_tag(TAG_ACTOR_PAWN)
-                    .floor(CorePrimitive::ActorPawn),
-            )
-            .with_tag(TAG_ACTOR_PAWN)
-            .with_tag("faction_npc")
-            .with_tag("rogue_bot"),
-            ElementRegistration::new(
-                ELEMENT_CYBERFAUNA,
-                FallbackChain::builder()
-                    .prefer_tag(TAG_ACTOR_PAWN)
-                    .floor(CorePrimitive::ActorPawn),
-            )
-            .with_tag(TAG_ACTOR_PAWN)
-            .with_tag("faction_npc")
-            .with_tag("cyberfauna"),
-        ]
+        content::registered_elements()
     }
 
     fn on_tick(
@@ -364,7 +331,6 @@ impl Slice for FactionsSlice {
             }
         }
 
-        // Mount starter ElbowBlade on the designated holder once discovered.
         if !self.state.elbow_blade_mounted {
             if self.state.elbow_blade_holder.is_none() {
                 let pawns = query.entities_with_tag(TAG_ACTOR_PAWN);
@@ -384,54 +350,7 @@ impl Slice for FactionsSlice {
             }
         }
 
-        for cmd in decode_contract_commands::<RegisterFactionCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.handle_register_faction(cmd);
-        }
-
-        for cmd in decode_contract_commands::<RegisterFactionBaseCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.handle_register_base(cmd);
-        }
-
-        for cmd in decode_contract_commands::<BreakoutCutFreeCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.handle_breakout_cut_free(cmd, query, &mut out);
-        }
-
-        for cmd in decode_contract_commands::<AdjustFactionOpinionCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            self.handle_adjust_opinion(cmd, &mut out);
-        }
-
-        for cmd in decode_contract_commands::<RequestBaseHydrationCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            hydration::hydrate_base_to(&mut self.state, cmd.base_id, cmd.target_state, &mut out);
-        }
-
-        for cmd in decode_contract_commands::<PromoteNpcToFullSimCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            hydration::handle_promote_npc(&mut self.state, cmd, &mut out);
-        }
-
-        for cmd in decode_contract_commands::<DemoteNpcToAbstractSimCmd>(events)
-            .into_iter()
-            .flatten()
-        {
-            hydration::handle_demote_npc(&mut self.state, cmd, &mut out);
-        }
+        dispatch::dispatch_contract_commands(self, tick, events, query, store, &mut out);
 
         for request in decode_contract_commands::<lib_intel_contract::ReserveGuard>(events)
             .into_iter()
@@ -447,18 +366,17 @@ impl Slice for FactionsSlice {
                 out.push_contract_event(&lib_intel_contract::GuardReserved(request));
             }
         }
-        // React to fog reveal / halo expansion events for lazy base hydration.
+
         let saw_fog_or_halo = !decode_contract_events::<FogRevealedEvent>(events).is_empty()
             || !decode_contract_events::<HaloBufferUpdatedEvent>(events).is_empty();
         if saw_fog_or_halo || !self.state.bases.is_empty() {
             hydration::sync_bases_with_fog_and_halo(&mut self.state, store, &mut out);
         }
 
-        // Step dormant unexplored bases deterministically off-thread strictly once per tick.
-        let saw_tick_started = events
+        if events
             .iter()
-            .any(|e| matches!(e, CoreEvent::TickStarted(_)));
-        if saw_tick_started {
+            .any(|e| matches!(e, CoreEvent::TickStarted(_)))
+        {
             self.step_dormant_bases_async(tick);
         }
 

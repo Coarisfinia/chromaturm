@@ -90,10 +90,15 @@ impl IntelSlice {
                 self.calls.remove(&id);
                 if self.cleared.insert(id)
                     && let Some(&fid) = self.faction.get(&id)
-                    && let Some(record) = f.factions.faction(FactionId(fid))
-                    && record.opinion < 0
+                    && let Some(bounty) = f
+                        .factions
+                        .open_bounties()
+                        .into_iter()
+                        .find(|b| b.issuer_faction == FactionId(fid))
                 {
-                    self.opinion(f, id, record.opinion.saturating_neg().min(15));
+                    f.out.push_contract_command(&CancelBountyCmd {
+                        bounty_id: bounty.id,
+                    });
                 }
                 self.label(f, id, "intel.clear");
             }

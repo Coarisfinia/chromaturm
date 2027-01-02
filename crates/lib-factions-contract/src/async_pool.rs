@@ -13,7 +13,7 @@ use crate::{FactionBaseId, FactionId, RaidDoctrine};
 pub struct AbstractBaseSnapshot {
     pub base_id: FactionBaseId,
     pub faction_id: FactionId,
-    pub opinion: i32,
+    pub active_bounty_credits: u32,
     pub doctrine: RaidDoctrine,
     pub garrison_count: u32,
     pub supplies: u32,

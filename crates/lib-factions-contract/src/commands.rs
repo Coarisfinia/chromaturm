@@ -1,10 +1,10 @@
-//! Tier 4 typed contract commands handled by `slice-factions`.
+//! Core Tier 4 typed contract commands handled by `slice-factions`.
 
 use chromaturm_slice_sdk::{CodecError, EntityId, SliceContractCommand, VoxelPos, fnv1a_64_str};
 
 use crate::codec::{
-    ByteReader, write_entity, write_entity_list, write_i32, write_opt_entity, write_opt_u64,
-    write_str, write_u32, write_u64, write_voxel,
+    ByteReader, write_entity, write_entity_list, write_opt_u64, write_str, write_u32, write_u64,
+    write_voxel,
 };
 use crate::types::{
     BaseHydrationState, BasePerimeterBounds, FactionBaseId, FactionId, FactionKind,
@@ -17,22 +17,20 @@ pub struct RegisterFactionCmd {
     pub faction_id: FactionId,
     pub name: String,
     pub kind: FactionKind,
-    pub initial_opinion: i32,
     pub base_id: Option<FactionBaseId>,
 }
 
 impl SliceContractCommand for RegisterFactionCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:factions/register-faction@0.1.0";
+    const INTERFACE_ID: &'static str = "chromaturm:factions/register-faction@0.2.0";
     const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:factions/register-faction@0.1.0|RegisterFactionCmd(id,name,kind,opinion,base)",
+        "chromaturm:factions/register-faction@0.2.0|RegisterFactionCmd(id,name,kind,base)",
     );
 
     fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(48);
+        let mut out = Vec::with_capacity(44);
         write_u64(&mut out, self.faction_id.as_u64());
         write_str(&mut out, &self.name);
         out.push(self.kind.as_u8());
-        write_i32(&mut out, self.initial_opinion);
         write_opt_u64(&mut out, self.base_id.map(FactionBaseId::as_u64));
         out
     }
@@ -42,14 +40,12 @@ impl SliceContractCommand for RegisterFactionCmd {
         let faction_id = FactionId::from_u64(r.read_u64()?);
         let name = r.read_str()?;
         let kind = FactionKind::from_u8(r.read_u8()?)?;
-        let initial_opinion = r.read_i32()?;
         let base_id = r.read_opt_u64()?.map(FactionBaseId::from_u64);
         r.finish()?;
         Ok(Self {
             faction_id,
             name,
             kind,
-            initial_opinion,
             base_id,
         })
     }
@@ -111,47 +107,7 @@ impl SliceContractCommand for RegisterFactionBaseCmd {
     }
 }
 
-/// Tier 4 command adjusting a faction's signed opinion and recomputing its [`crate::RaidDoctrine`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdjustFactionOpinionCmd {
-    pub faction_id: FactionId,
-    pub delta: i32,
-    pub actor_id: Option<EntityId>,
-    pub reason: String,
-}
-
-impl SliceContractCommand for AdjustFactionOpinionCmd {
-    const INTERFACE_ID: &'static str = "chromaturm:factions/adjust-opinion@0.1.0";
-    const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:factions/adjust-opinion@0.1.0|AdjustFactionOpinionCmd(faction,delta,actor,reason)",
-    );
-
-    fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(40);
-        write_u64(&mut out, self.faction_id.as_u64());
-        write_i32(&mut out, self.delta);
-        write_opt_entity(&mut out, self.actor_id);
-        write_str(&mut out, &self.reason);
-        out
-    }
-
-    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
-        let mut r = ByteReader::new(bytes);
-        let faction_id = FactionId::from_u64(r.read_u64()?);
-        let delta = r.read_i32()?;
-        let actor_id = r.read_opt_entity()?;
-        let reason = r.read_str()?;
-        r.finish()?;
-        Ok(Self {
-            faction_id,
-            delta,
-            actor_id,
-            reason,
-        })
-    }
-}
-
-/// Tier 4 command triggering a raid evaluation (hostile faction garrison dispatch or peaceful ecology fallback).
+/// Tier 4 command triggering a raid evaluation (active bounty hunter dispatch or peaceful ecology fallback).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TriggerRaidCheckCmd {
     pub target_pos: VoxelPos,

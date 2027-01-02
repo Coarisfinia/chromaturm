@@ -1,63 +1,15 @@
-//! Tier 4 typed contract events published by `slice-factions`.
+//! Core Tier 4 typed contract events published by `slice-factions`.
 
 use chromaturm_slice_sdk::{CodecError, EntityId, SliceContractEvent, VoxelPos, fnv1a_64_str};
 
 use crate::codec::{
-    ByteReader, MAX_ENTITY_LIST_LEN, write_entity, write_entity_list, write_i32, write_opt_entity,
-    write_opt_u64, write_u32, write_u64, write_voxel,
+    ByteReader, MAX_ENTITY_LIST_LEN, write_entity, write_entity_list, write_opt_u64, write_u32,
+    write_u64, write_voxel,
 };
 use crate::types::{
     BaseHydrationState, BoundaryDirection, FactionBaseId, FactionId, FactionKind, NpcSimTier,
     RaidDoctrine,
 };
-
-/// Tier 4 event emitted whenever a faction's opinion changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FactionOpinionChangedEvent {
-    pub faction_id: FactionId,
-    pub previous_opinion: i32,
-    pub new_opinion: i32,
-    pub previous_doctrine: RaidDoctrine,
-    pub new_doctrine: RaidDoctrine,
-    pub actor_id: Option<EntityId>,
-}
-
-impl SliceContractEvent for FactionOpinionChangedEvent {
-    const INTERFACE_ID: &'static str = "chromaturm:factions/opinion-changed@0.1.0";
-    const SCHEMA_HASH: u64 = fnv1a_64_str(
-        "chromaturm:factions/opinion-changed@0.1.0|FactionOpinionChangedEvent(fac,prev,new,pdoc,ndoc,actor)",
-    );
-
-    fn encode_contract(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(27);
-        write_u64(&mut out, self.faction_id.as_u64());
-        write_i32(&mut out, self.previous_opinion);
-        write_i32(&mut out, self.new_opinion);
-        out.push(self.previous_doctrine.as_u8());
-        out.push(self.new_doctrine.as_u8());
-        write_opt_entity(&mut out, self.actor_id);
-        out
-    }
-
-    fn decode_contract(bytes: &[u8]) -> Result<Self, CodecError> {
-        let mut r = ByteReader::new(bytes);
-        let faction_id = FactionId::from_u64(r.read_u64()?);
-        let previous_opinion = r.read_i32()?;
-        let new_opinion = r.read_i32()?;
-        let previous_doctrine = RaidDoctrine::from_u8(r.read_u8()?)?;
-        let new_doctrine = RaidDoctrine::from_u8(r.read_u8()?)?;
-        let actor_id = r.read_opt_entity()?;
-        r.finish()?;
-        Ok(Self {
-            faction_id,
-            previous_opinion,
-            new_opinion,
-            previous_doctrine,
-            new_doctrine,
-            actor_id,
-        })
-    }
-}
 
 /// Tier 4 event emitted whenever a raid departs from a persistent base (or fallback ecology).
 #[derive(Debug, Clone, PartialEq, Eq)]

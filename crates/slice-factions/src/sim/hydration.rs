@@ -198,6 +198,36 @@ pub(super) fn handle_entity_despawned(
     for base in state.bases.values_mut() {
         base.garrison_ids.retain(|&id| id != dead);
     }
+    state.kiosks.remove(&dead);
+    state.holding_cells.remove(&dead);
+    for bounty in state.bounties.values_mut() {
+        if let lib_factions_contract::BountyStatus::InTransit {
+            hunter_id,
+            destination_kiosk,
+        } = bounty.status
+        {
+            if hunter_id == dead {
+                bounty.status = lib_factions_contract::BountyStatus::Active;
+            } else if destination_kiosk == Some(dead) {
+                bounty.status = lib_factions_contract::BountyStatus::InTransit {
+                    hunter_id,
+                    destination_kiosk: None,
+                };
+            }
+        }
+    }
+    for vault in state.vaults.values_mut() {
+        vault.megaguard_ids.retain(|&id| id != dead);
+        if vault.boss_entity_id == Some(dead) {
+            vault.boss_entity_id = None;
+        }
+        if vault.keystick_item_id == Some(dead) {
+            vault.keystick_item_id = None;
+        }
+        if vault.keystick_holder == Some(dead) {
+            vault.keystick_holder = None;
+        }
+    }
 }
 
 pub(super) fn sync_bases_with_fog_and_halo(

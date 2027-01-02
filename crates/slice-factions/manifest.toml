@@ -1,7 +1,7 @@
 mount_order = 250
 id = "slice-factions"
-version = "0.1.0"
-description = "Breakout Starter Scenario, Emergent Faction Reputation, Tiered Raid Doctrine, Persistent Async Faction Bases & Bidirectional NPC Boundary Crossing"
+version = "0.2.0"
+description = "Public Bounty Network, Two-Path Megacorp Basement Breaches, Megaguards, 4+ Open Boss Archetypes, Breakout Starter & Persistent Async Faction Bases"
 wasm = "slice.wasm"
 capabilities = ["fs:isolated"]
 
@@ -19,3 +19,18 @@ fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
 id = "slice_factions:cyberfauna"
 tags = ["actor_pawn", "faction_npc", "cyberfauna"]
 fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_factions:megaguard"
+tags = ["actor_pawn", "faction_npc", "megaguard", "armored_chrome", "heavy_silhouette"]
+fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_factions:megacorp_boss"
+tags = ["actor_pawn", "faction_npc", "megacorp_boss", "keystick_carrier"]
+fallbacks = ["tag:actor_pawn", "core:actor_pawn"]
+
+[[elements]]
+id = "slice_factions:bounty_kiosk"
+tags = ["prop", "vending_machine", "bounty_kiosk", "pneumatic_drop_chute"]
+fallbacks = ["tag:vending_machine", "core:prop_static"]
