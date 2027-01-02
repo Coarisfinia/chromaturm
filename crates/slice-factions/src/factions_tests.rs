@@ -948,8 +948,15 @@ fn call_reservation_precedes_concurrent_raid_and_is_not_reusable() {
         faction_id,
         name: "Watch".into(),
         kind: FactionKind::Gang,
-        initial_opinion: -60,
         base_id: Some(base_id),
+    });
+    sim.dispatch_contract_command(&PostBountyCmd {
+        issuer_faction: faction_id,
+        target_pawn: ids[1],
+        target_faceplate_id: Some("fp-watch".into()),
+        amount_credits: 600,
+        condition: BountyCondition::DeadOrAlive,
+        reason: "Hostile contact".into(),
     });
     let p = VoxelPos::new(20, 4, 0);
     sim.dispatch_contract_command(&RegisterFactionBaseCmd {

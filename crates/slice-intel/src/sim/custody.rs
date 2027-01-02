@@ -96,8 +96,9 @@ impl IntelSlice {
                         .into_iter()
                         .find(|b| b.issuer_faction == FactionId(fid))
                 {
-                    f.out
-                        .push_contract_command(&CancelBountyCmd { bounty_id: bounty.id });
+                    f.out.push_contract_command(&CancelBountyCmd {
+                        bounty_id: bounty.id,
+                    });
                 }
                 self.label(f, id, "intel.clear");
             }
